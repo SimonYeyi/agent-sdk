@@ -70,7 +70,8 @@ internal class SharedMemorySaveTool(
     override val name: String = "save_shared_memory"
 
     override val description: String = """
-        将内容写入共享记忆文件。当用户要求或你发现了值得跨会话长期记住的事实(偏好、背景、约定等)时调用本工具。
+        将内容写入共享记忆文件。用户明确要求记住,或你得知了下次会话仍然成立、以后还会用到的信息(稳定的偏好、约定、已确认的结论)时调用;
+        本次任务的一次性细节、能从代码或文件里直接读到的内容不要记。
 
         记忆按主题分文件:每个主题一个独立的 .md 文件,同类内容写进同一个文件,新主题新建一个。
 
