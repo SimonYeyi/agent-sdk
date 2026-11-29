@@ -225,7 +225,7 @@ import java.util.concurrent.ConcurrentHashMap
  * 共享记忆加载器,负责扫描目录、条数超额时淘汰、维护 name → SharedMemory 快照。
  *
  * 与 CapabilityRegistry 不同:这里没有外部注册者,清单完全由目录扫描得到,
- * 因此不提供 register/remove,对外只有 [load] 读取 + [modify] 写入 + 只读查找;
+ * 因此不提供 register/remove,对外只有 [load] 读取 + [modify] 写入 + [all] 只读清单;
  * 重建快照是与它们绑定的内部动作,不单独对外暴露。
  *
  * **internal**:宿主拿不到本类,也就不存在"忘记调 reload"或"调错顺序"的问题。
@@ -256,9 +256,6 @@ internal class SharedMemoryLoader private constructor(
 
     /** 当前可读的所有记忆(快照)。 */
     fun all(): List<SharedMemory> = snapshot.values.toList()
-
-    /** 按 name 查找记忆(目前用于测试断言与 description 渲染)。 */
-    fun get(name: String): SharedMemory? = snapshot[name]
 
     /**
      * 读取一条记忆的正文,并把 lastAccessedAt 刷新为 now。
@@ -1247,7 +1244,7 @@ save 返回时文件已是最终态(压缩后或未压缩),下一轮 load 直接
   - 非法 name(`../x`、含 `/`、超长)返回 isError,不落盘
   - name 末尾的 `.md` 被递归剥掉(`save("travel.md")` 写进 `travel`,不落成第二个文件;`travel.md.md` 与 `travel` 落同一条;`user.md` 仍走保留名路径——刷新画像、不建普通记忆);大小写不敏感
   - 名字中间的 `.md` 不是后缀(`save("notes.md.v2")` 的落盘名保持 `notes.md.v2`,不被静默改名)
-  - 新记忆创建 → loader 内部已 reload,`loader.get` 立即可命中
+  - 新记忆创建 → loader 内部已 reload,`loader.all()` 里立即可见
   - 已有记忆更新 lastAccessedAt
   - 超过 maxFileCharSize(字符) → 触发同步压缩(mock LlmProvider)
   - user 正文超过 `MAX_USER_BODY_CHARS`(1000)→ 即使 maxFileCharSize 远大于它也压缩;同长度的普通记忆不压缩

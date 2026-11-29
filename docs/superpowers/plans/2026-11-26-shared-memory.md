@@ -455,7 +455,6 @@ internal class SharedMemoryLoader private constructor(
     private var snapshot: Map<String, SharedMemory> = emptyMap()
 
     fun all(): List<SharedMemory> = snapshot.values.toList()
-    fun get(name: String): SharedMemory? = snapshot[name]
 
     suspend fun load(name: String): String? { /* 步骤 2 */ }
     internal suspend fun modify(name: String, transform: suspend (String?) -> String?): String? { /* 步骤 3 */ }
@@ -573,7 +572,7 @@ companion object {
 
 | 用例 | 断言 |
 |---|---|
-| 新建 → 快照同步 | `modify` 返回后 `get(name)` 立即可命中，无需手工 reload |
+| 新建 → 快照同步 | `modify` 返回后 `all()` 里立即可见，无需手工 reload |
 | `load` 刷新时间 | 文件里 `lastAccessedAt` 变新，正文原样返回 |
 | `load` 不存在的 name | 返回 `null`，且**不**创建空文件 |
 | `load` 不判淘汰 | 超额状态下 load 一条，文件仍在（淘汰只由 reload 针对其他条目） |
@@ -887,7 +886,7 @@ return ToolExecutionResult.success("Saved memory '$name'.$note")
 | 非法 name | `../x`、`a/b`、65 字符、空串 → isError，`.tmp` 与目标文件都不产生 |
 | 非法 mode | `mode="insert"` → isError，不落盘 |
 | 写入即访问 | 保存后文件 `lastAccessedAt` 比保存前新 |
-| 新建后快照立即可见 | `execute` 返回后 `loader.get(name)` 命中（证明 `loader.modify` 内部 reload 生效） |
+| 新建后快照立即可见 | `execute` 返回后 `loader.all()` 里能看到该记忆（证明 `loader.modify` 内部 reload 生效） |
 | 超过 maxFileCharSize 触发压缩 | `maxFileCharSize=100`、content 200 字符、脚本返回 50 字符 → 文件正文 = 脚本响应，回执含 `compressed` |
 | 压缩结果没变短 | 脚本返回 200 字符 → 原文照存，回执含 `WARNING` |
 | 压缩 LLM 抛错 | provider 内 `throw` → 原文照存 + WARNING，`execute` 不抛异常 |
@@ -1164,7 +1163,7 @@ grep -rn "reload()" agent/memory/shared/src/main
 - 类型：`SharedMemory` / `SharedMemoryStore` / `PathSharedMemoryStore` / `SharedMemoryLoader` / `SharedMemoryLoadTool` / `SharedMemorySaveTool` / `SharedMemoryPlugin` / `SharedMemoryPluginConfig`
 - 顶层声明：`MEMORY_NAME_PATTERN`（`SharedMemoryStore.kt`）、`MAX_COMPRESS_INPUT_FACTOR`（`SharedMemorySaveTool.kt`，`private`）
 - 成员：`render(body)` / `bodyOf(content)` / `parse(name, content)` / `create(name, description, now)` / `RESERVED_USER`；`copy` / `equals` / `hashCode` 由 `data class` 生成
-- Loader：`all()` / `get(name)` / `load(name)` / `modify(name, transform)` / `reload()` / `of(directory, maxFileCount)` / `create(memoryStore, maxFileCount)`
+- Loader：`all()` / `load(name)` / `modify(name, transform)` / `reload()` / `of(directory, maxFileCount)` / `create(memoryStore, maxFileCount)`
 - 工具名：`load_shared_memory` / `save_shared_memory`；工具参数：`name` / `description` / `content` / `mode` / `old_text`
 - persona label：`"user-profile"`（字面量，无常量）
 - 插件 id：`"shared-memory"`
