@@ -884,9 +884,19 @@ internal val MEMORY_NAME_PATTERN: Regex = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}
  * 普通记忆会落成 `travel.md.md`;`user.md` 更糟——它不等于 [SharedMemory.RESERVED_USER],
  * 于是既不刷新 system prompt 里的画像、绕开保留名的长度上限,还会在清单里冒出一条名为
  * "user.md" 的普通记忆。只在工具入口归一:store 仍按原文严格校验。
+ *
+ * **递归剥到稳定,而不是只剥一层**:归一必须幂等,否则 [SharedMemoryStore.list] 输出的名字
+ * 恰好是"再剥一次就变"的形态——磁盘上 `travel.md.md` 会被列为 `travel.md`,工具入口再把它
+ * 归一成 `travel`,清单里的名字就永远寻址不到自己。只剥末尾、且只在末尾恰好是 `.md` 时剥:
+ * 名字中间的 `.md`(`notes.md.v2`)原样保留,不会被静默改名。
  */
-internal fun canonicalMemoryName(raw: String): String =
-    if (raw.endsWith(".md", ignoreCase = true)) raw.dropLast(3) else raw
+internal fun canonicalMemoryName(raw: String): String {
+    var name = raw
+    while (name.endsWith(".md", ignoreCase = true)) {
+        name = name.dropLast(3)
+    }
+    return name
+}
 
 /**
  * 共享记忆文件存储抽象。v1 只有 [PathSharedMemoryStore] 一个实现。
@@ -1156,7 +1166,7 @@ save 返回时文件已是最终态(压缩后或未压缩),下一轮 load 直接
 - 创建:`install` 时若不存在,创建空模板(真实元数据 + 空正文)。
 - 读取:不在记忆清单中(`SharedMemoryStore.list()` 排除 `user`),且 `SharedMemoryLoadTool` 对保留名直接返回错误——
   这是必需的:**`loader.load(name)` 不再经过快照**,快照排除 user 挡不住它,必须在工具层显式拦(直接读文件就能读到)。
-  判定前先经 `canonicalMemoryName` 归一(剥掉末尾的 `.md`),否则 `user.md` 这个写法就能绕开拦截。
+  判定前先经 `canonicalMemoryName` 归一(递归剥掉末尾的 `.md`),否则 `user.md` 这个写法就能绕开拦截。
 - 写入:`save_shared_memory("user", ...)` 允许。append 用于累积新画像条目;update 用于"忘记 xxx"/"改一下 xxx"——正文一行一条,LLM 从 system prompt 中看到 user.md 现有内容,引用要改的**那一整行**作 old_text,提供 content 作新版本(空串表示删除该行)。user.md 不在 `list()` 里,LLM 不能 load,所以 update 的 old_text 只能凭 system prompt 中注入的内容引用——这正是下面"写时刷新"必须要成立的原因。
 - 注入与刷新:两件事,一个 label(`user-profile`)。
   - `install` 时读 `user.md` 正文,`addInstruction(body, "user-profile")` 注入 persona 尾部独立段落;正文为空时不注入。
@@ -1235,7 +1245,8 @@ save 返回时文件已是最终态(压缩后或未压缩),下一轮 load 直接
 - `SharedMemorySaveTool.execute`:
   - append 新增一行 / update 整行替换与删除(空串删行,不留空行)
   - 非法 name(`../x`、含 `/`、超长)返回 isError,不落盘
-  - name 末尾的 `.md` 被剥掉(`save("travel.md")` 写进 `travel`,不落成第二个文件;`user.md` 仍走保留名路径——刷新画像、不建普通记忆);大小写不敏感
+  - name 末尾的 `.md` 被递归剥掉(`save("travel.md")` 写进 `travel`,不落成第二个文件;`travel.md.md` 与 `travel` 落同一条;`user.md` 仍走保留名路径——刷新画像、不建普通记忆);大小写不敏感
+  - 名字中间的 `.md` 不是后缀(`save("notes.md.v2")` 的落盘名保持 `notes.md.v2`,不被静默改名)
   - 新记忆创建 → loader 内部已 reload,`loader.get` 立即可命中
   - 已有记忆更新 lastAccessedAt
   - 超过 maxFileCharSize(字符) → 触发同步压缩(mock LlmProvider)
