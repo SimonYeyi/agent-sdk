@@ -25,9 +25,19 @@ internal val MEMORY_NAME_PATTERN: Regex = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}
  * 普通记忆会落成 `travel.md.md`;`user.md` 更糟——它不等于 [SharedMemory.RESERVED_USER],
  * 于是既不刷新 system prompt 里的画像、绕开保留名的长度上限,还会在清单里冒出一条名为
  * "user.md" 的普通记忆。只在工具入口归一:store 仍按原文严格校验。
+ *
+ * **递归剥到稳定,而不是只剥一层**:归一必须幂等,否则 [SharedMemoryStore.list] 输出的名字
+ * 恰好是"再剥一次就变"的形态——磁盘上 `travel.md.md` 会被列为 `travel.md`,工具入口再把它
+ * 归一成 `travel`,清单里的名字就永远寻址不到自己。只剥末尾、且只在末尾恰好是 `.md` 时剥:
+ * 名字中间的 `.md`(`notes.md.v2`)原样保留,不会被静默改名。
  */
-internal fun canonicalMemoryName(raw: String): String =
-    if (raw.endsWith(".md", ignoreCase = true)) raw.dropLast(3) else raw
+internal fun canonicalMemoryName(raw: String): String {
+    var name = raw
+    while (name.endsWith(".md", ignoreCase = true)) {
+        name = name.dropLast(3)
+    }
+    return name
+}
 
 /**
  * 共享记忆文件存储抽象。v1 只有 [PathSharedMemoryStore] 一个实现。

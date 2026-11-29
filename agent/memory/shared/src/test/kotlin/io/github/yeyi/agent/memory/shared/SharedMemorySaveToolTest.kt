@@ -704,6 +704,39 @@ class SharedMemorySaveToolTest {
         assertNull(store.contentOf("user.md"))
     }
 
+    @Test
+    fun `a name that merely contains md is not renamed`() = runTest {
+        val store = FakeSharedMemoryStore()
+        val loader = SharedMemoryLoader.create(store, 5)
+
+        val result = tool(loader).execute(
+            args(name = "notes.md.v2", description = "关于 md 的笔记", content = "- a"),
+            context,
+        )
+
+        assertFalse(result.isError, result.text())
+        // 只剥末尾后缀:名字中间的 .md 是名字本身的一部分,删掉就是静默改名
+        assertEquals(listOf("notes.md.v2"), store.list())
+        assertEquals("- a", SharedMemory.bodyOf(store.contentOf("notes.md.v2")!!))
+        assertNull(store.contentOf("notes.v2"))
+    }
+
+    @Test
+    fun `a doubly suffixed name collapses onto the same memory as the bare name`() = runTest {
+        val store = FakeSharedMemoryStore()
+        val loader = SharedMemoryLoader.create(store, 5)
+
+        tool(loader).execute(args(name = "travel", description = "旅行", content = "- 喜欢海边"), context)
+        val result = tool(loader).execute(args(name = "travel.md.md", content = "- 喜欢日料"), context)
+
+        assertFalse(result.isError, result.text())
+        // 递归剥到稳定:两层后缀也归一到 travel,第二次 save 命中同一条记忆
+        // (store 的文件名由 name 唯一决定,同一 name 就是同一文件)
+        assertEquals(listOf("travel"), store.list())
+        assertEquals("- 喜欢海边\n- 喜欢日料", SharedMemory.bodyOf(store.contentOf("travel")!!))
+        assertNull(store.contentOf("travel.md"))
+    }
+
     // ---------- user 正文的独立上限 ----------
 
     @Test
