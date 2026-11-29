@@ -625,15 +625,16 @@ internal class SharedMemorySaveTool(
     override val name: String = "save_shared_memory"
 
     override val description: String = """
-        将信息写入共享记忆文件。当用户要求或你发现了值得跨会话长期记住的事实(偏好、背景、约定等)时调用本工具。
+        将信息写入共享记忆文件。用户明确要求记住,或你发现了下次会话仍然成立、以后还会用到的信息(如稳定的偏好、已确认的结论)时调用;
+        本次任务的一次性细节、能从代码或文件里直接读到的信息不要记。
 
-        记忆按主题分文件:每个主题一个独立的 .md 文件,同类内容写进同一个文件,新主题新建一个。
+        记忆按主题分文件:每个主题一个独立的 .md 文件,同类信息写进同一个文件,新主题新建一个。
 
-        先判断内容是否属于用户画像(user.md):关于用户本人的长期设定与事实(偏好、背景、习惯、身份等),用 name="user" 写入。
-        - system prompt 里那段关于用户偏好/背景的文字就是 user 的现有内容,update 时引用其中原文作 old_text；
+        先判断信息是否属于用户画像(user.md):关于用户本人的长期设定与事实(偏好、背景、习惯、身份等),用 name="user" 写入。
+        - system prompt 里的 <user-profile> 就是 user.md 的现有内容,update 时引用其中原文作 old_text；
         - 它每轮自动注入 system prompt,所以要精炼:只留对以后对话有用的结论,不要写过程。
 
-        其余内容根据 load_shared_memory 工具描述里的记忆文件清单决定归属:
+        其余信息根据 load_shared_memory 工具描述里的记忆文件清单决定归属:
         - 如有同主题文件:用该文件的 name 写入,description 忽略
         - 没有同主题文件:用新 name + 必填的 description(一句话告诉未来的自己何时该加载本记忆文件),由程序新建
 
@@ -1142,7 +1143,7 @@ save 返回时文件已是最终态(压缩后或未压缩),下一轮 load 直接
   - 关键依据:`AgentPersona.extra(content, label)` 对同名 label 是原位替换;`ReActAgent.buildRequest` 每轮重新 `persona.toString()`。所以运行期写一次,模型下一次请求就看到新值。
   - 结论:**user 永远与磁盘一致**,不依赖 turn hook,也没有"要等下一次会话"的窗口。
   - 正文被清空时注入空串(渲染为空段落)。`AgentPluginContext` 没有 remove 接口,而跳过刷新会让模型继续看到过期画像——空段落是两害中更轻的一个。
-- 告知 `user` 可写不靠 persona:save 工具 description 里明确写了"先判断内容是否属于用户画像(user.md),用 name=`user` 写入"。工具描述每轮都随 `tools` 下发,不依赖正文是否为空。
+- 告知 `user` 可写不靠 persona:save 工具 description 里明确写了"先判断信息是否属于用户画像(user.md),用 name=`user` 写入"。工具描述每轮都随 `tools` 下发,不依赖正文是否为空。
 - 淘汰豁免:`user.md` 不在 `list()` 中,reload 不数它也不淘汰它。
 
 ### 6.2 reload 的并发安全
