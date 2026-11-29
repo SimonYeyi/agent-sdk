@@ -533,8 +533,12 @@ internal class SharedMemoryLoadTool(
         arguments: JsonElement,
         context: ToolExecutionContext
     ): ToolExecutionResult {
-        val name = (arguments.jsonObject["name"] as? JsonPrimitive)?.content
-            ?: return ToolExecutionResult.error("Missing 'name'")
+        // 与 save 同一口径:模型可能连后缀回传("travel.md"),见 canonicalMemoryName。
+        // 归一必须在保留名拦截之前,否则 "user.md" 会绕开这道拦截
+        val name = canonicalMemoryName(
+            (arguments.jsonObject["name"] as? JsonPrimitive)?.content
+                ?: return ToolExecutionResult.error("Missing 'name'")
+        )
 
         // 保留名拦截:user.md 不参与记忆清单,只通过 system prompt 暴露,不允许直接 load
         if (name == SharedMemory.RESERVED_USER) {
@@ -582,7 +586,8 @@ private const val MAX_COMPRESS_INPUT_FACTOR = 4
  *
  * 参数:
  * - name: 记忆名(对应文件名,不含 .md)。字符合集 `[A-Za-z0-9._-]`、≤ 64,与 store 的校验一致
- *   (不校验就会变成路径穿越:`../../x` 写出目录之外)
+ *   (不校验就会变成路径穿越:`../../x` 写出目录之外)。末尾的 `.md` 会被剥掉——模型常把清单条目
+ *   或磁盘文件名连后缀一起回传
  * - description: 记忆描述(给 LLM 看的"何时使用本记忆"提示)。**新建记忆时必填**;已有记忆忽略此参数。
  *   超过 [SharedMemory.MAX_DESCRIPTION_CHARS] 时直接报错、不落盘——它每轮随工具清单进上下文,
  *   必须由模型自己写短;静默截断会让它以为整段都存住了
@@ -658,8 +663,12 @@ internal class SharedMemorySaveTool(
     )
 
     override suspend fun execute(arguments: JsonElement, context: ToolExecutionContext): ToolExecutionResult {
-        val name = arguments.jsonObject["name"]?.jsonPrimitive?.content
-            ?: return ToolExecutionResult.error("Missing 'name'")
+        // 模型可能连后缀一起回传("travel.md"):先归一,否则会落成 travel.md.md,
+        // 且 user.md 会绕开下面的保留名判定。见 canonicalMemoryName
+        val name = canonicalMemoryName(
+            arguments.jsonObject["name"]?.jsonPrimitive?.content
+                ?: return ToolExecutionResult.error("Missing 'name'")
+        )
         if (!MEMORY_NAME_PATTERN.matches(name)) {
             return ToolExecutionResult.error("Invalid 'name': use [A-Za-z0-9._-] only, max 64 chars")
         }
@@ -867,6 +876,17 @@ import kotlinx.coroutines.withContext
  * 工具层用它给出友好错误,store 层再用 `require` 兜底一道。
  */
 internal val MEMORY_NAME_PATTERN: Regex = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+/**
+ * 把模型回传的 name 归一成记忆名:末尾的 `.md` 是文件后缀,不是名字的一部分。
+ *
+ * 模型常照着工具清单里的条目或磁盘上的文件名把后缀一起带回来("travel.md")。不归一的话:
+ * 普通记忆会落成 `travel.md.md`;`user.md` 更糟——它不等于 [SharedMemory.RESERVED_USER],
+ * 于是既不刷新 system prompt 里的画像、绕开保留名的长度上限,还会在清单里冒出一条名为
+ * "user.md" 的普通记忆。只在工具入口归一:store 仍按原文严格校验。
+ */
+internal fun canonicalMemoryName(raw: String): String =
+    if (raw.endsWith(".md", ignoreCase = true)) raw.dropLast(3) else raw
 
 /**
  * 共享记忆文件存储抽象。v1 只有 [PathSharedMemoryStore] 一个实现。
@@ -1136,6 +1156,7 @@ save 返回时文件已是最终态(压缩后或未压缩),下一轮 load 直接
 - 创建:`install` 时若不存在,创建空模板(真实元数据 + 空正文)。
 - 读取:不在记忆清单中(`SharedMemoryStore.list()` 排除 `user`),且 `SharedMemoryLoadTool` 对保留名直接返回错误——
   这是必需的:**`loader.load(name)` 不再经过快照**,快照排除 user 挡不住它,必须在工具层显式拦(直接读文件就能读到)。
+  判定前先经 `canonicalMemoryName` 归一(剥掉末尾的 `.md`),否则 `user.md` 这个写法就能绕开拦截。
 - 写入:`save_shared_memory("user", ...)` 允许。append 用于累积新画像条目;update 用于"忘记 xxx"/"改一下 xxx"——正文一行一条,LLM 从 system prompt 中看到 user.md 现有内容,引用要改的**那一整行**作 old_text,提供 content 作新版本(空串表示删除该行)。user.md 不在 `list()` 里,LLM 不能 load,所以 update 的 old_text 只能凭 system prompt 中注入的内容引用——这正是下面"写时刷新"必须要成立的原因。
 - 注入与刷新:两件事,一个 label(`user-profile`)。
   - `install` 时读 `user.md` 正文,`addInstruction(body, "user-profile")` 注入 persona 尾部独立段落;正文为空时不注入。
@@ -1214,6 +1235,7 @@ save 返回时文件已是最终态(压缩后或未压缩),下一轮 load 直接
 - `SharedMemorySaveTool.execute`:
   - append 新增一行 / update 整行替换与删除(空串删行,不留空行)
   - 非法 name(`../x`、含 `/`、超长)返回 isError,不落盘
+  - name 末尾的 `.md` 被剥掉(`save("travel.md")` 写进 `travel`,不落成第二个文件;`user.md` 仍走保留名路径——刷新画像、不建普通记忆);大小写不敏感
   - 新记忆创建 → loader 内部已 reload,`loader.get` 立即可命中
   - 已有记忆更新 lastAccessedAt
   - 超过 maxFileCharSize(字符) → 触发同步压缩(mock LlmProvider)
@@ -1237,7 +1259,7 @@ save 返回时文件已是最终态(压缩后或未压缩),下一轮 load 直接
   - `onUserProfileUpdated`:name==`user` 且写入成功时被调用一次,失败路径(正文超大 / description 缺失或超长 / old_text 未命中)不调;其他 name 不调;传 null 时一切照旧。
 - `SharedMemoryPlugin.initialize`:user.md 不存在时创建,已存在时不覆盖;正文为空时 install 不注入段落。
 - `SharedMemoryPlugin` 运行期刷新:save("user") 成功后 persona 文本立即更新(v1 → v2),且 `<user-profile>` 只出现一次(原位替换而非追加);save 其他记忆不改变 persona;触发压缩时刷新用的是压缩后正文而非入参 content。
-- `SharedMemoryLoadTool.execute`:保留名 `user` 返回错误(即使 `user.md` 在磁盘上存在也不返回正文);不存在的 name 返回 not found。
+- `SharedMemoryLoadTool.execute`:保留名 `user` 返回错误(即使 `user.md` 在磁盘上存在也不返回正文);name 末尾的 `.md` 被剥掉(`load("travel.md")` 与 `load("travel")` 等价,`user.md` 同样按保留名拒绝);不存在的 name 返回 not found。
 
 ### 7.2 集成测试
 

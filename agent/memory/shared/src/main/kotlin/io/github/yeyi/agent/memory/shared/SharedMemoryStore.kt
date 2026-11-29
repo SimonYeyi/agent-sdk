@@ -19,6 +19,17 @@ import java.util.concurrent.ConcurrentHashMap
 internal val MEMORY_NAME_PATTERN: Regex = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 /**
+ * 把模型回传的 name 归一成记忆名:末尾的 `.md` 是文件后缀,不是名字的一部分。
+ *
+ * 模型常照着工具清单里的条目或磁盘上的文件名把后缀一起带回来("travel.md")。不归一的话:
+ * 普通记忆会落成 `travel.md.md`;`user.md` 更糟——它不等于 [SharedMemory.RESERVED_USER],
+ * 于是既不刷新 system prompt 里的画像、绕开保留名的长度上限,还会在清单里冒出一条名为
+ * "user.md" 的普通记忆。只在工具入口归一:store 仍按原文严格校验。
+ */
+internal fun canonicalMemoryName(raw: String): String =
+    if (raw.endsWith(".md", ignoreCase = true)) raw.dropLast(3) else raw
+
+/**
  * 共享记忆文件存储抽象。v1 只有 [PathSharedMemoryStore] 一个实现。
  *
  * **internal**:存储是模块内部的可替换缝(单测可换内存实现),宿主不感知也不注入。

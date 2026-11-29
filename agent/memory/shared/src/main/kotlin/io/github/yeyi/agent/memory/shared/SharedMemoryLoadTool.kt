@@ -43,8 +43,12 @@ internal class SharedMemoryLoadTool(private val loader: SharedMemoryLoader) : To
         arguments: JsonElement,
         context: ToolExecutionContext,
     ): ToolExecutionResult {
-        val name = (arguments.jsonObject["name"] as? JsonPrimitive)?.content
-            ?: return ToolExecutionResult.error("Missing 'name'")
+        // 与 save 同一口径:模型可能连后缀回传("travel.md"),见 canonicalMemoryName。
+        // 归一必须在保留名拦截之前,否则 "user.md" 会绕开这道拦截
+        val name = canonicalMemoryName(
+            (arguments.jsonObject["name"] as? JsonPrimitive)?.content
+                ?: return ToolExecutionResult.error("Missing 'name'")
+        )
 
         // 保留名拦截:user.md 不在 list() 里,但 loader.load 直读文件、不查快照,
         // 只靠快照排除挡不住它,必须在工具层显式拒绝
