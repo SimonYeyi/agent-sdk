@@ -31,8 +31,9 @@ private const val MAX_COMPRESS_INPUT_FACTOR = 4
  * - description: 记忆描述(给 LLM 看的"何时使用本记忆"提示)。**新建记忆时必填**;已有记忆忽略此参数。
  *   超过 [SharedMemory.MAX_DESCRIPTION_CHARS] 时直接报错、不落盘——它每轮随工具清单进上下文,
  *   必须由模型自己写短;静默截断会让它以为整段都存住了
- * - content: 写入内容。正文一行一条,所以这里也应是单行。两种模式都必须**显式给出**:
- *   键缺失一律报错;只有 update 下的显式空白串才表示删除该条目
+ * - content: 写入内容。正文一行一条,所以 content 必须是单行:含 `\n` / `\r` 直接报错
+ *   (折行会静默改掉内容,拆条会让一次 save 变多条),多条内容请分多次 save。
+ *   两种模式都必须**显式给出**:键缺失一律报错;只有 update 下的显式空白串才表示删除该条目
  * - mode: "append" 在正文末尾新增一条条目 / "update" 用 content 整条替换掉一条旧条目。
  *   正文按行组织(一行一条),所以 old_text 必须与其中一整行完全相同,update 天然只命中一条;
  *   普通记忆改内容必须先 load 拿到正文再复制 old_text;用户画像 user 的正文常驻 system prompt,
@@ -69,7 +70,7 @@ internal class SharedMemorySaveTool(
     override val name: String = "save_shared_memory"
 
     override val description: String = """
-        将信息写入共享记忆文件。当用户要求或你发现了值得跨会话长期记住的事实(偏好、背景、约定等)时调用本工具。
+        将内容写入共享记忆文件。当用户要求或你发现了值得跨会话长期记住的事实(偏好、背景、约定等)时调用本工具。
 
         调用前请先看 load_shared_memory 工具描述里列出的（已存在）记忆文件列表,选择要记录的内容归属于哪个记忆文件:
         - 有合适的记忆文件:传该记忆文件的 name,description 留空(记忆文件已存在，不需要描述)
@@ -130,6 +131,14 @@ internal class SharedMemorySaveTool(
         // 攒几次之后正文开始多出无意义空行,且 update 的整行匹配永远碰不到它们
         if (mode == "append" && content.isBlank()) {
             return ToolExecutionResult.error("Missing 'content': append needs a non-blank entry line")
+        }
+        // 记忆条目是"一行一条":content 内部换行会在正文里劈出额外条目。
+        // 不折成一行(静默改内容会让模型以为存的是原文),也不拆成多条(一次 save 变 N 条,
+        // 回执却是 Saved):直接拒绝,让模型逐条重发。update 的空串(删除)不含换行,不受影响。
+        if ('\n' in content || '\r' in content) {
+            return ToolExecutionResult.error(
+                "Content must be a single line: one entry per line; split multi-line content into separate saves"
+            )
         }
 
         val provider = llmProvider ?: context.agentContext.llmProvider
@@ -271,8 +280,13 @@ internal class SharedMemorySaveTool(
                 ChatMessage.User(listOf(ContentPart.Text(prompt))),
             ),
         )
-        val summary = runCatching { llmProvider.chat(request).message.content }.getOrNull() ?: return null
-        // 无效兜底:压缩结果没有变短(字符数),说明压缩失败,返回 null 让调用方保留原文
-        return if (summary.length < body.length) summary else null
+        val raw = runCatching { llmProvider.chat(request).message.content }.getOrNull() ?: return null
+        // 压缩输出同样受"一行一条"约束:LLM 常回带空行、行尾空白与整体缩进。
+        // 逐行 trim 后去掉空行再拼回:留着空行会变成既无法被 update 定位
+        // (空行 trim 后是空串,而 old_text 要求非空白)、也删不掉的残留行。
+        val summary = raw.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+        // 无效兜底:规范化后没内容(全是空行)或没变短,都算压缩失败,返回 null 让调用方保留原文
+        // ——绝不能返回空串,那会把整条记忆清空。
+        return if (summary.isNotEmpty() && summary.length < body.length) summary else null
     }
 }
