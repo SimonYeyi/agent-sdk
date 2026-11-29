@@ -658,6 +658,52 @@ class SharedMemorySaveToolTest {
         assertFalse("length" in result.text())
     }
 
+    // ---------- name 归一 ----------
+
+    @Test
+    fun `a trailing md suffix on the name is stripped instead of creating a second file`() = runTest {
+        val store = FakeSharedMemoryStore()
+        val loader = SharedMemoryLoader.create(store, 5)
+        loader.modify("travel") { md("travel", body = "- 喜欢海边") }
+
+        val result = tool(loader).execute(args(name = "travel.md", content = "- 喜欢日料"), context)
+
+        assertFalse(result.isError, result.text())
+        assertEquals("- 喜欢海边\n- 喜欢日料", SharedMemory.bodyOf(store.contentOf("travel")!!))
+        assertNull(store.contentOf("travel.md"), "the suffix must not become part of the name")
+        assertEquals(listOf("travel"), store.list())
+    }
+
+    @Test
+    fun `the suffix is stripped case-insensitively and never kept as part of the name`() = runTest {
+        val store = FakeSharedMemoryStore()
+        val loader = SharedMemoryLoader.create(store, 5)
+
+        val result = tool(loader).execute(
+            args(name = "Travel.MD", description = "旅行", content = "- 喜欢海边"),
+            context,
+        )
+
+        assertFalse(result.isError, result.text())
+        assertEquals(listOf("Travel"), store.list())
+    }
+
+    @Test
+    fun `the user profile written as user_md still refreshes the profile instead of creating a memory`() = runTest {
+        val store = FakeSharedMemoryStore()
+        val loader = SharedMemoryLoader.create(store, 5)
+        val received = mutableListOf<String>()
+
+        val result = tool(loader, onUserProfileUpdated = { received += it })
+            .execute(args(name = "user.md", description = "画像", content = "- 喜欢海鲜"), context)
+
+        assertFalse(result.isError, result.text())
+        assertEquals("- 喜欢海鲜", SharedMemory.bodyOf(store.contentOf(SharedMemory.RESERVED_USER)!!))
+        assertEquals(listOf("- 喜欢海鲜"), received, "user.md must still hit the reserved profile path")
+        // 不归一就会落成一条名为 "user.md" 的普通记忆,绕开保留名的全部规则
+        assertNull(store.contentOf("user.md"))
+    }
+
     // ---------- user 正文的独立上限 ----------
 
     @Test

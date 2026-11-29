@@ -27,7 +27,8 @@ private const val MAX_COMPRESS_INPUT_FACTOR = 4
  *
  * 参数:
  * - name: 记忆名(对应文件名,不含 .md)。字符合集 `[A-Za-z0-9._-]`、≤ 64,与 store 的校验一致
- *   (不校验就会变成路径穿越:`../../x` 写出目录之外)
+ *   (不校验就会变成路径穿越:`../../x` 写出目录之外)。末尾的 `.md` 会被剥掉——模型常把清单条目
+ *   或磁盘文件名连后缀一起回传
  * - description: 记忆描述(给 LLM 看的"何时使用本记忆"提示)。**新建记忆时必填**;已有记忆忽略此参数。
  *   超过 [SharedMemory.MAX_DESCRIPTION_CHARS] 时直接报错、不落盘——它每轮随工具清单进上下文,
  *   必须由模型自己写短;静默截断会让它以为整段都存住了
@@ -70,16 +71,16 @@ internal class SharedMemorySaveTool(
     override val name: String = "save_shared_memory"
 
     override val description: String = """
-        将内容写入共享记忆文件。用户明确要求记住,或你得知了下次会话仍然成立、以后还会用到的信息(稳定的偏好、约定、已确认的结论)时调用;
-        本次任务的一次性细节、能从代码或文件里直接读到的内容不要记。
+        将信息写入共享记忆文件。用户明确要求记住,或你发现了下次会话仍然成立、以后还会用到的信息(如稳定的偏好、已确认的结论)时调用;
+        本次任务的一次性细节、能从代码或文件里直接读到的信息不要记。
 
-        记忆按主题分文件:每个主题一个独立的 .md 文件,同类内容写进同一个文件,新主题新建一个。
+        记忆按主题分文件:每个主题一个独立的 .md 文件,同类信息写进同一个文件,新主题新建一个。
 
-        先判断内容是否属于用户画像(user.md):关于用户本人的长期设定与事实(偏好、背景、习惯、身份等),用 name="user" 写入。
-        - system prompt 里那段关于用户偏好/背景的文字就是 user 的现有内容,update 时引用其中原文作 old_text；
+        先判断信息是否属于用户画像(user.md):关于用户本人的长期设定与事实(偏好、背景、习惯、身份等),用 name="user" 写入。
+        - system prompt 里的 <user-profile> 就是 user.md 的现有内容,update 时引用其中原文作 old_text；
         - 它每轮自动注入 system prompt,所以要精炼:只留对以后对话有用的结论,不要写过程。
 
-        其余内容根据 load_shared_memory 工具描述里的记忆文件清单决定归属:
+        其余信息根据 load_shared_memory 工具描述里的记忆文件清单决定归属:
         - 如有同主题文件:用该文件的 name 写入,description 忽略
         - 没有同主题文件:用新 name + 必填的 description(一句话告诉未来的自己何时该加载本记忆文件),由程序新建
 
@@ -103,8 +104,12 @@ internal class SharedMemorySaveTool(
     )
 
     override suspend fun execute(arguments: JsonElement, context: ToolExecutionContext): ToolExecutionResult {
-        val name = arguments.jsonObject["name"]?.jsonPrimitive?.content
-            ?: return ToolExecutionResult.error("Missing 'name'")
+        // 模型可能连后缀一起回传("travel.md"):先归一,否则会落成 travel.md.md,
+        // 且 user.md 会绕开下面的保留名判定。见 canonicalMemoryName
+        val name = canonicalMemoryName(
+            arguments.jsonObject["name"]?.jsonPrimitive?.content
+                ?: return ToolExecutionResult.error("Missing 'name'")
+        )
         if (!MEMORY_NAME_PATTERN.matches(name)) {
             return ToolExecutionResult.error("Invalid 'name': use [A-Za-z0-9._-] only, max 64 chars")
         }

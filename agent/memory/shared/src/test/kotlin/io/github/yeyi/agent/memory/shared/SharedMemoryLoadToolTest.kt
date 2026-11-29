@@ -108,6 +108,29 @@ class SharedMemoryLoadToolTest {
     }
 
     @Test
+    fun `a trailing md suffix on the name loads the same memory`() = runTest {
+        val store = FakeSharedMemoryStore()
+        val loader = loaderOf(store)
+        loader.modify("travel") { md("travel", body = "- 喜欢海边") }
+
+        val result = SharedMemoryLoadTool(loader).execute(args("travel.md"), context)
+
+        assertFalse(result.isError, result.text())
+        assertEquals("- 喜欢海边", result.text())
+    }
+
+    @Test
+    fun `user_md is still rejected so the alias cannot bypass the reserved name`() = runTest {
+        val store = FakeSharedMemoryStore()
+        store.put(SharedMemory.RESERVED_USER, md(SharedMemory.RESERVED_USER, "画像", body = "用户喜欢海鲜"))
+
+        val result = SharedMemoryLoadTool(loaderOf(store)).execute(args("user.md"), context)
+
+        assertTrue(result.isError)
+        assertFalse("用户喜欢海鲜" in result.text())
+    }
+
+    @Test
     fun `unknown name returns a not found error`() = runTest {
         val result = SharedMemoryLoadTool(loaderOf(FakeSharedMemoryStore())).execute(args("ghost"), context)
 
