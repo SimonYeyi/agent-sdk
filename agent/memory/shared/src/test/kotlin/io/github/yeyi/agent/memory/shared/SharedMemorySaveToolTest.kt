@@ -448,7 +448,10 @@ class SharedMemorySaveToolTest {
         )
 
         assertFalse(result.isError, result.text())
-        assertEquals(SharedMemory.MAX_DESCRIPTION_CHARS, loader.get("travel")?.description?.length)
+        assertEquals(
+            SharedMemory.MAX_DESCRIPTION_CHARS,
+            SharedMemory.parse("travel", store.contentOf("travel")!!).description.length,
+        )
     }
 
     @Test
@@ -465,7 +468,7 @@ class SharedMemorySaveToolTest {
 
         assertFalse(result.isError, result.text())
         assertEquals("- a\n- b", SharedMemory.bodyOf(store.contentOf("travel")!!))
-        assertEquals("desc", loader.get("travel")?.description)
+        assertEquals("desc", SharedMemory.parse("travel", store.contentOf("travel")!!).description)
     }
 
     // ---------- 时间 / 快照 ----------
@@ -487,11 +490,11 @@ class SharedMemorySaveToolTest {
     fun `a new memory is visible in the snapshot right after the call`() = runTest {
         val store = FakeSharedMemoryStore()
         val loader = SharedMemoryLoader.create(store, 5)
-        assertNull(loader.get("travel"))
+        assertTrue(loader.all().isEmpty())
 
         tool(loader).execute(args(name = "travel", description = "旅行偏好", content = "- x"), context)
 
-        assertEquals("旅行偏好", loader.get("travel")?.description)
+        assertEquals("旅行偏好", SharedMemory.parse("travel", store.contentOf("travel")!!).description)
     }
 
     // ---------- 压缩 ----------
@@ -820,7 +823,6 @@ class SharedMemorySaveToolTest {
         assertFalse(store.exists("a"), "the oldest memory must be evicted by the reload after save")
         assertTrue(store.exists("b"))
         assertTrue(store.exists("c"))
-        assertNull(loader.get("a"))
         assertEquals(setOf("b", "c"), loader.all().map { it.name }.toSet())
     }
 

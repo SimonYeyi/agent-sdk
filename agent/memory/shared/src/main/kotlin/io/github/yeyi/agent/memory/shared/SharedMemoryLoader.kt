@@ -11,7 +11,7 @@ import java.util.concurrent.ConcurrentHashMap
  * 共享记忆加载器,负责扫描目录、条数超额时淘汰、维护 name → SharedMemory 快照。
  *
  * 与 CapabilityRegistry 不同:这里没有外部注册者,清单完全由目录扫描得到,
- * 因此不提供 register/remove,对外只有 [load] 读取 + [modify] 写入 + 只读查找;
+ * 因此不提供 register/remove,对外只有 [load] 读取 + [modify] 写入 + [all] 只读清单;
  * 重建快照是与它们绑定的内部动作,不单独对外暴露。
  *
  * **internal**:宿主拿不到本类,也就不存在"忘记调 reload"或"调错顺序"的问题。
@@ -42,9 +42,6 @@ internal class SharedMemoryLoader private constructor(
 
     /** 当前可读的所有记忆(快照)。 */
     fun all(): List<SharedMemory> = snapshot.values.toList()
-
-    /** 按 name 查找记忆(目前用于测试断言与 description 渲染)。 */
-    fun get(name: String): SharedMemory? = snapshot[name]
 
     /**
      * 读取一条记忆的正文,并把 lastAccessedAt 刷新为 now。
