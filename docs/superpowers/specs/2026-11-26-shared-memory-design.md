@@ -586,8 +586,9 @@ private const val MAX_COMPRESS_INPUT_FACTOR = 4
  * - description: 记忆描述(给 LLM 看的"何时使用本记忆"提示)。**新建记忆时必填**;已有记忆忽略此参数。
  *   超过 [SharedMemory.MAX_DESCRIPTION_CHARS] 时直接报错、不落盘——它每轮随工具清单进上下文,
  *   必须由模型自己写短;静默截断会让它以为整段都存住了
- * - content: 写入内容。正文一行一条,所以这里也应是单行。两种模式都必须**显式给出**:
- *   键缺失一律报错;只有 update 下的显式空白串才表示删除该条目
+ * - content: 写入内容。正文一行一条,所以 content 必须是单行:含 `\n` / `\r` 直接报错
+ *   (折行会静默改掉内容,拆条会让一次 save 变多条),多条内容请分多次 save。
+ *   两种模式都必须**显式给出**:键缺失一律报错;只有 update 下的显式空白串才表示删除该条目
  * - mode: "append" 在正文末尾新增一条条目 / "update" 用 content 整条替换掉一条旧条目。
  *   正文按行组织(一行一条),所以 old_text 必须与其中一整行完全相同,update 天然只命中一条;
  *   普通记忆改内容必须先 load 拿到正文再复制 old_text;用户画像 user 的正文常驻 system prompt,
@@ -682,6 +683,14 @@ internal class SharedMemorySaveTool(
         // 攒几次之后正文开始多出无意义空行,且 update 的整行匹配永远碰不到它们
         if (mode == "append" && content.isBlank()) {
             return ToolExecutionResult.error("Missing 'content': append needs a non-blank entry line")
+        }
+        // 记忆条目是"一行一条":content 内部换行会在正文里劈出额外条目。
+        // 不折成一行(静默改内容会让模型以为存的是原文),也不拆成多条(一次 save 变 N 条,
+        // 回执却是 Saved):直接拒绝,让模型逐条重发。update 的空串(删除)不含换行,不受影响。
+        if ('\n' in content || '\r' in content) {
+            return ToolExecutionResult.error(
+                "Content must be a single line: one entry per line; split multi-line content into separate saves"
+            )
         }
 
         val provider = llmProvider ?: context.agentContext.llmProvider
@@ -823,9 +832,14 @@ internal class SharedMemorySaveTool(
                 io.github.yeyi.agent.llm.ChatMessage.User(listOf(io.github.yeyi.agent.llm.ContentPart.Text(prompt))),
             ),
         )
-        val summary = runCatching { llmProvider.chat(request).message.content }.getOrNull() ?: return null
-        // 无效兜底:压缩结果没有变短(字符数),说明压缩失败,返回 null 让调用方保留原文
-        return if (summary.length < body.length) summary else null
+        val raw = runCatching { llmProvider.chat(request).message.content }.getOrNull() ?: return null
+        // 压缩输出同样受"一行一条"约束:LLM 常回带空行、行尾空白与整体缩进。
+        // 逐行 trim 后去掉空行再拼回:留着空行会变成既无法被 update 定位
+        // (空行 trim 后是空串,而 old_text 要求非空白)、也删不掉的残留行。
+        val summary = raw.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+        // 无效兜底:规范化后没内容(全是空行)或没变短,都算压缩失败,返回 null 让调用方保留原文
+        // ——绝不能返回空串,那会把整条记忆清空。
+        return if (summary.isNotEmpty() && summary.length < body.length) summary else null
     }
 }
 ```
@@ -1071,7 +1085,7 @@ load_shared_memory.execute({name: "travel"})
 save_shared_memory.execute({name, content, mode, old_text?})
   → 解析参数:name 必合法;mode 只能是 append / update(其他值直接 error);
     content 必须**显式出现**(update 缺失即报错,只有显式空串才是删除);
-    append 不接受空白 content;update 的 old_text 不能为空白
+    append 不接受空白 content;content 内部不得含换行(\n / \r,一行一条);update 的 old_text 不能为空白
   → loader.modify(name) { current ->                     # per-name 锁内,整流程原子(经 loader 委托到 store)
       current == null → SharedMemory.create(name, description, now),body = ""
       current != null → parse,description / createdAt 沿用旧值
@@ -1085,8 +1099,8 @@ save_shared_memory.execute({name, content, mode, old_text?})
       若 newBody.length > limit × 4 且这次没把正文改短:→ 直接 error,不落盘(压缩输入都装不下)
       若 newBody.length > limit(字符):
         → 同步调 compressMemory(newBody)   # 仍在 modify 锁内
-        → 压缩成功(summary 更短):用 summary 作 finalBody,回执附"已被压缩"说明
-        → 压缩失败(null 或 summary 不变短):保留 newBody,原样写入 + 超限 WARNING
+        → 压缩成功(逐行 trim、去空行后更短):用规范化后的 summary 作 finalBody,回执附"已被压缩"说明
+        → 压缩失败(null、规范化后为空、或 summary 不变短):保留 newBody,原样写入 + 超限 WARNING
         → 已超硬上限且被改短:不再试压(输入装不下),原样写入 + 超限 WARNING
       返回 meta.copy(lastAccessedAt = now).render(finalBody)   # 原子写回
     }
@@ -1103,7 +1117,8 @@ save_shared_memory.execute({name, content, mode, old_text?})
 compressMemory(llmProvider, maxFileCharSize, body)
   → llmProvider.chat(压缩到约 ${maxFileCharSize/2} 字以内)   # 字符口径;失败返回 null
   → runCatching { ... }.getOrNull()   # 失败返回 null,保留 newBody
-  → 返回 summary
+  → 逐行 trim + 去空行后再 join("\n")   # 压缩输出同样受"一行一条"约束
+  → 返回 summary;规范化后为空或没变短 → null(绝不返回空串,那会清空整条记忆)
 ```
 
 压缩不是独立协程,而是 save 流程在 write **之前**的一步:transform 内算完 finalBody 才一次性写入。
@@ -1141,10 +1156,12 @@ save 返回时文件已是最终态(压缩后或未压缩),下一轮 load 直接
 ### 6.3 压缩语义与并发
 
 - **压缩位置**:压缩是 `save_shared_memory` 流程内的一步,在 `modify` 的 transform 里算完 finalBody 才一次性写入、然后才返回,与 write 共享 store 的 per-name 锁。不是独立协程。
-- **失败语义**:压缩在两种情况下返回 null,save 流程保留 append/update 后的 newBody 作为最终 body:
+- **失败语义**:压缩在三种情况下返回 null,save 流程保留 append/update 后的 newBody 作为最终 body:
   1. LLM 调用抛错(网络、限流等)
-  2. LLM 返回的 summary 字符数 ≥ 原 body(压缩无效,没变短)
+  2. 压缩结果逐行 trim、去空行后为空(全是空行)
+  3. LLM 返回的 summary 字符数 ≥ 原 body(压缩无效,没变短)
   下次 save 若 `newBody.length` 仍超该条记忆的有效上限(普通记忆 `maxFileCharSize`,user 取 min(maxFileCharSize, `MAX_USER_BODY_CHARS`))会再次触发压缩——这是"压缩失败则直接追加,等下一次写入时再次触发"的落点。
+- **输出规范化**:LLM 的压缩结果逐行 `trim`、去掉空行后才写入——正文是"一行一条",不规范化就会留下既无法被 `update` 定位(`old_text` 要求非空白)、也删不掉的空行与缩进残留。规范化后为空视为压缩失败,绝不能把空串写下去,那会把整条记忆清空。
 - **超硬上限直接拒绝**:`newBody.length > 有效上限 × 4` **且这次没把正文改短**时不尝试压缩,直接返回错误、不落盘。理由是压缩本身要把全文塞进 LLM prompt,连输入窗口都装不下的内容压不了;放行只会让磁盘上多一个永远超长的记忆,之后每次 `load` 都击穿上下文预算。错误回执提示模型分段写入。
   反过来,已经超限的记忆(宿主放进来的、或旧配置下压缩失败照存的)必须能靠 `update` 改短救回来——否则它永久不可修。把超限正文改短的写入一律放行,且不再尝试压缩(输入同样装不下),按软上限语义直接落盘并带 WARNING。
 - **`maxFileCharSize` 是软上限**:压缩失败时超长原文照存,而读路径(`loader.load`)不检查长度、也不静默截断(截断既丢信息,又让模型无从得知)。所以"单条不超 `maxFileCharSize`"只在压缩成功时成立。user 的额度不随 `maxFileCharSize` 放宽:它的正文每轮注入,上限恒为 min(maxFileCharSize, `MAX_USER_BODY_CHARS` = 1000)。
@@ -1201,12 +1218,15 @@ save 返回时文件已是最终态(压缩后或未压缩),下一轮 load 直接
   - user 正文超过 `MAX_USER_BODY_CHARS`(1000)→ 即使 maxFileCharSize 远大于它也压缩;同长度的普通记忆不压缩
   - user 的硬门按 min(maxFileCharSize, MAX_USER_BODY_CHARS) 判定:4001 字符被拒;宿主把 maxFileCharSize 调到 100 时 user 跟着变紧
   - 回执不含字符数;压缩成功时带 "compressed" 说明,压缩失败但超限时带 WARNING
+  - 压缩输出带缩进 / 空行 / 行尾空白 → 落盘前被规范化为"一行一条"
+  - 压缩输出规范化后为空 → 视为压缩失败:保留原文且回执带 WARNING
   - update 的 old_text 为空串 / 全空白 → 返回 error 且不落盘
   - update 的 old_text 只引用了半行 / 漏了标点 → 返回 error,不落盘(条目必须整行匹配)
   - update 的 old_text 与多行都相同 → 只替换最上面那一行,其余不动
   - update 的 content 为空串 → 删除该行且不留空行,其余行顺序不变;回执是 "Removed one entry from ...",不能写成 Saved
   - update 缺 content(键缺失)→ 返回 error 且不落盘(漏传字段不得被当成删除指令)
   - append 传空白 content → 返回 error 且不落盘(不得向正文里塞空行)
+  - append / update 的 content 含换行(`\n` 或单独的 `\r`)→ 返回 error 且不落盘(否则一次写入会劈出多条,或在 update 后留下无法整条定位的残行)
   - 新建时 description 超长 → 返回 error 且不落盘;已有记忆的超长 description 被忽略(照常写入)
   - old_text / content 含 `$`、`\`、`.`、`(` → 按字面量逐行比较,不做正则解析
   - newBody 超过有效上限 × 4 且这次把它撑大 → 返回 error 且不落盘(压缩输入都装不下)
@@ -1243,7 +1263,7 @@ save 返回时文件已是最终态(压缩后或未压缩),下一轮 load 直接
 5. **条数上限只能首次设定**:同一目录的 loader 共享,所以 `maxFileCount` 只由首次注册决定;后续对同一目录传不同值会直接抛 IllegalArgumentException。需要按场景调整时,得先保证该目录只有一个"归属方"。
 6. **目录注册表常驻不回收**:`SharedMemoryLoader.instances` 是进程级 `ConcurrentHashMap`,`of()` 不回收入口。宿主不断换目录(如每次请求一个临时目录)会缓慢累积——量级上应当"每用户/每 agent 一个稳定目录",v1 不做引用计数。
 7. **user 段落只能整体替换**:`AgentPluginContext` 没有 remove 段落的能力,所以 user 正文被清空时会留下一个空段落(`<user-profile></user-profile>`);若将来确实需要"彻底移除",得先在 core 补一个 `removeInstruction(label)`。
-8. **`maxFileCharSize` 是软上限**:压缩失败(LLM 报错 / 摘要没变短)时超长正文照存,读路径不做拦截也不截断。真正保证"单条装得下"的只有 `save` 时的压缩这一次尝试。
+8. **`maxFileCharSize` 是软上限**:压缩失败(LLM 报错 / 摘要规范化后为空 / 摘要没变短)时超长正文照存,读路径不做拦截也不截断。真正保证"单条装得下"的只有 `save` 时的压缩这一次尝试。
 9. **记忆文件不支持人工维护**:frontmatter 由 `render` 全量生成,`load` 也会写回(刷新 `lastAccessedAt`),所以手工添加的字段 / 注释 / 换行风格都会在下一次读写时被规范化。`load` 引起的 mtime 变化是**预期行为**——访问时间存在文件里,不写回就记不住;只有把目录纳入 git / 云同步 / 增量备份的宿主需要知道这一点。删文件是允许的(下次 reload 就消失),改内容不是。
 10. **per-name 锁表按 name 累积、不回收**:`PathSharedMemoryStore.locks` 为每个出现过的 name 留一个 `Mutex`,记忆被淘汰时不清除。不能在淘汰时 `remove`:它与 `computeIfAbsent` 之间没有原子性,"刚拿到的锁被移除、第三方又造一把"会让同名并发写重新变得可能——宁可留一个对象也不能丢互斥。量级上可忽略:每条目约 100 字节(含 map 节点),按每天新增 100 个不同名字、持续一年算也只有几 MB,而宿主进程通常活不到这个量级。若将来确需收敛,正确形态是固定分段锁(按 `name.hashCode()` 经 `Math.floorMod` 取模,段数按同时在途的操作数而非记忆总数决定),而不是淘汰时回收;且必须是可挂起的 `Mutex`,不能用 `Any` + `synchronized`——压缩在锁内挂起数秒,阻塞线程会耗尽调度线程池。
 11. **Windows 上约 1% 的 rename 会被拒,但不会丢内容**:`PathSharedMemoryStore.modify` 用"写 `name.md.tmp` → `ATOMIC_MOVE` 覆盖目标"落盘,NTFS 的 rename 要求目标可删除,杀软 / 索引器短暂持有句柄时会抛 `AccessDeniedException`。本机实测同一文件连续重写 2000 次命中 23 次(约 1%),且与调用间隔无关(0 / 10 / 100 ms 间隔都出现过),所以不是"高频才触发"而是每次操作都带固定小概率;POSIX 的 `rename(2)` 不申请目标文件的 delete 权限,Linux / macOS 不出现;Android 上概率低但存在(媒体扫描器)。失败语义是**整体不生效**,不是丢失或损坏:rename 失败等于目录项指针没改,目标文件仍是上一次成功写入的**完整**版本,本次新内容完整留在 `.md.tmp`(单次 `write` 已成功),`ATOMIC_MOVE` 也保证不会出现半截文件。代价只有两条:该次 `load` / `save` 返回 error(`save` 失败时 `onUserProfileUpdated` 不会被调用,persona 与磁盘仍一致;模型或调用方重试一次即成功);`load` 失败时 `lastAccessedAt` 未刷新,该记忆在淘汰队列里保持原位、看起来比实际更"冷"。`.md.tmp` 不在 `list()` 结果内(按扩展名 `md` 过滤),既不占名额也不会被读,下次同名写入直接覆盖回收。不加重试是有意取舍:数据零风险,代价只是"偶发一次工具调用失败 + 一个几十字节的垃圾文件",而重试要给 Store 引入平台相关分支和一条需要构造句柄占用的用例。若将来要消除,正确做法是在 `move` 处捕获 `AccessDeniedException` 做退避重试(实测退避 20ms 重试一次即可 100% 成功),而不是放弃 `ATOMIC_MOVE` 退化成非原子覆盖。

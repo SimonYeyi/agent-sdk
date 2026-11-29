@@ -371,6 +371,57 @@ class SharedMemorySaveToolTest {
     }
 
     @Test
+    fun `append with a multi-line content is rejected instead of adding several entries`() = runTest {
+        val store = FakeSharedMemoryStore()
+        val loader = SharedMemoryLoader.create(store, 5)
+        loader.modify("travel") { md("travel", body = "- a") }
+        val before = store.contentOf("travel")
+
+        val result = tool(loader).execute(args(name = "travel", content = "- b\n- c"), context)
+
+        assertTrue(result.isError)
+        assertTrue("single line" in result.text(), result.text())
+        assertEquals(before, store.contentOf("travel"), "a rejected save must not add entries")
+    }
+
+    @Test
+    fun `update with a multi-line content is rejected so the entry stays one line`() = runTest {
+        val store = FakeSharedMemoryStore()
+        val loader = SharedMemoryLoader.create(store, 5)
+        loader.modify("travel") { md("travel", body = "- a\n- b") }
+        val before = store.contentOf("travel")
+
+        // 放行的话一行会变成两行:新写进来的那行还能匹配,残留的半截就再也没法整条定位
+        val result = tool(loader).execute(
+            args(name = "travel", mode = "update", oldText = "- b", content = "- B\n- C"),
+            context,
+        )
+
+        assertTrue(result.isError)
+        assertTrue("single line" in result.text(), result.text())
+        assertEquals(before, store.contentOf("travel"))
+    }
+
+    @Test
+    fun `a carriage return is rejected even without a line feed`() = runTest {
+        val store = FakeSharedMemoryStore()
+        val loader = SharedMemoryLoader.create(store, 5)
+        var storeEntered = false
+        store.onBeforeModify = { storeEntered = true }
+
+        // 旧 Mac 风格的 CR 单独出现,lines() 一样会按它断行
+        val result = tool(loader).execute(
+            args(name = "travel", description = "d", content = "- b\r- c"),
+            context,
+        )
+
+        assertTrue(result.isError)
+        assertTrue("single line" in result.text(), result.text())
+        assertFalse(storeEntered, "argument validation must happen before opening the lock")
+        assertNull(store.contentOf("travel"))
+    }
+
+    @Test
     fun `an over-long description is rejected instead of truncated`() = runTest {
         val store = FakeSharedMemoryStore()
         val loader = SharedMemoryLoader.create(store, 5)
@@ -483,6 +534,36 @@ class SharedMemorySaveToolTest {
 
         // 未脚本化任何响应 → FakeLlmProvider.chat 内部 check 失败并抛异常
         val result = tool(loader, maxFileCharSize = 100, provider = FakeLlmProvider())
+            .execute(args(name = "big", description = "d", content = content), context)
+
+        assertFalse(result.isError, result.text())
+        assertEquals(content, SharedMemory.bodyOf(store.contentOf("big")!!))
+        assertTrue("WARNING" in result.text(), result.text())
+    }
+
+    @Test
+    fun `a multi-line summary is normalized to one entry per line`() = runTest {
+        val store = FakeSharedMemoryStore()
+        val loader = SharedMemoryLoader.create(store, 5)
+        // LLM 常回带整体缩进、空行与行尾空白:原样落盘就是既定位不到也删不掉的残留行
+        val summary = "  - a  \n\n\t- b\n   \n- c  "
+
+        val result = tool(loader, maxFileCharSize = 100, provider = providerReturning(summary))
+            .execute(args(name = "big", description = "d", content = "y".repeat(200)), context)
+
+        assertFalse(result.isError, result.text())
+        assertEquals("- a\n- b\n- c", SharedMemory.bodyOf(store.contentOf("big")!!))
+        assertTrue("compressed" in result.text(), result.text())
+    }
+
+    @Test
+    fun `a summary of only blank lines is discarded and the original is stored`() = runTest {
+        val store = FakeSharedMemoryStore()
+        val loader = SharedMemoryLoader.create(store, 5)
+        val content = "y".repeat(200)
+
+        // 规范化后什么都不剩:不能当成压缩结果写下去,否则整条记忆被清空
+        val result = tool(loader, maxFileCharSize = 100, provider = providerReturning("\n \n\t\n"))
             .execute(args(name = "big", description = "d", content = content), context)
 
         assertFalse(result.isError, result.text())
