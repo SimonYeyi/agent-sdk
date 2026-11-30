@@ -208,6 +208,38 @@ class SharedMemoryPluginTest {
     }
 
     @Test
+    fun `a profile written by another session is visible on the next render`() = runTest {
+        val store = FakeSharedMemoryStore()
+        val (sessionA, _) = install(store)
+        val (sessionB, _) = install(store)   // 两个会话共享同一份存储(同一目录)
+
+        assertFalse("<user-profile>" in sessionB.persona.toString())
+
+        // A 写入,不通知 B:B 下一次渲染自己读盘
+        sessionA.saveTool().execute(args(name = "user", content = "- 喜欢日料"), toolContext)
+
+        val text = sessionB.persona.toString()
+        assertTrue("- 喜欢日料" in text, text)
+        assertEquals(1, text.occurrences("<user-profile>"))
+    }
+
+    @Test
+    fun `an external write to user md is picked up without any save in this session`() = runTest {
+        val store = FakeSharedMemoryStore()
+        store.put(SharedMemory.RESERVED_USER, md("user", body = "- 喜欢海鲜"))
+        val (context, _) = install(store)
+        assertTrue("- 喜欢海鲜" in context.persona.toString())
+
+        // 模拟宿主或其他进程直接改盘
+        store.put(SharedMemory.RESERVED_USER, md("user", body = "- 喜欢火锅"))
+
+        val text = context.persona.toString()
+        assertTrue("- 喜欢火锅" in text, text)
+        assertFalse("- 喜欢海鲜" in text)
+        assertEquals(1, text.occurrences("<user-profile>"))
+    }
+
+    @Test
     fun `a compressed user write refreshes the persona with the summary`() = runTest {
         val store = FakeSharedMemoryStore()
         store.put(SharedMemory.RESERVED_USER, md("user", body = "- 喜欢海鲜"))

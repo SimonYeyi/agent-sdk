@@ -60,5 +60,5 @@ internal class FakeSharedMemoryStore : SharedMemoryStore {
     override suspend fun exists(name: String): Boolean = files.containsKey(name)
 
     override suspend fun list(): List<String> =
-        files.keys.filter { it != SharedMemory.RESERVED_USER && MEMORY_NAME_PATTERN.matches(it) }
+        files.keys.filter { MEMORY_NAME_PATTERN.matches(it) }
 }

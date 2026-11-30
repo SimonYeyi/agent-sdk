@@ -47,8 +47,9 @@ private const val MAX_COMPRESS_INPUT_FACTOR = 4
  * - 写入后若 newBody 超过上限(字符数,≈ token;普通记忆取 maxFileCharSize,
  *   user 取 min(maxFileCharSize, [SharedMemory.MAX_USER_BODY_CHARS])),先在 transform 内
  *   同步调 LLM 压缩,算完 finalBody 再一次性写入(与 write 同一把 per-name 锁,无竞态窗口)
- * - 写入的是 user 时,写成功后调 [onUserProfileUpdated] 把**最终正文**(可能已被压缩)原位替换进
- *   system prompt 的 user 段落。下一次 buildRequest 就看到新值——user 永远不会停在 install 快照上。
+ *
+ * **不负责刷新 system prompt**:user 段落是插件注册的动态段落,每次渲染读磁盘正文,
+ * 所以本工具只管落盘;下一次构建请求自然看到新值(含其他会话的写入)。
  *
  * **不判淘汰**:写入即视为访问。单条超出 maxFileCharSize 时先试压缩,但压缩可能失败——
  * 所以它是**软上限**(失败时原文照存并回执 WARNING);真正拦死超长入参的是"超过上限 4 倍
@@ -65,8 +66,6 @@ internal class SharedMemorySaveTool(
     private val loader: SharedMemoryLoader,
     private val maxFileCharSize: Int,
     private val llmProvider: LlmProvider?,
-    /** user 正文落盘后的回调(由插件注入,内部调 addInstruction 原位替换 persona 段落);测试可传 null。 */
-    private val onUserProfileUpdated: ((String) -> Unit)? = null,
 ) : Tool {
     override val name: String = "save_shared_memory"
 
@@ -164,7 +163,6 @@ internal class SharedMemorySaveTool(
         // 只能留个记号带出来。校验原因两两互斥,所以一个 String 就够,不必每个校验一个布尔。
         var failure: String? = null     // 非 null = 本次未落盘,外层原样返回这条错误
         var note = ""                   // 成功时的附注(正文被压缩 / 超限照存)
-        var storedBody = ""             // 最终写入的正文(user 用它刷新 system prompt)
         // 删除条目时换成 "Removed one entry from memory ...";默认是写入成功的回执
         var receipt = "Saved memory '$name'."
 
@@ -242,20 +240,12 @@ internal class SharedMemorySaveTool(
                     note = " WARNING: content exceeds the size limit and compression failed; it was stored as-is."
                 }
             }
-            storedBody = finalBody          // 供 user 刷新 persona 段落用
             meta.copy(lastAccessedAt = now).render(finalBody)   // 写入即访问
         }
 
         // 锁内校验只负责把"为什么失败"记下来(原因互斥,一个变量够),
         // 这里统一转成错误结果——文案已在判定点就地给出,不必再按标志位翻译一遍
         failure?.let { return ToolExecutionResult.error(it) }
-
-        // user 的正文就是 system prompt 的一部分:写成功后立即把最终正文(可能已被压缩)
-        // 原位替换进 persona。这是 user "永远最新" 的唯一机制:不需要 turn hook,也不需要重读磁盘。
-        // 压缩会改写正文,所以这里必须用落盘后的 storedBody,而不是调用方传入的 content。
-        if (name == SharedMemory.RESERVED_USER) {
-            onUserProfileUpdated?.invoke(storedBody)
-        }
 
         // 回执只给模型能据此行动的信息:字符数不回;压缩/超限必须回,
         // 否则模型会以为磁盘上还是它写下的原文,后续 update 的 old_text 就对不上。

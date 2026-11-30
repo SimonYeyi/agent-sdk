@@ -86,7 +86,7 @@ class SharedMemoryDiskWriteTest {
     }
 
     private fun saveTool(maxFileCharSize: Int = 8_000): SharedMemorySaveTool =
-        SharedMemorySaveTool(loader, maxFileCharSize, FakeLlmProvider(), null)
+        SharedMemorySaveTool(loader, maxFileCharSize, FakeLlmProvider())
 
     private class RecordingContext : AgentPluginContext {
         override val hookPipeline: AgentHook = FakeAgentHook

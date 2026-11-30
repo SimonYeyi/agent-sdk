@@ -83,14 +83,16 @@ class SharedMemoryStoreTest {
     }
 
     @Test
-    fun `list only returns valid memory names`() = runTest {
+    fun `list returns every valid memory name including the reserved profile`() = runTest {
         store.modify("travel") { "x" }
         store.modify(SharedMemory.RESERVED_USER) { "user body" }
         File(tempDir.toFile(), "中文.md").writeText("x")
         File(tempDir.toFile(), "a b.md").writeText("x")
         File(tempDir.toFile(), "x.md.tmp").writeText("x")
 
-        assertEquals(listOf("travel"), store.list())
+        // user.md 不是存储层的例外:它照样是一个合法的记忆文件,
+        // "不计条数、不参与淘汰"是 loader 的策略(见 SharedMemoryLoaderTest)
+        assertEquals(setOf("travel", SharedMemory.RESERVED_USER), store.list().toSet())
     }
 
     @Test

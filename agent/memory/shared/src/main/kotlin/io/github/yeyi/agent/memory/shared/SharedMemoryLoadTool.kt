@@ -50,8 +50,8 @@ internal class SharedMemoryLoadTool(private val loader: SharedMemoryLoader) : To
                 ?: return ToolExecutionResult.error("Missing 'name'")
         )
 
-        // 保留名拦截:user.md 不在 list() 里,但 loader.load 直读文件、不查快照,
-        // 只靠快照排除挡不住它,必须在工具层显式拒绝
+        // 保留名拦截:user.md 不进 loader 的快照(它每轮随 system prompt 下发),
+        // 但 loader.load 直读文件、不查快照,只靠快照排除挡不住它,必须在工具层显式拒绝
         if (name == SharedMemory.RESERVED_USER) {
             return ToolExecutionResult.error(
                 "'${SharedMemory.RESERVED_USER}' is the auto-injected user profile and is not in the memory list; " +

@@ -47,6 +47,29 @@ class SharedMemoryLoaderTest {
     }
 
     @Test
+    fun `userProfile returns the body without writing to disk`() {
+        val store = FakeSharedMemoryStore()
+        val rendered = content("user", at(0), "- 喜欢海鲜")
+        store.put(SharedMemory.RESERVED_USER, rendered)
+        val loader = SharedMemoryLoader.create(store, maxFileCount = 5)
+
+        assertEquals("- 喜欢海鲜", loader.userProfile())
+        // 同步读不刷新 lastAccessedAt、不落盘：渲染路径不能有副作用
+        assertEquals(rendered, store.contentOf(SharedMemory.RESERVED_USER))
+    }
+
+    @Test
+    fun `userProfile returns null when missing or blank`() {
+        val store = FakeSharedMemoryStore()
+        val loader = SharedMemoryLoader.create(store, maxFileCount = 5)
+
+        assertNull(loader.userProfile())
+
+        store.put(SharedMemory.RESERVED_USER, content("user", at(0), "   "))
+        assertNull(loader.userProfile())
+    }
+
+    @Test
     fun `load of a missing name returns null and creates nothing`() = runTest {
         val store = FakeSharedMemoryStore()
         val loader = SharedMemoryLoader.create(store, maxFileCount = 5)
