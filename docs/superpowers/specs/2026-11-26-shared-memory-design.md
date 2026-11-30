@@ -138,7 +138,16 @@ internal data class SharedMemory(
 
     companion object {
         /** 保留名:跨会话用户画像。不参与记忆清单,也不允许 LLM 直接 load。 */
-        const val RESERVED_USER: String = "user"
+        const val USER_PROFILE_NAME: String = "user"
+
+        /**
+         * user 画像的完整定义:既给模型当判据("哪些信息算画像"),也直接充当新建 user.md 时
+         * frontmatter 的 description(给读者看的"这份文件装什么")。
+         * 带"用户画像:"前缀是刻意的:frontmatter 里没有上下文,必须能单独成句;
+         * 工具描述里则用引号把整段框成类别定义。
+         */
+        const val USER_PROFILE_DESCRIPTION: String =
+            "用户画像：关于用户本人的长期设定与事实(偏好、背景、习惯、身份、社交关系等)"
 
         /**
          * description 的长度上限(字符数)。
@@ -161,7 +170,7 @@ internal data class SharedMemory(
          * 因此它不能沿用 `maxFileCharSize`(单条记忆的预算,默认 8000),必须有按"每轮"计的
          * 更紧上限:save 工具对 user 取 min(maxFileCharSize, 本值)——只收紧,不放宽。
          *
-         * 放在这里而不是 save 工具内:它是"user 这条保留记忆"的规则,与 [RESERVED_USER]
+         * 放在这里而不是 save 工具内:它是"user 这条保留记忆"的规则,与 [USER_PROFILE_NAME]
          * 归属同一条线——关于 user 的一切都在本类声明。本类自身不消费它:[parse] / [render]
          * 不检查正文长度,外部写入的超长 user.md 照样能读;真正执行它的只有 save 工具。
          *
@@ -230,7 +239,7 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * **internal**:宿主拿不到本类,也就不存在"忘记调 reload"或"调错顺序"的问题。
  *
- * - [reload] 是淘汰的唯一判定点:扫描根目录所有 `.md` 文件(排除 `user.md`),
+ * - [reload] 是淘汰的唯一判定点:扫描根目录所有 `.md` 文件(保留名 `user` 跳过,不进快照),
  *   记忆条数超过 [maxFileCount] 时按 lastAccessedAt 由远到近删除,再用剩下的记忆整体替换快照。
  * - 没有时间维度的遗忘:条数没超就一条不删,所以快照里可能存在很久没被访问的记忆。
  * - [load] 是读出路径:在 per-name 锁内取正文并刷新访问时间,不判淘汰,完成后自动 [reload]。
@@ -308,7 +317,7 @@ internal class SharedMemoryLoader private constructor(
      * 淘汰规则(只在超出条数时生效):
      * - 只数条数,不量字节:`load_shared_memory` 的 description 要列出全部记忆名,
      *   条数才是上下文里真正装不下的东西;单条的体积另由 save 时的压缩尽力收进预算(软上限,失败则原文照存)。
-     *   `user.md` 不在 [SharedMemoryStore.list] 里,既不占名额也不参与淘汰。
+     *   `user` 是保留名:store 照样把它列在清单里,本类构建快照时跳过它,因此既不占名额也不参与淘汰。
      * - 按 lastAccessedAt 升序淘汰(最久未访问先删),平局按 name 升序,保证可断言。
      * - 快照按 name 升序构建:清单顺序不随文件系统枚举顺序变,`load_shared_memory` 的
      *   工具描述因此逐轮稳定(不白白打乱 prompt 前缀)。
@@ -319,9 +328,10 @@ internal class SharedMemoryLoader private constructor(
      * 调用约束:不得在任何 per-name 锁内调用(会自锁)。
      */
     private suspend fun reload(): Unit = mutex.withLock {
-        // 1. 全量读取:坏文件跳过(不占名额、不删)
+        // 1. 全量读取:坏文件跳过(不占名额、不删);user 是保留名,不进快照
         val metas = LinkedHashMap<String, SharedMemory>()
         for (name in memoryStore.list().sorted()) {
+            if (name == SharedMemory.USER_PROFILE_NAME) continue
             val content = runCatching { memoryStore.read(name) }.getOrNull() ?: continue
             metas[name] = SharedMemory.parse(name, content)
         }
@@ -420,17 +430,16 @@ internal object SharedMemoryPluginConfig
  * 共享记忆插件的接线类。
  *
  * 直接实现 [AgentPlugin],install 阶段完成:
- * 1. 经 loader.modify(RESERVED_USER) 确保 `user.md` 存在(不存在则写空正文模板)
- * 2. refreshUserProfile(userBody) 注入 `user.md` 正文到 persona 尾部独立段落(正文为空则跳过)
+ * 1. 经 loader.modify(USER_PROFILE_NAME) 确保 `user.md` 存在(不存在则写空正文模板)
+ * 2. addInstruction("user-profile") { loader.userProfile() } 注册**动态段落**:
+ *    每次渲染 system prompt 时读一次 user.md(正文为空则不注入)
  * 3. registerTool(SharedMemoryLoadTool(loader))  → load_shared_memory
- * 4. registerTool(SharedMemorySaveTool(loader, maxFileCharSize, llmProvider, refreshUserProfile))
- *    → save_shared_memory,同时把刷新入口注入给工具
+ * 4. registerTool(SharedMemorySaveTool(loader, maxFileCharSize, llmProvider)) → save_shared_memory
  *
- * **运行期刷新（user 永远最新）**:插件保留 [AgentPluginContext] 引用，把
- * `addInstruction(新正文, "user-profile")` 包装成回调交给 save 工具；工具写完 user 成功后调用它，
- * 把最新正文**原位替换**进 system prompt 段落。因此 user 永远等于"磁盘上那一刻的正文"，
- * 不需要 turn hook，也不需要每轮重读:[ReActAgent.buildRequest] 每轮都重新 `persona.toString()`，
- * 运行期 `addInstruction` 立即生效。
+ * **user 永远等于磁盘当前值**:段落是 supplier,[ReActAgent.buildRequest] 每轮都重新
+ * `persona.toString()`,所以本会话写、其他会话写,都在下一次构建请求时生效——不需要 save 工具
+ * 回调、不需要 turn hook,也不持有其他会话的任何引用。读取走 [SharedMemoryLoader.userProfile]:
+ * 渲染发生在同步的 `toString()` 里,挂起读由它内部 runBlocking 桥接(不加锁、不写盘)。
  *
  * 插件不持有 [SharedMemoryStore]、也不调 reload():存储、快照与条数淘汰都由 [SharedMemoryLoader]
  * 独占维护,读写入口内部自动重建快照。
@@ -446,41 +455,30 @@ internal class SharedMemoryPlugin(
     override fun configure(block: SharedMemoryPluginConfig.() -> Unit) { /* no-op,配置已在构造器完成 */ }
 
     override fun install(context: AgentPluginContext) {
-        // user 的刷新入口:save 写成功后调它,把最新正文原位替换进 persona。
-        // label 固定 "user-profile":addInstruction 遇同名段落即原位替换,不追加。
-        // 在这里捕获 context(而不是让工具去拿),契约最窄:工具只知道"user 变了,该通知一下"。
-        val refreshUserProfile: (String) -> Unit = { newBody ->
-            context.addInstruction(newBody, "user-profile")
-        }
+        runBlocking { ensureUserMemory() }   // 只保证文件存在;正文由动态段落每轮读取
 
-        val userBody = runBlocking { initialize() }  // ensureUserMemory;内部 loader.modify 已自动 reload
-        // 注入 user.md 正文到 persona 尾部独立段落(具名 label,便于后续原位刷新)。
-        // 不在这里加标题/占位:"存在一个可写的 user 记忆"由 save_shared_memory 的 description 告知,
-        // 每轮随 tools 下发,比 persona 里的固定文字更可靠。
-        if (userBody.isNotBlank()) refreshUserProfile(userBody)
+        // 每轮渲染时读一次 user.md:本会话与其他会话的写入都在下一轮生效。
+        // 不存在/正文空白/读取失败时 supplier 返回 null,段落整段省略。
+        // label 固定 "user-profile":同名段落原位替换,不追加。
+        context.addInstruction("user-profile") { loader.userProfile() }
 
         // 注册两个工具(普通 Tool,不经过 CapabilityAdapter)
         context.registerTool(SharedMemoryLoadTool(loader))
-        context.registerTool(
-            SharedMemorySaveTool(loader, maxFileCharSize, llmProvider, refreshUserProfile)
-        )
+        context.registerTool(SharedMemorySaveTool(loader, maxFileCharSize, llmProvider))
     }
 
-    // 不再显式调 reload():loader.modify 内部已完成快照重建 + 条数淘汰
-    private suspend fun initialize(): String = ensureUserMemory()
-
-    // 若 user.md 不存在,创建空模板;返回 user.md 正文(供 install 注入)
-    private suspend fun ensureUserMemory(): String {
+    // 若 user.md 不存在,创建空模板。
+    // 已存在时 transform 原样返回当前内容,store 对"内容未变"做 no-op(零 IO),重复 install 不重写文件;
+    // 真正发生的只有 loader.modify 末尾的 reload,install 的首次条数检查就靠它。
+    private suspend fun ensureUserMemory() {
         val empty = SharedMemory.create(
-            name = SharedMemory.RESERVED_USER,
-            description = "用户画像,每轮主动注入 system prompt",
+            name = SharedMemory.USER_PROFILE_NAME,
+            description = SharedMemory.USER_PROFILE_DESCRIPTION,
             now = Instant.now(),
         )
-        // 已存在时 modify 会原样重写一次(原子替换),成本可接受;顺带的 reload 完成 install 首次条数检查
-        val content = loader.modify(SharedMemory.RESERVED_USER) { current ->
+        loader.modify(SharedMemory.USER_PROFILE_NAME) { current ->
             current ?: empty.render(body = "")
-        } ?: return ""
-        return SharedMemory.bodyOf(content)
+        }
     }
 }
 ```
@@ -538,9 +536,9 @@ internal class SharedMemoryLoadTool(
         )
 
         // 保留名拦截:user.md 不参与记忆清单,只通过 system prompt 暴露,不允许直接 load
-        if (name == SharedMemory.RESERVED_USER) {
+        if (name == SharedMemory.USER_PROFILE_NAME) {
             return ToolExecutionResult.error(
-                "'${SharedMemory.RESERVED_USER}' is the auto-injected user profile and is not in the memory list; " +
+                "'${SharedMemory.USER_PROFILE_NAME}' is the auto-injected user profile and is not in the memory list; " +
                     "its content is already in your system prompt. Use save_shared_memory to update it."
             )
         }
@@ -603,8 +601,8 @@ private const val MAX_COMPRESS_INPUT_FACTOR = 4
  * - 写入后若 newBody 超过上限(字符数,≈ token;普通记忆取 maxFileCharSize,
  *   user 取 min(maxFileCharSize, [SharedMemory.MAX_USER_BODY_CHARS])),先在 transform 内
  *   同步调 LLM 压缩,算完 finalBody 再一次性写入(与 write 同一把 per-name 锁,无竞态窗口)
- * - 写入的是 user 时,写成功后调 [onUserProfileUpdated] 把**最终正文**(可能已被压缩)原位替换进
- *   system prompt 的 user 段落。下一次 buildRequest 就看到新值——user 永远不会停在 install 快照上。
+ * - 写入的是 user 时**不需要任何通知**:system prompt 里的画像段落是 supplier,下一次
+ *   buildRequest 渲染时自己从磁盘读——user 永远不会停在 install 快照上。
  *
  * **不判淘汰**:写入即视为访问。单条超出上限时先试压缩,但压缩可能失败——
  * 所以它是**软上限**(失败时原文照存并回执 WARNING);真正拦死超长入参的是"超过上限 4 倍
@@ -621,8 +619,6 @@ internal class SharedMemorySaveTool(
     private val loader: SharedMemoryLoader,
     private val maxFileCharSize: Int,
     private val llmProvider: LlmProvider?,
-    /** user 正文落盘后的回调(由插件注入,内部调 addInstruction 原位替换 persona 段落);测试可传 null。 */
-    private val onUserProfileUpdated: ((String) -> Unit)? = null,
 ) : Tool {
     override val name: String = "save_shared_memory"
 
@@ -632,8 +628,8 @@ internal class SharedMemorySaveTool(
 
         记忆按主题分文件:每个主题一个独立的 .md 文件,同类信息写进同一个文件,新主题新建一个。
 
-        先判断信息是否属于用户画像(user.md):关于用户本人的长期设定与事实(偏好、背景、习惯、身份等),用 name="user" 写入。
-        - system prompt 里的 <user-profile> 就是 user.md 的现有内容,update 时引用其中原文作 old_text；
+        先判断信息是否属于“${SharedMemory.USER_PROFILE_DESCRIPTION}”,用 name="user" 写入。
+        - system prompt 里的 <user-profile> 就是用户画像的现有内容,update 时引用其中原文作 old_text；
         - 它每轮自动注入 system prompt,所以要精炼:只留对以后对话有用的结论,不要写过程。
 
         其余信息根据 load_shared_memory 工具描述里的记忆文件清单决定归属:
@@ -705,7 +701,7 @@ internal class SharedMemorySaveTool(
         val now = Instant.now()
         // 取 min 而不是直接用常量:宿主把 maxFileCharSize 调得更紧时 user 跟着更紧,
         // 但不能反向放宽——放宽等于允许每轮多付几千字符。上限本身的理由见 MAX_USER_BODY_CHARS。
-        val limit = if (name == SharedMemory.RESERVED_USER) {
+        val limit = if (name == SharedMemory.USER_PROFILE_NAME) {
             minOf(maxFileCharSize, SharedMemory.MAX_USER_BODY_CHARS)
         } else {
             maxFileCharSize
@@ -717,7 +713,6 @@ internal class SharedMemorySaveTool(
         // 只能留个记号带出来。校验原因两两互斥,所以一个 String 就够,不必每个校验一个布尔。
         var failure: String? = null     // 非 null = 本次未落盘,外层原样返回这条错误
         var note = ""                   // 成功时的附注(正文被压缩 / 超限照存)
-        var storedBody = ""             // 最终写入的正文(user 用它刷新 system prompt)
         // 删除条目时换成 "Removed one entry from memory ...";默认是写入成功的回执
         var receipt = "Saved memory '$name'."
 
@@ -795,20 +790,12 @@ internal class SharedMemorySaveTool(
                     note = " WARNING: content exceeds the size limit and compression failed; it was stored as-is."
                 }
             }
-            storedBody = finalBody          // 供 user 刷新 persona 段落用
             meta.copy(lastAccessedAt = now).render(finalBody)  // 写入即访问
         }
 
         // 锁内校验只负责把"为什么失败"记下来(原因互斥,一个变量够),
         // 这里统一转成错误结果——文案已在判定点就地给出,不必再按标志位翻译一遍
         failure?.let { return ToolExecutionResult.error(it) }
-
-        // user 的正文就是 system prompt 的一部分:写成功后立即把最终正文(可能已被压缩)
-        // 原位替换进 persona。这是 user "永远最新" 的唯一机制:不需要 turn hook,也不需要重读磁盘。
-        // 压缩会改写正文,所以这里必须用落盘后的 finalBody,而不是调用方传入的 content。
-        if (name == SharedMemory.RESERVED_USER) {
-            onUserProfileUpdated?.invoke(storedBody)
-        }
 
         // 回执只给模型能据此行动的信息:字符数不回;压缩/超限必须回,
         // 否则模型会以为磁盘上还是它写下的原文,后续 update 的 old_text 就对不上。
@@ -878,7 +865,7 @@ internal val MEMORY_NAME_PATTERN: Regex = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}
  * 把模型回传的 name 归一成记忆名:末尾的 `.md` 是文件后缀,不是名字的一部分。
  *
  * 模型常照着工具清单里的条目或磁盘上的文件名把后缀一起带回来("travel.md")。不归一的话:
- * 普通记忆会落成 `travel.md.md`;`user.md` 更糟——它不等于 [SharedMemory.RESERVED_USER],
+ * 普通记忆会落成 `travel.md.md`;`user.md` 更糟——它不等于 [SharedMemory.USER_PROFILE_NAME],
  * 于是既不刷新 system prompt 里的画像、绕开保留名的长度上限,还会在清单里冒出一条名为
  * "user.md" 的普通记忆。只在工具入口归一:store 仍按原文严格校验。
  *
@@ -933,7 +920,9 @@ internal interface SharedMemoryStore {
     /**
      * 所有 `.md` 文件名(不含后缀),即 reload 的条数统计与淘汰候选集。
      *
-     * 过滤三件事:排除 [SharedMemory.RESERVED_USER]、只保留符合 [MEMORY_NAME_PATTERN] 的名字、忽略 `.tmp` 残留。
+     * 只负责文件布局:只保留符合 [MEMORY_NAME_PATTERN] 的名字、忽略 `.tmp` 残留。
+     * **不**排除 `user.md` —— "画像是保留名、不计条数、不参与淘汰"是 [SharedMemoryLoader] 的策略,
+     * store 只回答"目录里有哪些记忆文件"。
      */
     suspend fun list(): List<String>
 }
@@ -946,7 +935,6 @@ internal interface SharedMemoryStore {
  *   这里不自建——两处 mkdir 会掩盖"谁负责建目录",且 `File.mkdirs()` 失败只返回 false,
  *   把原因静默吞掉,直到读写时才以空清单 / `NoSuchFileException` 的形式暴露
  * - IO 走 [Dispatchers.IO]
- * - `user.md` 文件存在但不列入 list()(避免被 loader 当作普通记忆参与条数统计与淘汰)
  * - 非记忆文件不参与:名字不符合 [MEMORY_NAME_PATTERN] 的 `.md` 与 `.tmp` 残留都不进 list(),
  *   因此既不占名额也不会被淘汰(宿主可以在同目录放其他文件)
  * - per-name 互斥:[locks] 为每个 name 维护一把 [Mutex],[modify] 全程持锁,
@@ -1007,7 +995,6 @@ internal class PathSharedMemoryStore(private val directory: Path) : SharedMemory
         directory.toFile()
             .listFiles { f ->
                 f.extension == "md" &&
-                    f.nameWithoutExtension != SharedMemory.RESERVED_USER &&
                     MEMORY_NAME_PATTERN.matches(f.nameWithoutExtension)  // 非法名字(中文 / 空格)一律当非记忆文件
             }
             ?.map { it.nameWithoutExtension }
@@ -1071,13 +1058,11 @@ AgentBuilder.sharedMemory(directory, maxFileCount, maxFileCharSize, llmProvider)
                                                        # 已存在则复用;传了不同 maxFileCount 直接报错
   → plugin(SharedMemoryPlugin(loader, maxFileCharSize, llmProvider))
     → SharedMemoryPlugin.install(context)
-      → runBlocking { initialize() }
-        → ensureUserMemory()             # 经 loader.modify(RESERVED_USER) 建空模板;完成后 loader 内部已自动 reload
-      → 构造 refreshUserProfile = { body -> context.addInstruction(body, "user-profile") }  # 保留 context;同名 label 即原位替换
-      → if (userBody.isNotBlank()) refreshUserProfile(userBody)   # 首次注入也走同一条路径
+      → runBlocking { ensureUserMemory() }         # 经 loader.modify(USER_PROFILE_NAME) 建空模板;完成后 loader 内部已自动 reload
+      → context.addInstruction("user-profile") { loader.userProfile() }   # 动态段落:每轮渲染时读一次 user.md
       → context.registerTool(SharedMemoryLoadTool(loader))                    # load_shared_memory
-      → context.registerTool(SharedMemorySaveTool(loader, maxFileCharSize, llmProvider, refreshUserProfile))
-                                                                           # save_shared_memory(带 user 刷新回调)
+      → context.registerTool(SharedMemorySaveTool(loader, maxFileCharSize, llmProvider))
+                                                                           # save_shared_memory
 ```
 
 ### 5.2 每轮 LLM 请求
@@ -1136,7 +1121,7 @@ save_shared_memory.execute({name, content, mode, old_text?})
   → loader.modify 内部自动 reload()                     # 新记忆进入快照 + 条数超额时淘汰其他最久未访问的
   → 锁内只记失败原因(正文超大 / description 缺失或超长 / old_text 未命中),
     由外层统一返回对应 error(均不落盘)
-  → name == "user" → onUserProfileUpdated(storedBody)    # 用落盘后的最终正文原位替换 persona 里的 user 段落
+  → 写入成功 → 回执(不回显正文)
   → 返回回执与附注(回执:默认 Saved,删条目时 Removed;附注:压缩说明 / 超限 WARNING / 无)
 ```
 
@@ -1161,18 +1146,18 @@ save 返回时文件已是最终态(压缩后或未压缩),下一轮 load 直接
 ### 6.1 `user.md` 处理
 
 - 创建:`install` 时若不存在,创建空模板(真实元数据 + 空正文)。
-- 读取:不在记忆清单中(`SharedMemoryStore.list()` 排除 `user`),且 `SharedMemoryLoadTool` 对保留名直接返回错误——
+- 读取:不在记忆清单中(**loader 构建快照时跳过** `user`;store 的 `list()` 只枚举合法 `.md`),且 `SharedMemoryLoadTool` 对保留名直接返回错误——
   这是必需的:**`loader.load(name)` 不再经过快照**,快照排除 user 挡不住它,必须在工具层显式拦(直接读文件就能读到)。
   判定前先经 `canonicalMemoryName` 归一(递归剥掉末尾的 `.md`),否则 `user.md` 这个写法就能绕开拦截。
-- 写入:`save_shared_memory("user", ...)` 允许。append 用于累积新画像条目;update 用于"忘记 xxx"/"改一下 xxx"——正文一行一条,LLM 从 system prompt 中看到 user.md 现有内容,引用要改的**那一整行**作 old_text,提供 content 作新版本(空串表示删除该行)。user.md 不在 `list()` 里,LLM 不能 load,所以 update 的 old_text 只能凭 system prompt 中注入的内容引用——这正是下面"写时刷新"必须要成立的原因。
-- 注入与刷新:两件事,一个 label(`user-profile`)。
-  - `install` 时读 `user.md` 正文,`addInstruction(body, "user-profile")` 注入 persona 尾部独立段落;正文为空时不注入。
-  - 每次 `save_shared_memory("user", ...)` **成功后**,插件用**落盘后的最终正文**(可能已被压缩)调 `addInstruction(新正文, "user-profile")` 原位替换该段落。工具通过构造器注入的 `onUserProfileUpdated` 回调通知插件,自己不知道 persona 的存在。
-  - 关键依据:`AgentPersona.extra(content, label)` 对同名 label 是原位替换;`ReActAgent.buildRequest` 每轮重新 `persona.toString()`。所以运行期写一次,模型下一次请求就看到新值。
-  - 结论:**user 永远与磁盘一致**,不依赖 turn hook,也没有"要等下一次会话"的窗口。
-  - 正文被清空时注入空串(渲染为空段落)。`AgentPluginContext` 没有 remove 接口,而跳过刷新会让模型继续看到过期画像——空段落是两害中更轻的一个。
-- 告知 `user` 可写不靠 persona:save 工具 description 里明确写了"先判断信息是否属于用户画像(user.md),用 name=`user` 写入"。工具描述每轮都随 `tools` 下发,不依赖正文是否为空。
-- 淘汰豁免:`user.md` 不在 `list()` 中,reload 不数它也不淘汰它。
+- 写入:`save_shared_memory("user", ...)` 允许。append 用于累积新画像条目;update 用于"忘记 xxx"/"改一下 xxx"——正文一行一条,LLM 从 system prompt 中看到 user.md 现有内容,引用要改的**那一整行**作 old_text,提供 content 作新版本(空串表示删除该行)。user.md 由 loader 快照排除,LLM 列不出也 load 不到,所以 update 的 old_text 只能凭 system prompt 中注入的内容引用——这正是画像段落必须"每轮从磁盘读"的原因。
+- 注入与刷新:同一件事,一个 label(`user-profile`)。
+  - `install` 时注册的是**动态段落**:`addInstruction("user-profile") { loader.userProfile() }`,每次渲染 system prompt 时读一次 `user.md`;不存在 / 正文空白 / 读取失败时 supplier 返回 null,段落整段省略。
+  - 因此本会话 save、其他会话 save、宿主直接改盘,都在**下一次构建请求**时生效;不需要回调通知,也不需要 turn hook。
+  - 关键依据:`AgentPersona` 的 extra 是 supplier,`ReActAgent.buildRequest` 每轮重新 `persona.toString()`;同名 label 原位替换,不会累积。
+  - 结论:**user 永远与磁盘一致**,连"同一进程内另一个实例写的"也一样(它读的是磁盘,不是快照)。
+  - 正文被清空时段落整段消失(不是留一个空段落):supplier 返回 null 即跳过渲染。
+- 告知 `user` 可写不靠 persona:save 工具 description 里明确写了"先判断信息是否属于 <USER_PROFILE_DESCRIPTION>,用 name=`user` 写入"。那句文案就是 `SharedMemory.USER_PROFILE_DESCRIPTION`,与新建 user.md 的 frontmatter description 共用同一份定义(改一处即两处生效)。工具描述每轮都随 `tools` 下发,不依赖正文是否为空。
+- 淘汰豁免:`user` 是保留名——`list()` 照样列出它,`reload()` 构建快照时跳过,所以既不占名额也不淘汰。
 
 ### 6.2 reload 的并发安全
 
@@ -1204,7 +1189,7 @@ save 返回时文件已是最终态(压缩后或未压缩),下一轮 load 直接
 - **唯一判定点**:`SharedMemoryLoader.reload()`。`load()` 与 `SharedMemorySaveTool` 都不判淘汰。
 - **触发时机**:由 loader 的读写入口自动触发——`load` / `modify` 完成各自操作后调一次 `reload()`。工具与插件都不感知。
 - **只有超额才淘汰**:条数 ≤ `maxFileCount` 时一条都不删。"很久没访问"本身不构成删除理由,只在超出条数时才按 `lastAccessedAt` 由远到近腾地方。
-- **计数口径**:目录里符合 `MEMORY_NAME_PATTERN` 的 `.md` 条数(`list()` 的结果);`user.md` 不在其中,既不占名额也不参与淘汰。
+- **计数口径**:目录里符合 `MEMORY_NAME_PATTERN` 的 `.md` 条数(`list()` 的结果,含 `user.md`);`reload` 构建快照时跳过保留名 `user`,所以它既不占名额也不参与淘汰。
 - **单条大小不参与淘汰**:一条很长但没超过 `maxFileCharSize` 的记忆不会被淘汰,压缩是它唯一的约束;反过来,压缩失败留下的超长记忆也不会因为"太大"而被删。
 - **不会删空**:条数上限 ≥ 1 由 DSL 的 `require` 保证,循环条件 `metas.size <= maxFileCount` 一满足就停,所以只会删到刚好回到上限。
 - **本次操作的记忆排在队尾**:load 刚把 lastAccessedAt 刷为 now,save 刚写入 now;reload 在 per-name 锁内二次判定,不与并发读写竞争。
@@ -1232,7 +1217,7 @@ save 返回时文件已是最终态(压缩后或未压缩),下一轮 load 直接
   - `description` 含换行 / 冒号 / 中文时 render → parse 往返后与原值一致(换行已折成空格)
   - `description` 超过 `MAX_DESCRIPTION_CHARS` → `create` 抛 `IllegalArgumentException`;`parse` 原样保留,不静默改写外部写入的 frontmatter
 - `MEMORY_NAME_PATTERN`:接受 `travel` / `user` / `a.b-c_1`;拒绝 `../x`、`a/b`、空串、65 字符、`.hidden`(首字符非字母数字)。
-- `PathSharedMemoryStore`:在 tempdir 上读写删列表,IO 异常路径;`list()` 只返回合法名——`中文.md` / `a b.md` / `x.md.tmp` / `user.md` 都不出现。
+- `PathSharedMemoryStore`:在 tempdir 上读写删列表,IO 异常路径;`list()` 只返回合法名——`中文.md` / `a b.md` / `x.md.tmp` 不出现,**但保留名 `user.md` 会出现**(保留名策略归 loader,不归 store)。
 - `SharedMemoryLoader` 的条数淘汰(`reload` 已 private,经 `load` / `modify` 间接验证):条数未超额时**一条都不删**;超额时按 lastAccessedAt 由远到近删到刚好回到 `maxFileCount`;`user.md` 既不占名额也不淘汰;并发 touch 过的候选被跳过;单条超长但未超 `maxFileCharSize` 不影响淘汰;快照按 name 升序(清单顺序不随文件系统枚举顺序变)。
 - `SharedMemoryLoader.load`:锁内取正文并刷新 lastAccessedAt,不判淘汰(即将被淘汰的文件在删掉前仍能读出);文件不存在返回 null 且不新建空文件。
 - `SharedMemoryLoader.load` / `modify` 完成后快照即同步:调用返回后 `get()` / `all()` 立刻反映新状态,调用方无需(也不应)再自行调 `reload()`。
@@ -1264,9 +1249,9 @@ save 返回时文件已是最终态(压缩后或未压缩),下一轮 load 直接
   - newBody 超过有效上限 × 4 且这次把它撑大 → 返回 error 且不落盘(压缩输入都装不下)
   - 已经超有效上限 × 4 的记忆被 update 改短 → 放行并落盘(否则它永久不可修)
   - save 后条数超额 → 淘汰其他最久未访问的(loader.modify 内部 reload 生效)
-  - `onUserProfileUpdated`:name==`user` 且写入成功时被调用一次,失败路径(正文超大 / description 缺失或超长 / old_text 未命中)不调;其他 name 不调;传 null 时一切照旧。
+  - `SharedMemoryCrossInstanceTest`:两个**独立** loader(各自 store / 锁 / 快照)指向同一目录时,A 写的 `user` 在 B 的下一次渲染可见;A 清空该正文后 B 的段落整段消失;渲染是纯读,不改写文件。
 - `SharedMemoryPlugin.initialize`:user.md 不存在时创建,已存在时不覆盖;正文为空时 install 不注入段落。
-- `SharedMemoryPlugin` 运行期刷新:save("user") 成功后 persona 文本立即更新(v1 → v2),且 `<user-profile>` 只出现一次(原位替换而非追加);save 其他记忆不改变 persona;触发压缩时刷新用的是压缩后正文而非入参 content。
+- `SharedMemoryPlugin` 运行期刷新:save("user") 成功后下一次 `persona.toString()` 即为新正文(v1 → v2),且 `<user-profile>` 只出现一次(原位替换而非追加);save 其他记忆不改变 persona;触发压缩时读到的是压缩后正文而非入参 content;另一实例写入后同样在下一轮可见(见 `SharedMemoryCrossInstanceTest`)。
 - `SharedMemoryLoadTool.execute`:保留名 `user` 返回错误(即使 `user.md` 在磁盘上存在也不返回正文);name 末尾的 `.md` 被剥掉(`load("travel.md")` 与 `load("travel")` 等价,`user.md` 同样按保留名拒绝);不存在的 name 返回 not found。
 
 ### 7.2 集成测试
@@ -1298,7 +1283,7 @@ save 返回时文件已是最终态(压缩后或未压缩),下一轮 load 直接
 8. **`maxFileCharSize` 是软上限**:压缩失败(LLM 报错 / 摘要规范化后为空 / 摘要没变短)时超长正文照存,读路径不做拦截也不截断。真正保证"单条装得下"的只有 `save` 时的压缩这一次尝试。
 9. **记忆文件不支持人工维护**:frontmatter 由 `render` 全量生成,`load` 也会写回(刷新 `lastAccessedAt`),所以手工添加的字段 / 注释 / 换行风格都会在下一次读写时被规范化。`load` 引起的 mtime 变化是**预期行为**——访问时间存在文件里,不写回就记不住;只有把目录纳入 git / 云同步 / 增量备份的宿主需要知道这一点。删文件是允许的(下次 reload 就消失),改内容不是。
 10. **per-name 锁表按 name 累积、不回收**:`PathSharedMemoryStore.locks` 为每个出现过的 name 留一个 `Mutex`,记忆被淘汰时不清除。不能在淘汰时 `remove`:它与 `computeIfAbsent` 之间没有原子性,"刚拿到的锁被移除、第三方又造一把"会让同名并发写重新变得可能——宁可留一个对象也不能丢互斥。量级上可忽略:每条目约 100 字节(含 map 节点),按每天新增 100 个不同名字、持续一年算也只有几 MB,而宿主进程通常活不到这个量级。若将来确需收敛,正确形态是固定分段锁(按 `name.hashCode()` 经 `Math.floorMod` 取模,段数按同时在途的操作数而非记忆总数决定),而不是淘汰时回收;且必须是可挂起的 `Mutex`,不能用 `Any` + `synchronized`——压缩在锁内挂起数秒,阻塞线程会耗尽调度线程池。
-11. **Windows 上约 1% 的 rename 会被拒,但不会丢内容**:`PathSharedMemoryStore.modify` 用"写 `name.md.tmp` → `ATOMIC_MOVE` 覆盖目标"落盘,NTFS 的 rename 要求目标可删除,杀软 / 索引器短暂持有句柄时会抛 `AccessDeniedException`。本机实测同一文件连续重写 2000 次命中 23 次(约 1%),且与调用间隔无关(0 / 10 / 100 ms 间隔都出现过),所以不是"高频才触发"而是每次操作都带固定小概率;POSIX 的 `rename(2)` 不申请目标文件的 delete 权限,Linux / macOS 不出现;Android 上概率低但存在(媒体扫描器)。失败语义是**整体不生效**,不是丢失或损坏:rename 失败等于目录项指针没改,目标文件仍是上一次成功写入的**完整**版本,本次新内容完整留在 `.md.tmp`(单次 `write` 已成功),`ATOMIC_MOVE` 也保证不会出现半截文件。代价只有两条:该次 `load` / `save` 返回 error(`save` 失败时 `onUserProfileUpdated` 不会被调用,persona 与磁盘仍一致;模型或调用方重试一次即成功);`load` 失败时 `lastAccessedAt` 未刷新,该记忆在淘汰队列里保持原位、看起来比实际更"冷"。`.md.tmp` 不在 `list()` 结果内(按扩展名 `md` 过滤),既不占名额也不会被读,下次同名写入直接覆盖回收。不加重试是有意取舍:数据零风险,代价只是"偶发一次工具调用失败 + 一个几十字节的垃圾文件",而重试要给 Store 引入平台相关分支和一条需要构造句柄占用的用例。若将来要消除,正确做法是在 `move` 处捕获 `AccessDeniedException` 做退避重试(实测退避 20ms 重试一次即可 100% 成功),而不是放弃 `ATOMIC_MOVE` 退化成非原子覆盖。
+11. **Windows 上约 1% 的 rename 会被拒,但不会丢内容**:`PathSharedMemoryStore.modify` 用"写 `name.md.tmp` → `ATOMIC_MOVE` 覆盖目标"落盘,NTFS 的 rename 要求目标可删除,杀软 / 索引器短暂持有句柄时会抛 `AccessDeniedException`。本机实测同一文件连续重写 2000 次命中 23 次(约 1%),且与调用间隔无关(0 / 10 / 100 ms 间隔都出现过),所以不是"高频才触发"而是每次操作都带固定小概率;POSIX 的 `rename(2)` 不申请目标文件的 delete 权限,Linux / macOS 不出现;Android 上概率低但存在(媒体扫描器)。失败语义是**整体不生效**,不是丢失或损坏:rename 失败等于目录项指针没改,目标文件仍是上一次成功写入的**完整**版本,本次新内容完整留在 `.md.tmp`(单次 `write` 已成功),`ATOMIC_MOVE` 也保证不会出现半截文件。代价只有两条:该次 `load` / `save` 返回 error(`save` 失败时磁盘不变,画像段落读的仍是旧值,两者仍一致;模型或调用方重试一次即成功);`load` 失败时 `lastAccessedAt` 未刷新,该记忆在淘汰队列里保持原位、看起来比实际更"冷"。`.md.tmp` 不在 `list()` 结果内(按扩展名 `md` 过滤),既不占名额也不会被读,下次同名写入直接覆盖回收。不加重试是有意取舍:数据零风险,代价只是"偶发一次工具调用失败 + 一个几十字节的垃圾文件",而重试要给 Store 引入平台相关分支和一条需要构造句柄占用的用例。若将来要消除,正确做法是在 `move` 处捕获 `AccessDeniedException` 做退避重试(实测退避 20ms 重试一次即可 100% 成功),而不是放弃 `ATOMIC_MOVE` 退化成非原子覆盖。
 12. **已有记忆的 description 只能靠改文件**:`save_shared_memory` 对已存在的记忆忽略 `description` 入参,`load_shared_memory` 又只读不写,所以模型把描述写歪后没有工具能修——只能由宿主改 frontmatter(下一次读写按规范格式重写)。之所以不放开"update 时顺带改 description",是因为那会给"选中已有记忆"这条最高频路径多开一个能覆盖元数据的入口;长度失控已由 `MAX_DESCRIPTION_CHARS` 兜住:新建时超限直接报错(不截断),解析时原样保留外部写入的值。需要修正时再补一个显式模式(如 `mode=describe`)。
 
 ### 8.2 未来扩展
