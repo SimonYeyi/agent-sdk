@@ -917,17 +917,17 @@ return ToolExecutionResult.success("Saved memory '$name'.$note")
 1. `SharedMemoryPlugin.kt`：
 
 ```kotlin
-internal object SharedMemoryPluginConfig
-
 internal class SharedMemoryPlugin(
     private val loader: SharedMemoryLoader,
     private val maxFileCharSize: Int,
     private val llmProvider: LlmProvider?,
-) : AgentPlugin<SharedMemoryPluginConfig> {
+) : AgentPlugin<Unit> {
 
     override val id: String = "shared-memory"
 
-    override fun configure(block: SharedMemoryPluginConfig.() -> Unit) { /* no-op */ }
+    override fun configure(block: Unit.() -> Unit) {
+        // no-op: 本插件没有 config block,配置项全部在构造参数里
+    }
 
     override fun install(context: AgentPluginContext) {
         runBlocking { ensureUserMemory() }   // 只保证文件存在；正文由动态段落每轮读取
@@ -978,7 +978,7 @@ public fun AgentBuilder.sharedMemory(
 - **画像段落只能是 supplier**：`addInstruction("user-profile") { loader.userProfile() }`。写成 `addInstruction(userBody, "user-profile")` 就把时间冻结在 install 那一刻，本会话与其他会话的写入都看不到。
 - `"user-profile"` 是内联字面量。不要为它定义常量（禁令表已把 label 常量列为删除项）。
 - 正文为空、读取失败时 `userProfile()` 返回 `null`，段落整段省略；运行期被清空时段落也跟着消失——同一套规则，不需要额外分支。
-- `configure` 是 no-op：所有配置在构造器完成，`SharedMemoryPluginConfig` 只用于满足 `C : Any`。
+- `configure` 是 no-op：`C = Unit`，本插件没有 config block。配置项的载体是 `sharedMemory(...)` 的参数，它们在构造插件时就已就绪；插件是 `internal` 的，宿主不可能走 `plugin(p) { }` 再配一次。
 - `runBlocking` 只允许出现在 `install` 这一处。`install` 是同步签名而 store 是 suspend，阻塞点是 Agent 构建期，不在推理路径上。
 - DSL 的默认值只写在这里：`SharedMemoryLoader.of` / `SharedMemoryPlugin` 都不给默认值，避免第二处默认值。
 - `require` 的两条校验必须在 `of(...)` **之前**：`of` 有一处副作用（`Files.createDirectories`），参数非法时不应该先建目录。
@@ -1150,7 +1150,7 @@ grep -rn "reload()" agent/memory/shared/src/main
 
 实现时以下名字必须全局一致（拼错即编译不过或测试串味）：
 
-- 类型：`SharedMemory` / `SharedMemoryStore` / `PathSharedMemoryStore` / `SharedMemoryLoader` / `SharedMemoryLoadTool` / `SharedMemorySaveTool` / `SharedMemoryPlugin` / `SharedMemoryPluginConfig`
+- 类型：`SharedMemory` / `SharedMemoryStore` / `PathSharedMemoryStore` / `SharedMemoryLoader` / `SharedMemoryLoadTool` / `SharedMemorySaveTool` / `SharedMemoryPlugin`
 - 顶层声明：`MEMORY_NAME_PATTERN`（`SharedMemoryStore.kt`）、`MAX_COMPRESS_INPUT_FACTOR`（`SharedMemorySaveTool.kt`，`private`）
 - 成员：`render(body)` / `bodyOf(content)` / `parse(name, content)` / `create(name, description, now)` / `USER_PROFILE_NAME` / `USER_PROFILE_DESCRIPTION`；`copy` / `equals` / `hashCode` 由 `data class` 生成
 - Loader：`all()` / `load(name)` / `modify(name, transform)` / `reload()` / `of(directory, maxFileCount)` / `create(memoryStore, maxFileCount)`
