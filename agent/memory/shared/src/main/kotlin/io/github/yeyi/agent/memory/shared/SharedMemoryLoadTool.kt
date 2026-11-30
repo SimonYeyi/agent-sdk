@@ -52,9 +52,9 @@ internal class SharedMemoryLoadTool(private val loader: SharedMemoryLoader) : To
 
         // 保留名拦截:user.md 不进 loader 的快照(它每轮随 system prompt 下发),
         // 但 loader.load 直读文件、不查快照,只靠快照排除挡不住它,必须在工具层显式拒绝
-        if (name == SharedMemory.RESERVED_USER) {
+        if (name == SharedMemory.USER_PROFILE_NAME) {
             return ToolExecutionResult.error(
-                "'${SharedMemory.RESERVED_USER}' is the auto-injected user profile and is not in the memory list; " +
+                "'${SharedMemory.USER_PROFILE_NAME}' is the auto-injected user profile and is not in the memory list; " +
                         "its content is already in your system prompt. Use save_shared_memory to update it."
             )
         }

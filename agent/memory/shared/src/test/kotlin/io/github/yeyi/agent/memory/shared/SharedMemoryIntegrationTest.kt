@@ -67,7 +67,7 @@ class SharedMemoryIntegrationTest {
     /** 目录里的记忆文件(排除 user.md)。 */
     private fun memoryFiles(directory: Path): List<String> =
         directory.toFile().listFiles()
-            ?.filter { it.extension == "md" && it.name != "${SharedMemory.RESERVED_USER}.md" }
+            ?.filter { it.extension == "md" && it.name != "${SharedMemory.USER_PROFILE_NAME}.md" }
             ?.map { it.nameWithoutExtension }
             ?.sorted()
             ?: emptyList()

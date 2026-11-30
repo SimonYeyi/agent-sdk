@@ -69,7 +69,7 @@ internal class SharedMemoryLoader private constructor(
      * 不存在/正文空白/读取失败一律返回 null —— 画像缺失不能拖垮整轮请求。
      */
     fun userProfile(): String? = runCatching {
-        runBlocking { memoryStore.read(SharedMemory.RESERVED_USER) }
+        runBlocking { memoryStore.read(SharedMemory.USER_PROFILE_NAME) }
             ?.let(SharedMemory::bodyOf)
             ?.takeIf { it.isNotBlank() }
     }.getOrNull()
@@ -141,7 +141,7 @@ internal class SharedMemoryLoader private constructor(
         // (store 只枚举文件,是否算一条“普通记忆”是本类的策略)
         val metas = LinkedHashMap<String, SharedMemory>()
         for (name in memoryStore.list().sorted()) {
-            if (name == SharedMemory.RESERVED_USER) continue
+            if (name == SharedMemory.USER_PROFILE_NAME) continue
             val content = runCatching { memoryStore.read(name) }.getOrNull() ?: continue
             metas[name] = SharedMemory.parse(name, content)
         }

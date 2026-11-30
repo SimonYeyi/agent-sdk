@@ -98,10 +98,10 @@ class SharedMemoryLoadToolTest {
     @Test
     fun `reserved user name is rejected even when the file exists`() = runTest {
         val store = FakeSharedMemoryStore()
-        store.put(SharedMemory.RESERVED_USER, md(SharedMemory.RESERVED_USER, "画像", body = "用户喜欢海鲜"))
+        store.put(SharedMemory.USER_PROFILE_NAME, md(SharedMemory.USER_PROFILE_NAME, "画像", body = "用户喜欢海鲜"))
         val tool = SharedMemoryLoadTool(loaderOf(store))
 
-        val result = tool.execute(args(SharedMemory.RESERVED_USER), context)
+        val result = tool.execute(args(SharedMemory.USER_PROFILE_NAME), context)
 
         assertTrue(result.isError)
         assertFalse("用户喜欢海鲜" in result.text(), "must not leak the profile through the tool")
@@ -122,7 +122,7 @@ class SharedMemoryLoadToolTest {
     @Test
     fun `user_md is still rejected so the alias cannot bypass the reserved name`() = runTest {
         val store = FakeSharedMemoryStore()
-        store.put(SharedMemory.RESERVED_USER, md(SharedMemory.RESERVED_USER, "画像", body = "用户喜欢海鲜"))
+        store.put(SharedMemory.USER_PROFILE_NAME, md(SharedMemory.USER_PROFILE_NAME, "画像", body = "用户喜欢海鲜"))
 
         val result = SharedMemoryLoadTool(loaderOf(store)).execute(args("user.md"), context)
 
