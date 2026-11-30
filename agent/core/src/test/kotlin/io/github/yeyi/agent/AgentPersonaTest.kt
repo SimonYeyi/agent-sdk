@@ -9,6 +9,39 @@ import kotlin.test.assertTrue
 class AgentPersonaTest {
 
     @Test
+    fun `copy renders identically`() {
+        val persona = AgentPersona("role")
+            .personality("P")
+            .knowledge("K")
+            .capabilities("C")
+            .instructions("I")
+            .extra("profile") { "dynamic" }
+
+        assertEquals(persona.toString(), persona.copy().toString())
+    }
+
+    @Test
+    fun `copy is independent from the original`() {
+        val original = AgentPersona("role").knowledge("k1").extra("profile") { "v1" }
+        val copy = original.copy()
+
+        copy.knowledge("k2").instructions("i2").extra("profile") { "v2" }
+
+        val originalText = original.toString()
+        assertTrue("k2" !in originalText)
+        assertTrue("i2" !in originalText)
+        assertTrue("v1" in originalText)
+        assertTrue("v2" !in originalText)
+
+        // 副本自己看得到新内容:容器独立,supplier 则是复印件自己的那段
+        val copyText = copy.toString()
+        assertTrue("k2" in copyText)
+        assertTrue("i2" in copyText)
+        assertTrue("v2" in copyText)
+        assertTrue("v1" !in copyText)
+    }
+
+    @Test
     fun `single role renders as just the role text`() {
         val persona = AgentPersona("你是一个 helpful 助手。")
         assertEquals("你是一个 helpful 助手。", persona.toString())
