@@ -59,14 +59,18 @@ internal class SharedMemoryPlugin(
     /**
      * 若 user.md 不存在,创建空模板。
      *
+     * 描述是**给读者看的**:说明这份文件装的是什么内容(内容口径),不是创作指引,
+     * 也不是消费方式(注入进 system prompt 属于本插件的行为,写在这里只会随时间失真)。
+     * 它不进模型上下文(user.md 不在记忆清单里),只随 frontmatter 落盘。
+     *
      * 已存在时 transform 原样返回当前内容,而 store 对"内容未变"做 no-op(零 IO),
-     * 所以重复 install 不会重写文件;真正发生的只有 loader.modify 末尾的 reload,
-     * install 的首次条数检查就靠它。
+     * 所以重复 install 不会重写文件(也就不会改写已有 user.md 的描述);真正发生的只有
+     * loader.modify 末尾的 reload,install 的首次条数检查就靠它。
      */
     private suspend fun ensureUserMemory() {
         val empty = SharedMemory.create(
             name = SharedMemory.RESERVED_USER,
-            description = "用户画像,每轮主动注入 system prompt",
+            description = "用户画像。用户本人的长期设定与事实,如偏好、背景、习惯、身份与社交关系",
             now = Instant.now(),
         )
         loader.modify(SharedMemory.RESERVED_USER) { current ->
