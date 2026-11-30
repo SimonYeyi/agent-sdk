@@ -49,8 +49,21 @@ internal data class SharedMemory(
     }
 
     companion object {
-        /** 保留名:跨会话用户画像。不参与记忆清单,也不允许 LLM 直接 load。 */
-        const val RESERVED_USER: String = "user"
+        /** 保留名:跨会话用户画像。不进入记忆快照(即 LLM 看到的清单),也不允许 LLM 直接 load。 */
+        const val USER_PROFILE_NAME: String = "user"
+
+        /**
+         * user 画像的完整定义:既给模型当判据("哪些信息算画像"),也直接充当新建 user.md 时
+         * frontmatter 的 description(给读者看的"这份文件装什么")。
+         *
+         * 两处共用是因为它们讲的是同一件事:各写一份的话,改一处忘另一处,
+         * 模型看到的判据与文件里记的定义就会分叉。
+         *
+         * 带"用户画像:"前缀是刻意的:frontmatter 里它没有上下文,必须能单独成句;
+         * 工具描述里则用引号把整段框成类别定义,避免"属于 X:Y"把冒号悬在句子中间。
+         */
+        const val USER_PROFILE_DESCRIPTION: String =
+            "用户画像：关于用户本人的长期设定与事实(偏好、背景、习惯、身份、社交关系等)"
 
         /**
          * description 的长度上限(字符数)。
@@ -73,7 +86,7 @@ internal data class SharedMemory(
          * 因此它不能沿用 `maxFileCharSize`(单条记忆的预算,默认 8000),必须有按"每轮"计的
          * 更紧上限:save 工具对 user 取 min(maxFileCharSize, 本值)——只收紧,不放宽。
          *
-         * 放在这里而不是 save 工具内:它是"user 这条保留记忆"的规则,与 [RESERVED_USER]
+         * 放在这里而不是 save 工具内:它是"user 这条保留记忆"的规则,与 [USER_PROFILE_NAME]
          * 归属同一条线——关于 user 的一切都在本类声明。本类自身不消费它:[parse] / [render]
          * 不检查正文长度,外部写入的超长 user.md 照样能读;真正执行它的只有 save 工具。
          *

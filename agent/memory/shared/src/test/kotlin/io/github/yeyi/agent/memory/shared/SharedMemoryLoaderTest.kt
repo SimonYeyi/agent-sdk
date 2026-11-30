@@ -50,12 +50,12 @@ class SharedMemoryLoaderTest {
     fun `userProfile returns the body without writing to disk`() {
         val store = FakeSharedMemoryStore()
         val rendered = content("user", at(0), "- 喜欢海鲜")
-        store.put(SharedMemory.RESERVED_USER, rendered)
+        store.put(SharedMemory.USER_PROFILE_NAME, rendered)
         val loader = SharedMemoryLoader.create(store, maxFileCount = 5)
 
         assertEquals("- 喜欢海鲜", loader.userProfile())
         // 同步读不刷新 lastAccessedAt、不落盘：渲染路径不能有副作用
-        assertEquals(rendered, store.contentOf(SharedMemory.RESERVED_USER))
+        assertEquals(rendered, store.contentOf(SharedMemory.USER_PROFILE_NAME))
     }
 
     @Test
@@ -65,7 +65,7 @@ class SharedMemoryLoaderTest {
 
         assertNull(loader.userProfile())
 
-        store.put(SharedMemory.RESERVED_USER, content("user", at(0), "   "))
+        store.put(SharedMemory.USER_PROFILE_NAME, content("user", at(0), "   "))
         assertNull(loader.userProfile())
     }
 
@@ -296,14 +296,14 @@ class SharedMemoryLoaderTest {
     @Test
     fun `user does not occupy a slot and is never evicted`() = runTest {
         val store = FakeSharedMemoryStore()
-        store.put(SharedMemory.RESERVED_USER, content(SharedMemory.RESERVED_USER, at(0), "画像"))
+        store.put(SharedMemory.USER_PROFILE_NAME, content(SharedMemory.USER_PROFILE_NAME, at(0), "画像"))
         store.put("a", content("a", at(1)))
         store.put("b", content("b", at(2)))
         val loader = SharedMemoryLoader.create(store, maxFileCount = 2)
 
         loader.load("a")
 
-        assertTrue(store.exists(SharedMemory.RESERVED_USER))
+        assertTrue(store.exists(SharedMemory.USER_PROFILE_NAME))
         assertEquals(setOf("a", "b"), loader.all().map { it.name }.toSet())
     }
 }

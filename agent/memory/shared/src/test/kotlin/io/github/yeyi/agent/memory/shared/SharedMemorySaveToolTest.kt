@@ -699,7 +699,7 @@ class SharedMemorySaveToolTest {
             .execute(args(name = "user.md", description = "画像", content = "- 喜欢海鲜"), context)
 
         assertFalse(result.isError, result.text())
-        assertEquals("- 喜欢海鲜", SharedMemory.bodyOf(store.contentOf(SharedMemory.RESERVED_USER)!!))
+        assertEquals("- 喜欢海鲜", SharedMemory.bodyOf(store.contentOf(SharedMemory.USER_PROFILE_NAME)!!))
         // 不归一就会落成一条名为 "user.md" 的普通记忆,绕开保留名的全部规则
         assertNull(store.contentOf("user.md"))
     }
@@ -749,7 +749,7 @@ class SharedMemorySaveToolTest {
         val result = tool(loader, maxFileCharSize = 8_000, provider = providerReturning(summary))
             .execute(
                 args(
-                    name = SharedMemory.RESERVED_USER,
+                    name = SharedMemory.USER_PROFILE_NAME,
                     description = "画像",
                     content = "y".repeat(SharedMemory.MAX_USER_BODY_CHARS + 1),
                 ),
@@ -757,7 +757,7 @@ class SharedMemorySaveToolTest {
             )
 
         assertFalse(result.isError, result.text())
-        assertEquals(summary, SharedMemory.bodyOf(store.contentOf(SharedMemory.RESERVED_USER)!!))
+        assertEquals(summary, SharedMemory.bodyOf(store.contentOf(SharedMemory.USER_PROFILE_NAME)!!))
         assertTrue("compressed" in result.text(), result.text())
     }
 
@@ -786,7 +786,7 @@ class SharedMemorySaveToolTest {
         val over = tool(loader, maxFileCharSize = 8_000)
             .execute(
                 args(
-                    name = SharedMemory.RESERVED_USER,
+                    name = SharedMemory.USER_PROFILE_NAME,
                     description = "画像",
                     content = "y".repeat(SharedMemory.MAX_USER_BODY_CHARS * 4 + 1),
                 ),
@@ -795,12 +795,12 @@ class SharedMemorySaveToolTest {
 
         assertTrue(over.isError)
         assertTrue("too large to compress" in over.text(), over.text())
-        assertNull(store.contentOf(SharedMemory.RESERVED_USER))
+        assertNull(store.contentOf(SharedMemory.USER_PROFILE_NAME))
 
         // 反向:宿主把 maxFileCharSize 调得比 1000 更紧时,user 跟着变紧而不是守住 1000
-        store.put(SharedMemory.RESERVED_USER, md(SharedMemory.RESERVED_USER, body = "- 喜欢海鲜"))
+        store.put(SharedMemory.USER_PROFILE_NAME, md(SharedMemory.USER_PROFILE_NAME, body = "- 喜欢海鲜"))
         val tighter = tool(loader, maxFileCharSize = 100)
-            .execute(args(name = SharedMemory.RESERVED_USER, content = "y".repeat(401)), context)
+            .execute(args(name = SharedMemory.USER_PROFILE_NAME, content = "y".repeat(401)), context)
 
         assertTrue(tighter.isError)
         assertTrue("too large to compress" in tighter.text(), tighter.text())
@@ -832,12 +832,12 @@ class SharedMemorySaveToolTest {
 
         val result = tool(loader)
             .execute(
-                args(name = SharedMemory.RESERVED_USER, description = "画像", content = "- 喜欢海鲜"),
+                args(name = SharedMemory.USER_PROFILE_NAME, description = "画像", content = "- 喜欢海鲜"),
                 context,
             )
 
         assertFalse(result.isError, result.text())
-        assertEquals("- 喜欢海鲜", SharedMemory.bodyOf(store.contentOf(SharedMemory.RESERVED_USER)!!))
+        assertEquals("- 喜欢海鲜", SharedMemory.bodyOf(store.contentOf(SharedMemory.USER_PROFILE_NAME)!!))
         // 落盘后 loader 能同步读回：persona 动态段落下一次渲染就能看到
         assertEquals("- 喜欢海鲜", loader.userProfile())
     }
@@ -849,17 +849,17 @@ class SharedMemorySaveToolTest {
 
         // 缺 description 且文件不存在
         val missingDescription = tool(loader)
-            .execute(args(name = SharedMemory.RESERVED_USER, content = "- x"), context)
+            .execute(args(name = SharedMemory.USER_PROFILE_NAME, content = "- x"), context)
         assertTrue(missingDescription.isError)
-        assertNull(store.contentOf(SharedMemory.RESERVED_USER))
+        assertNull(store.contentOf(SharedMemory.USER_PROFILE_NAME))
 
         // 让 user.md 存在,后两条才走得到体积判断与 old_text 匹配
-        store.put(SharedMemory.RESERVED_USER, md(SharedMemory.RESERVED_USER, body = "- 喜欢海鲜"))
+        store.put(SharedMemory.USER_PROFILE_NAME, md(SharedMemory.USER_PROFILE_NAME, body = "- 喜欢海鲜"))
 
         // 超硬门
         val tooLarge = tool(loader, maxFileCharSize = 100)
             .execute(
-                args(name = SharedMemory.RESERVED_USER, content = "y".repeat(401)),
+                args(name = SharedMemory.USER_PROFILE_NAME, content = "y".repeat(401)),
                 context,
             )
         assertTrue(tooLarge.isError)
@@ -868,7 +868,7 @@ class SharedMemorySaveToolTest {
         val notFound = tool(loader)
             .execute(
                 args(
-                    name = SharedMemory.RESERVED_USER,
+                    name = SharedMemory.USER_PROFILE_NAME,
                     mode = "update",
                     oldText = "- 不存在",
                     content = "- z",
@@ -887,7 +887,7 @@ class SharedMemorySaveToolTest {
 
         tool(loader).execute(args(name = "travel", description = "d", content = "- x"), context)
 
-        assertNull(store.contentOf(SharedMemory.RESERVED_USER))
+        assertNull(store.contentOf(SharedMemory.USER_PROFILE_NAME))
         assertNull(loader.userProfile())
     }
 
@@ -902,7 +902,7 @@ class SharedMemorySaveToolTest {
             maxFileCharSize = 100,
             provider = providerReturning(summary),
         ).execute(
-            args(name = SharedMemory.RESERVED_USER, description = "画像", content = "y".repeat(200)),
+            args(name = SharedMemory.USER_PROFILE_NAME, description = "画像", content = "y".repeat(200)),
             context,
         )
 

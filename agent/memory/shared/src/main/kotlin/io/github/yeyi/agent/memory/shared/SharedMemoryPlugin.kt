@@ -17,7 +17,7 @@ internal object SharedMemoryPluginConfig
  * 共享记忆插件的接线类。
  *
  * 直接实现 [AgentPlugin],install 阶段完成:
- * 1. 经 loader.modify(RESERVED_USER) 确保 `user.md` 存在(不存在则写空正文模板)
+ * 1. 经 loader.modify(USER_PROFILE_NAME) 确保 `user.md` 存在(不存在则写空正文模板)
  * 2. addInstruction("user-profile") { loader.userProfile() } 注册**动态段落**:
  *    每次渲染 system prompt 时读一次 user.md(正文为空则不注入)
  * 3. registerTool(SharedMemoryLoadTool(loader))  → load_shared_memory
@@ -69,11 +69,11 @@ internal class SharedMemoryPlugin(
      */
     private suspend fun ensureUserMemory() {
         val empty = SharedMemory.create(
-            name = SharedMemory.RESERVED_USER,
-            description = "用户画像。用户本人的长期设定与事实,如偏好、背景、习惯、身份与社交关系",
+            name = SharedMemory.USER_PROFILE_NAME,
+            description = SharedMemory.USER_PROFILE_DESCRIPTION,
             now = Instant.now(),
         )
-        loader.modify(SharedMemory.RESERVED_USER) { current ->
+        loader.modify(SharedMemory.USER_PROFILE_NAME) { current ->
             current ?: empty.render(body = "")
         }
     }

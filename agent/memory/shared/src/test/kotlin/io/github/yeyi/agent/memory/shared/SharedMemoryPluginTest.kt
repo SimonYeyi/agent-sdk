@@ -128,15 +128,15 @@ class SharedMemoryPluginTest {
 
         install(store)
 
-        val raw = assertNotNull(store.contentOf(SharedMemory.RESERVED_USER))
-        assertEquals(SharedMemory.RESERVED_USER, SharedMemory.parse("user", raw).name)
+        val raw = assertNotNull(store.contentOf(SharedMemory.USER_PROFILE_NAME))
+        assertEquals(SharedMemory.USER_PROFILE_NAME, SharedMemory.parse("user", raw).name)
         assertEquals("", SharedMemory.bodyOf(raw))
     }
 
     @Test
     fun `install never overwrites an existing user profile`() {
         val store = FakeSharedMemoryStore()
-        store.put(SharedMemory.RESERVED_USER, md("user", body = "- 喜欢海鲜"))
+        store.put(SharedMemory.USER_PROFILE_NAME, md("user", body = "- 喜欢海鲜"))
 
         install(store)
 
@@ -153,7 +153,7 @@ class SharedMemoryPluginTest {
     @Test
     fun `a non-empty profile is injected exactly once`() {
         val store = FakeSharedMemoryStore()
-        store.put(SharedMemory.RESERVED_USER, md("user", body = "- 喜欢海鲜"))
+        store.put(SharedMemory.USER_PROFILE_NAME, md("user", body = "- 喜欢海鲜"))
 
         val (context, _) = install(store)
 
@@ -167,7 +167,7 @@ class SharedMemoryPluginTest {
     @Test
     fun `a successful save on user refreshes the persona immediately`() = runTest {
         val store = FakeSharedMemoryStore()
-        store.put(SharedMemory.RESERVED_USER, md("user", body = "- 喜欢海鲜"))
+        store.put(SharedMemory.USER_PROFILE_NAME, md("user", body = "- 喜欢海鲜"))
         val (context, _) = install(store)
         val before = context.persona.toString()
 
@@ -183,7 +183,7 @@ class SharedMemoryPluginTest {
     @Test
     fun `consecutive saves never accumulate user-profile sections`() = runTest {
         val store = FakeSharedMemoryStore()
-        store.put(SharedMemory.RESERVED_USER, md("user", body = "- 喜欢海鲜"))
+        store.put(SharedMemory.USER_PROFILE_NAME, md("user", body = "- 喜欢海鲜"))
         val (context, _) = install(store)
 
         context.saveTool().execute(args(name = "user", content = "- 喜欢日料"), toolContext)
@@ -195,7 +195,7 @@ class SharedMemoryPluginTest {
     @Test
     fun `saving another memory leaves the persona untouched`() = runTest {
         val store = FakeSharedMemoryStore()
-        store.put(SharedMemory.RESERVED_USER, md("user", body = "- 喜欢海鲜"))
+        store.put(SharedMemory.USER_PROFILE_NAME, md("user", body = "- 喜欢海鲜"))
         val (context, _) = install(store)
         val before = context.persona.toString()
 
@@ -226,12 +226,12 @@ class SharedMemoryPluginTest {
     @Test
     fun `an external write to user md is picked up without any save in this session`() = runTest {
         val store = FakeSharedMemoryStore()
-        store.put(SharedMemory.RESERVED_USER, md("user", body = "- 喜欢海鲜"))
+        store.put(SharedMemory.USER_PROFILE_NAME, md("user", body = "- 喜欢海鲜"))
         val (context, _) = install(store)
         assertTrue("- 喜欢海鲜" in context.persona.toString())
 
         // 模拟宿主或其他进程直接改盘
-        store.put(SharedMemory.RESERVED_USER, md("user", body = "- 喜欢火锅"))
+        store.put(SharedMemory.USER_PROFILE_NAME, md("user", body = "- 喜欢火锅"))
 
         val text = context.persona.toString()
         assertTrue("- 喜欢火锅" in text, text)
@@ -242,7 +242,7 @@ class SharedMemoryPluginTest {
     @Test
     fun `a compressed user write refreshes the persona with the summary`() = runTest {
         val store = FakeSharedMemoryStore()
-        store.put(SharedMemory.RESERVED_USER, md("user", body = "- 喜欢海鲜"))
+        store.put(SharedMemory.USER_PROFILE_NAME, md("user", body = "- 喜欢海鲜"))
         val summary = "z".repeat(50)
         val (context, _) = install(store, maxFileCharSize = 100, provider = providerReturning(summary))
 

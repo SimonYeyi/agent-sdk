@@ -75,8 +75,8 @@ internal class SharedMemorySaveTool(
 
         记忆按主题分文件:每个主题一个独立的 .md 文件,同类信息写进同一个文件,新主题新建一个。
 
-        先判断信息是否属于用户画像(user.md):关于用户本人的长期设定与事实(偏好、背景、习惯、身份、社交关系等),用 name="user" 写入。
-        - system prompt 里的 <user-profile> 就是 user.md 的现有内容,update 时引用其中原文作 old_text；
+        先判断信息是否属于“${SharedMemory.USER_PROFILE_DESCRIPTION}”,用 name="user" 写入。
+        - system prompt 里的 <user-profile> 就是用户画像的现有内容,update 时引用其中原文作 old_text;
         - 它每轮自动注入 system prompt,所以要精炼:只留对以后对话有用的结论,不要写过程。
 
         其余信息根据 load_shared_memory 工具描述里的记忆文件清单决定归属:
@@ -151,7 +151,7 @@ internal class SharedMemorySaveTool(
         val now = Instant.now()
         // 取 min 而不是直接用常量:宿主把 maxFileCharSize 调得更紧时 user 跟着更紧,
         // 但不能反向放宽——放宽等于允许每轮多付几千字符。上限本身的理由见 MAX_USER_BODY_CHARS。
-        val limit = if (name == SharedMemory.RESERVED_USER) {
+        val limit = if (name == SharedMemory.USER_PROFILE_NAME) {
             minOf(maxFileCharSize, SharedMemory.MAX_USER_BODY_CHARS)
         } else {
             maxFileCharSize
