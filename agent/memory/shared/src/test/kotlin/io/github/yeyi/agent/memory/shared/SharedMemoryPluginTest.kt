@@ -44,8 +44,8 @@ class SharedMemoryPluginTest {
             tools += tool
         }
 
-        override fun addInstruction(content: String, label: String?) {
-            persona.extra(content, label)
+        override fun addInstruction(label: String?, content: () -> String?) {
+            persona.extra(label) { content() }
         }
     }
 

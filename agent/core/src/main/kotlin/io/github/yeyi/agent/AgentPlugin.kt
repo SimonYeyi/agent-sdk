@@ -85,10 +85,15 @@ public interface AgentPluginContext {
      * 同名段落原位替换内容。label 全局共享：多个插件使用同一 label 时，
      * 后写入者覆盖先到者的段落 —— 冲突由插件作者自行规约命名。
      *
+     * [content] 在**每次 system prompt 渲染时**求值，因此可以反映插件外部状态的变化
+     * （如磁盘文件被其他会话改写）。契约：同步、轻量、不阻塞；返回 null/空白时该段
+     * 整体省略；抛出的异常会原样传出——需要容错（如读盘失败退化为 null）由实现方
+     * 在 supplier 内部处理。若需冻结注册时刻的值，请先在 lambda 外捕获。
+     *
      * 具名段落为插件提供了更新自身指令的入口（如特定情况下刷新 persona 中的提示词）。
      *
-     * @param content 指令说明内容
-     * @param label 段落标识
+     * @param label 段落标识；null 为匿名段落
+     * @param content 段落正文的 supplier，每次渲染调用一次
      */
-    public fun addInstruction(content: String, label: String? = null)
+    public fun addInstruction(label: String? = null, content: () -> String?)
 }

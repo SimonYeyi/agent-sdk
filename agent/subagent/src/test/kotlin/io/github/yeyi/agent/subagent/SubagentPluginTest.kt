@@ -29,7 +29,7 @@ class SubagentPluginTest {
             _tools.add(tool)
         }
 
-        override fun addInstruction(content: String, label: String?) {
+        override fun addInstruction(label: String?, content: () -> String?) {
             // not used in tests
         }
     }

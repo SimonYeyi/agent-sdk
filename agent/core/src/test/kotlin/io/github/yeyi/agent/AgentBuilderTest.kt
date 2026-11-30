@@ -80,7 +80,7 @@ class AgentBuilderTest {
             override val id = "test"
             override fun configure(block: Unit.() -> Unit) {}
             override fun install(context: AgentPluginContext) {
-                context.addInstruction("you are a helpful assistant")
+                context.addInstruction { "you are a helpful assistant" }
             }
         }
 
@@ -101,7 +101,7 @@ class AgentBuilderTest {
             override fun configure(block: Unit.() -> Unit) {}
             override fun install(context: AgentPluginContext) {
                 retainedContext = context
-                context.addInstruction("v1", "usage")
+                context.addInstruction("usage") { "v1" }
             }
         }
 
@@ -115,7 +115,7 @@ class AgentBuilderTest {
         assertTrue("v1" in before)
 
         // 插件持有 context，后续更新自己的具名段落 —— 原位替换
-        retainedContext!!.addInstruction("v2", "usage")
+        retainedContext!!.addInstruction("usage") { "v2" }
 
         val after = a.personaText()
         assertTrue("v1" !in after)
@@ -129,7 +129,7 @@ class AgentBuilderTest {
             override val id = id
             override fun configure(block: Unit.() -> Unit) {}
             override fun install(context: AgentPluginContext) {
-                context.addInstruction(content, "usage")
+                context.addInstruction("usage") { content }
             }
         }
 
@@ -152,8 +152,8 @@ class AgentBuilderTest {
             override val id = "test"
             override fun configure(block: Unit.() -> Unit) {}
             override fun install(context: AgentPluginContext) {
-                context.addInstruction("first")
-                context.addInstruction("second")
+                context.addInstruction { "first" }
+                context.addInstruction { "second" }
             }
         }
 
@@ -181,7 +181,7 @@ class AgentBuilderTest {
             }
             override fun install(context: AgentPluginContext) {
                 configuredValue = cfg.value
-                context.addInstruction("value=${cfg.value}")
+                context.addInstruction { "value=${cfg.value}" }
             }
         }
 
@@ -201,7 +201,7 @@ class AgentBuilderTest {
             override val id = "test"
             override fun configure(block: Unit.() -> Unit) {}
             override fun install(context: AgentPluginContext) {
-                context.addInstruction("no config needed")
+                context.addInstruction { "no config needed" }
             }
         }
 

@@ -47,7 +47,7 @@ internal class SharedMemoryPlugin(
         // label 固定 "user-profile":addInstruction 遇同名段落即原位替换,不追加。
         // 在这里捕获 context(而不是让工具去拿),契约最窄:工具只知道"user 变了,该通知一下"。
         val refreshUserProfile: (String) -> Unit = { newBody ->
-            context.addInstruction(newBody, "user-profile")
+            context.addInstruction("user-profile") { newBody }
         }
 
         val userBody = runBlocking { ensureUserMemory() }   // 内部 loader.modify 已自动 reload

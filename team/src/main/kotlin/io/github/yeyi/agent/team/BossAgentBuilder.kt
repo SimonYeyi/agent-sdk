@@ -201,7 +201,7 @@ public class BossAgentBuilder internal constructor() {
             }
         }
 
-        val persona = AgentPersona(baseRole).apply { bossPersona0?.let { extra(it.toString()) } }
+        val persona = AgentPersona(baseRole).apply { bossPersona0?.let { extra { it.toString() } } }
         val publishTask = PublishTaskTool(bulletinBoard, capabilitiesByType)
         val cancelTask = CancelTaskTool(bulletinBoard)
 
