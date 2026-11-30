@@ -18,16 +18,17 @@ internal object SharedMemoryPluginConfig
  *
  * 直接实现 [AgentPlugin],install 阶段完成:
  * 1. 经 loader.modify(RESERVED_USER) 确保 `user.md` 存在(不存在则写空正文模板)
- * 2. refreshUserProfile(userBody) 注入 `user.md` 正文到 persona 尾部独立段落(正文为空则跳过)
+ * 2. addInstruction("user-profile") { loader.userProfile() } 注册**动态段落**:
+ *    每次渲染 system prompt 时读一次 user.md(正文为空则不注入)
  * 3. registerTool(SharedMemoryLoadTool(loader))  → load_shared_memory
- * 4. registerTool(SharedMemorySaveTool(loader, maxFileCharSize, llmProvider, refreshUserProfile))
- *    → save_shared_memory,同时把刷新入口注入给工具
+ * 4. registerTool(SharedMemorySaveTool(loader, maxFileCharSize, llmProvider)) → save_shared_memory
  *
- * **运行期刷新(user 永远最新)**:插件保留 [AgentPluginContext] 引用,把
- * `addInstruction(新正文, "user-profile")` 包装成回调交给 save 工具;工具写完 user 成功后调用它,
- * 把最新正文**原位替换**进 system prompt 段落。因此 user 永远等于"磁盘上那一刻的正文",
- * 不需要 turn hook,也不需要每轮重读:[io.github.yeyi.agent.ReActAgent] 每轮都重新
- * `persona.toString()`,运行期 `addInstruction` 立即生效。
+ * **user 永远等于磁盘当前值**:段落是 supplier,[io.github.yeyi.agent.ReActAgent] 每轮都重新
+ * `persona.toString()`,所以本会话写、其他会话写,都在下一次构建请求时生效——
+ * 不需要 save 工具回调,也不需要 turn hook,更不持有其他会话的任何引用。
+ *
+ * 读取走 [SharedMemoryLoader.userProfile]:渲染发生在同步的 `toString()` 里,挂起读由它内部
+ * runBlocking 桥接(不加锁、不写盘);user.md 既不在清单里也不参与淘汰,不需要刷新 lastAccessedAt。
  *
  * 插件不持有 [SharedMemoryStore]、也不调 reload:存储、快照与条数淘汰都由 [SharedMemoryLoader]
  * 独占维护,读写入口内部自动重建快照。
@@ -43,42 +44,33 @@ internal class SharedMemoryPlugin(
     override fun configure(block: SharedMemoryPluginConfig.() -> Unit) { /* no-op,配置已在构造器完成 */ }
 
     override fun install(context: AgentPluginContext) {
-        // user 的刷新入口:save 写成功后调它,把最新正文原位替换进 persona。
-        // label 固定 "user-profile":addInstruction 遇同名段落即原位替换,不追加。
-        // 在这里捕获 context(而不是让工具去拿),契约最窄:工具只知道"user 变了,该通知一下"。
-        val refreshUserProfile: (String) -> Unit = { newBody ->
-            context.addInstruction("user-profile") { newBody }
-        }
+        runBlocking { ensureUserMemory() }   // 只保证文件存在;正文由动态段落每轮读取
 
-        val userBody = runBlocking { ensureUserMemory() }   // 内部 loader.modify 已自动 reload
-        // 注入 user.md 正文到 persona 尾部独立段落(具名 label,便于后续原位刷新)。
-        // 不在这里加标题/占位:"存在一个可写的 user 记忆"由 save_shared_memory 的 description 告知,
-        // 每轮随 tools 下发,比 persona 里的固定文字更可靠。
-        if (userBody.isNotBlank()) refreshUserProfile(userBody)
+        // 每轮渲染时读一次 user.md:本会话与其他会话的写入都在下一轮生效。
+        // 不存在/正文空白/读取失败时 supplier 返回 null,段落整段省略。
+        // label 固定 "user-profile":同名段落原位替换,不追加。
+        context.addInstruction("user-profile") { loader.userProfile() }
 
         // 注册两个工具(普通 Tool,不经过 CapabilityAdapter)
         context.registerTool(SharedMemoryLoadTool(loader))
-        context.registerTool(
-            SharedMemorySaveTool(loader, maxFileCharSize, llmProvider, refreshUserProfile)
-        )
+        context.registerTool(SharedMemorySaveTool(loader, maxFileCharSize, llmProvider))
     }
 
     /**
-     * 若 user.md 不存在,创建空模板;返回 user.md 正文(供 install 注入)。
+     * 若 user.md 不存在,创建空模板。
      *
      * 已存在时 transform 原样返回当前内容,而 store 对"内容未变"做 no-op(零 IO),
      * 所以重复 install 不会重写文件;真正发生的只有 loader.modify 末尾的 reload,
      * install 的首次条数检查就靠它。
      */
-    private suspend fun ensureUserMemory(): String {
+    private suspend fun ensureUserMemory() {
         val empty = SharedMemory.create(
             name = SharedMemory.RESERVED_USER,
             description = "用户画像,每轮主动注入 system prompt",
             now = Instant.now(),
         )
-        val content = loader.modify(SharedMemory.RESERVED_USER) { current ->
+        loader.modify(SharedMemory.RESERVED_USER) { current ->
             current ?: empty.render(body = "")
-        } ?: return ""
-        return SharedMemory.bodyOf(content)
+        }
     }
 }

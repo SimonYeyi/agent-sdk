@@ -76,9 +76,9 @@ internal interface SharedMemoryStore {
     suspend fun exists(name: String): Boolean
 
     /**
-     * 所有 `.md` 文件名(不含后缀),即 reload 的条数统计与淘汰候选集。
+     * 目录里所有 `.md` 文件名(不含后缀)。
      *
-     * 过滤三件事:排除 [SharedMemory.RESERVED_USER]、只保留符合 [MEMORY_NAME_PATTERN] 的名字、忽略 `.tmp` 残留。
+     * 只负责文件布局:只保留符合 [MEMORY_NAME_PATTERN] 的名字、忽略 `.tmp` 残留。
      */
     suspend fun list(): List<String>
 }
@@ -91,7 +91,7 @@ internal interface SharedMemoryStore {
  *   这里不自建——两处 mkdir 会掩盖"谁负责建目录",且 `File.mkdirs()` 失败只返回 false,
  *   把原因静默吞掉,直到读写时才以空清单 / `NoSuchFileException` 的形式暴露
  * - IO 走 [Dispatchers.IO]
- * - `user.md` 文件存在但不列入 [list] (避免被 loader 当作普通记忆参与条数统计与淘汰)
+ * - `user.md` 与其他记忆一样出现在 [list] 里:排除它是 [SharedMemoryLoader] 的策略(画像不计条数、不参与淘汰),不是存储层的事
  * - 非记忆文件不参与:名字不符合 [MEMORY_NAME_PATTERN] 的 `.md` 与 `.tmp` 残留都不进 [list],
  *   因此既不占名额也不会被淘汰(宿主可以在同目录放其他文件)
  * - per-name 互斥:[locks] 为每个 name 维护一把 [Mutex],[modify] 全程持锁,
@@ -158,7 +158,6 @@ internal class PathSharedMemoryStore(private val directory: Path) : SharedMemory
         directory.toFile()
             .listFiles { f ->
                 f.extension == "md" &&
-                    f.nameWithoutExtension != SharedMemory.RESERVED_USER &&
                     MEMORY_NAME_PATTERN.matches(f.nameWithoutExtension)   // 非法名字(中文 / 空格)一律当非记忆文件
             }
             ?.map { it.nameWithoutExtension }

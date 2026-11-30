@@ -63,9 +63,8 @@ class SharedMemorySaveToolTest {
         loader: SharedMemoryLoader,
         maxFileCharSize: Int = 8_000,
         provider: LlmProvider? = FakeLlmProvider(),
-        onUserProfileUpdated: ((String) -> Unit)? = null,
     ): SharedMemorySaveTool =
-        SharedMemorySaveTool(loader, maxFileCharSize, provider, onUserProfileUpdated)
+        SharedMemorySaveTool(loader, maxFileCharSize, provider)
 
     // ---------- 新建 / 追加 ----------
 
@@ -692,17 +691,15 @@ class SharedMemorySaveToolTest {
     }
 
     @Test
-    fun `the user profile written as user_md still refreshes the profile instead of creating a memory`() = runTest {
+    fun `the user profile written as user_md still lands on the reserved profile`() = runTest {
         val store = FakeSharedMemoryStore()
         val loader = SharedMemoryLoader.create(store, 5)
-        val received = mutableListOf<String>()
 
-        val result = tool(loader, onUserProfileUpdated = { received += it })
+        val result = tool(loader)
             .execute(args(name = "user.md", description = "画像", content = "- 喜欢海鲜"), context)
 
         assertFalse(result.isError, result.text())
         assertEquals("- 喜欢海鲜", SharedMemory.bodyOf(store.contentOf(SharedMemory.RESERVED_USER)!!))
-        assertEquals(listOf("- 喜欢海鲜"), received, "user.md must still hit the reserved profile path")
         // 不归一就会落成一条名为 "user.md" 的普通记忆,绕开保留名的全部规则
         assertNull(store.contentOf("user.md"))
     }
@@ -826,41 +823,41 @@ class SharedMemorySaveToolTest {
         assertEquals(setOf("b", "c"), loader.all().map { it.name }.toSet())
     }
 
-    // ---------- user 画像回调 ----------
+    // ---------- user 画像落盘 ----------
 
     @Test
-    fun `the user profile callback receives the stored body`() = runTest {
+    fun `saving the user profile persists the body`() = runTest {
         val store = FakeSharedMemoryStore()
         val loader = SharedMemoryLoader.create(store, 5)
-        val received = mutableListOf<String>()
 
-        val result = tool(loader, onUserProfileUpdated = { received += it })
+        val result = tool(loader)
             .execute(
                 args(name = SharedMemory.RESERVED_USER, description = "画像", content = "- 喜欢海鲜"),
                 context,
             )
 
         assertFalse(result.isError, result.text())
-        assertEquals(listOf("- 喜欢海鲜"), received)
         assertEquals("- 喜欢海鲜", SharedMemory.bodyOf(store.contentOf(SharedMemory.RESERVED_USER)!!))
+        // 落盘后 loader 能同步读回：persona 动态段落下一次渲染就能看到
+        assertEquals("- 喜欢海鲜", loader.userProfile())
     }
 
     @Test
-    fun `the profile callback is not invoked on any failure path`() = runTest {
+    fun `failed user writes leave the profile untouched`() = runTest {
         val store = FakeSharedMemoryStore()
         val loader = SharedMemoryLoader.create(store, 5)
-        val received = mutableListOf<String>()
 
         // 缺 description 且文件不存在
-        val missingDescription = tool(loader, onUserProfileUpdated = { received += it })
+        val missingDescription = tool(loader)
             .execute(args(name = SharedMemory.RESERVED_USER, content = "- x"), context)
         assertTrue(missingDescription.isError)
+        assertNull(store.contentOf(SharedMemory.RESERVED_USER))
 
         // 让 user.md 存在,后两条才走得到体积判断与 old_text 匹配
         store.put(SharedMemory.RESERVED_USER, md(SharedMemory.RESERVED_USER, body = "- 喜欢海鲜"))
 
         // 超硬门
-        val tooLarge = tool(loader, maxFileCharSize = 100, onUserProfileUpdated = { received += it })
+        val tooLarge = tool(loader, maxFileCharSize = 100)
             .execute(
                 args(name = SharedMemory.RESERVED_USER, content = "y".repeat(401)),
                 context,
@@ -868,7 +865,7 @@ class SharedMemorySaveToolTest {
         assertTrue(tooLarge.isError)
 
         // update 未命中
-        val notFound = tool(loader, onUserProfileUpdated = { received += it })
+        val notFound = tool(loader)
             .execute(
                 args(
                     name = SharedMemory.RESERVED_USER,
@@ -880,54 +877,36 @@ class SharedMemorySaveToolTest {
             )
         assertTrue(notFound.isError)
 
-        assertTrue(received.isEmpty(), "persona must not be refreshed by a failed write: $received")
+        assertEquals("- 喜欢海鲜", loader.userProfile(), "failed writes must not change the profile")
     }
 
     @Test
-    fun `the profile callback is not invoked for other memories`() = runTest {
-        val store = FakeSharedMemoryStore()
-        val loader = SharedMemoryLoader.create(store, 5)
-        val received = mutableListOf<String>()
-
-        tool(loader, onUserProfileUpdated = { received += it })
-            .execute(args(name = "travel", description = "d", content = "- x"), context)
-
-        assertTrue(received.isEmpty())
-    }
-
-    @Test
-    fun `a null profile callback changes nothing`() = runTest {
+    fun `saving other memories never creates a user profile`() = runTest {
         val store = FakeSharedMemoryStore()
         val loader = SharedMemoryLoader.create(store, 5)
 
-        val result = tool(loader, onUserProfileUpdated = null)
-            .execute(
-                args(name = SharedMemory.RESERVED_USER, description = "画像", content = "- 喜欢海鲜"),
-                context,
-            )
+        tool(loader).execute(args(name = "travel", description = "d", content = "- x"), context)
 
-        assertFalse(result.isError, result.text())
-        assertTrue(store.exists(SharedMemory.RESERVED_USER))
+        assertNull(store.contentOf(SharedMemory.RESERVED_USER))
+        assertNull(loader.userProfile())
     }
 
     @Test
-    fun `the profile callback receives the compressed body not the raw input`() = runTest {
+    fun `the compressed body is persisted, not the raw input`() = runTest {
         val store = FakeSharedMemoryStore()
         val loader = SharedMemoryLoader.create(store, 5)
         val summary = "z".repeat(50)
-        val received = mutableListOf<String>()
 
         val result = tool(
             loader,
             maxFileCharSize = 100,
             provider = providerReturning(summary),
-            onUserProfileUpdated = { received += it },
         ).execute(
             args(name = SharedMemory.RESERVED_USER, description = "画像", content = "y".repeat(200)),
             context,
         )
 
         assertFalse(result.isError, result.text())
-        assertEquals(listOf(summary), received)
+        assertEquals(summary, loader.userProfile())
     }
 }
