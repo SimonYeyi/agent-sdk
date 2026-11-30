@@ -116,6 +116,39 @@ class DefaultHookPipelineTest {
         arguments = JsonObject(mapOf("k" to JsonPrimitive("v")))
     )
 
+    // --- copy() ---
+
+    @Test
+    fun `copy keeps the same hook instances`() {
+        val a = RecordingHook("a")
+        val original = DefaultHookPipeline(listOf(a))
+
+        val copy = original.copy()
+
+        assertEquals(listOf("a"), copy.getHooks().map { it.name })
+        assertSame(a, copy.getHooks().single())
+    }
+
+    @Test
+    fun `register and unregister on copy do not affect original`() {
+        val a = RecordingHook("a")
+        val original = DefaultHookPipeline(listOf(a))
+        val copy = original.copy()
+
+        copy.register(RecordingHook("b"))
+        original.unregister("a")
+
+        assertEquals(listOf("a", "b"), copy.getHooks().map { it.name })
+        assertTrue(original.getHooks().isEmpty())
+    }
+
+    @Test
+    fun `copy preserves the logging hook`() {
+        val copy = DefaultHookPipeline(listOf(RecordingHook("a")), logging = true).copy()
+
+        assertEquals(setOf("LoggingHook", "a"), copy.getHooks().map { it.name }.toSet())
+    }
+
     // --- Fan-out: void callbacks ---
 
     @Test

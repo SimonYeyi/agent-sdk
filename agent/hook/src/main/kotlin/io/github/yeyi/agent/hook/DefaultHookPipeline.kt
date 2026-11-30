@@ -63,6 +63,8 @@ internal class DefaultHookPipeline(
     override fun getHooks(eventClass: KClass<out HookEvent>): List<Hook> =
         hooks.filter { matches(it, eventClass) }
 
+    override fun copy(): HookPipeline = DefaultHookPipeline(hooks.toList(), logging = false)
+
     override suspend fun run(event: HookEvent, context: HookContext): HookResult {
         val matchingHooks = hooks.filter { matches(it, event::class) }
         if (matchingHooks.isEmpty()) return HookResult.Continue

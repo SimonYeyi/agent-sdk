@@ -66,7 +66,15 @@ public interface AgentPluginContext {
      * [AgentHook] 是纯回调接口：自身没有 add/注册能力，一个 Agent 只能挂一个实例；
      * 要追加回调只能靠 `agent/hook` 模块的 HookPipeline（[AgentHook] 的可组合实现）
      * 从外层包一层间接完成。所以这里暴露的是**当前那个 hook 对象**而不是注册入口，
-     * 注册语义由 HookPipeline 承担，本接口不提供。
+     * 注册语义由 HookPipeline 承担，本接口不提供（core 不能依赖 hook 模块，也就写不出 Hook 类型）。
+     *
+     * 插件要注册 hook 的写法：
+     * ```kotlin
+     * (context.hookPipeline as? HookPipeline)?.register(myHook)
+     * ```
+     * 宿主没配 pipeline（默认空实现）时强转失败，插件需自行降级，不要假设成功。
+     * 注册目标就是宿主传入的那一个实例：宿主传全局流水线则对所有 agent 生效；
+     * 想关在单个 agent 内，宿主用 `hook(pipeline.copy())` 传副本。
      *
      * 取值的时点：插件在 [AgentBuilder.build] 内 install，此时宿主的 [AgentBuilder.hook]
      * 已执行完毕，读到的一定是最终值；宿主没设置时才是默认空实现。

@@ -40,6 +40,20 @@ public class ToolRegistry : ToolDispatcher {
     /** 返回所有已注册工具的快照列表，保持注册顺序。 */
     public fun all(): List<Tool> = byName.values.toList()
 
+    /**
+     * 复制一份独立的注册表：**工具实例共享，容器独立**。
+     *
+     * 复制后两边的 `register` / `all` 互不可见，但仍注册着同一批 [Tool] 实例。
+     *
+     * 用途在调用方而不在框架内部：[io.github.yeyi.agent.AgentBuilder.tools] 会接管传入的
+     * registry（后续 DSL 注册、插件注册、运行时增删都作用在同一实例上）。如果那张表是跨 agent
+     * 共享的全局表，传 `copy()` 就能把写入关在副本里；不复制则一切写入对所有持有者可见。
+     */
+    public fun copy(): ToolRegistry = ToolRegistry().apply {
+        // 必须写 this@ToolRegistry：不带标签的 byName 会解析到 apply 的接收者（刚建的空表）
+        register(this@ToolRegistry.byName.values)
+    }
+
     /** 根据名称获取工具，找不到则抛出 [AgentException.ToolNotFound]。 */
     public fun get(name: String): Tool = byName[name]
         ?: throw AgentException.ToolNotFound(name, byName.keys)

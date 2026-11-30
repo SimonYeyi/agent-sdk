@@ -44,7 +44,13 @@ public class AgentBuilder {
         this.id = id
     }
 
-    /** 设置 Agent 人设。 */
+    /**
+     * 设置 Agent 人设。
+     *
+     * 按引用持有传入实例：之后的 [build] 产物与外部共享同一份 persona，插件通过
+     * [AgentPluginContext.addInstruction] 的写入也会落到它上面。若该 persona 被多个
+     * agent 复用，传 `copy()` 即可让写入互不串台。
+     */
     public fun persona(persona: AgentPersona) {
         this.persona = persona
     }
@@ -78,6 +84,10 @@ public class AgentBuilder {
 
     /**
      * @param hook 挂单个 hook，或挂一个已组合好的 hook 树。
+     *
+     * 同样按引用持有：插件会在 install 时把 [hook] 强转为 `agent/hook` 模块的 HookPipeline
+     * 并注册自己的 hook（见 [AgentPluginContext.hookPipeline]）。想把这些注册留在本 agent 内，
+     * 传 `pipeline.copy()`；想全局生效就传原件。
      */
     public fun hook(hook: AgentHook) {
         this.hook = hook
@@ -93,7 +103,13 @@ public class AgentBuilder {
         toolRegistry.register(tools)
     }
 
-    /** 注册完整工具集。 */
+    /**
+     * 注册完整工具集。
+     *
+     * 接管传入的 [registry] 实例（并把本 builder 已注册的工具写入其中），此后 `tool(...)`、
+     * 插件注册、运行时增删都作用在这一个实例上——这也是“构建后仍能动态加工具”的实现方式。
+     * 若它是跨 agent 共享的全局表，请传 `registry.copy()`，否则这些写入会泄漏给其它持有者。
+     */
     public fun tools(registry: ToolRegistry) {
         registry.register(toolRegistry.all())
         toolRegistry = registry
@@ -152,9 +168,13 @@ public class AgentBuilder {
     /**
      * Terminal operation: snapshots the current builder state and returns a fresh [OmniAgent].
      *
-     * Re-calling `build()` on the same builder produces two independent agents (the captured
-     * tool registry, memory, and hook are passed through by reference, so reusing
-     * the builder after build will not affect previously built agents via this code path).
+     * Re-calling `build()` on the same builder produces two agents that **share** the same
+     * tool registry, persona, and hook instance (they are handed over by reference), so a later
+     * `tool(...)` / `addInstruction(...)` on that state is visible to every agent already built.
+     * Plugins are installed on every `build()`, so a plugin registering a fresh tool instance
+     * fails the second build with [AgentPlugin.InstallException] (cause:
+     * [io.github.yeyi.agent.tool.ToolDuplicateException]) — one builder is meant to be built once;
+     * use a fresh builder for an independent agent.
      *
      * @throws IllegalArgumentException if [llmProvider] has not been set.
      */
