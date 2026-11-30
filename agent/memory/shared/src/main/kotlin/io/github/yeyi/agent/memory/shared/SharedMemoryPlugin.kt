@@ -7,14 +7,11 @@ import kotlinx.coroutines.runBlocking
 import java.time.Instant
 
 /**
- * 占位 config 类型,满足 [AgentPlugin] 的 `C : Any` 约束。
- *
- * SharedMemoryPlugin 的所有配置在构造器完成,configure block 为 no-op。
- */
-internal object SharedMemoryPluginConfig
-
-/**
  * 共享记忆插件的接线类。
+ *
+ * 无 config block(`C = Unit`):所有配置项都是 [io.github.yeyi.agent.AgentBuilder.sharedMemory]
+ * 的参数(directory / maxFileCount / maxFileCharSize / llmProvider),在构造本类时已经就绪——
+ * 宿主不会也没办法再通过 `plugin(...) { }` 二次配置一个 `internal` 插件。
  *
  * 直接实现 [AgentPlugin],install 阶段完成:
  * 1. 经 loader.modify(USER_PROFILE_NAME) 确保 `user.md` 存在(不存在则写空正文模板)
@@ -37,11 +34,13 @@ internal class SharedMemoryPlugin(
     private val loader: SharedMemoryLoader,
     private val maxFileCharSize: Int,
     private val llmProvider: LlmProvider?,
-) : AgentPlugin<SharedMemoryPluginConfig> {
+) : AgentPlugin<Unit> {
 
     override val id: String = "shared-memory"
 
-    override fun configure(block: SharedMemoryPluginConfig.() -> Unit) { /* no-op,配置已在构造器完成 */ }
+    override fun configure(block: Unit.() -> Unit) {
+        // no-op: 本插件没有 config block,配置项全部在构造参数里
+    }
 
     override fun install(context: AgentPluginContext) {
         runBlocking { ensureUserMemory() }   // 只保证文件存在;正文由动态段落每轮读取

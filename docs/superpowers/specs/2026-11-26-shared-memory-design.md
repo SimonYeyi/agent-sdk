@@ -37,8 +37,8 @@
 
 ## 2. 设计原则
 
-- **独立实现,不依赖 capability 框架**:共享记忆是内部生成的(由 `SharedMemoryLoader` 扫描目录构建),不需要外部宿主或插件提供 `Capability` 实例,与 Skill 的"外部注册"形态本质不同。`SharedMemoryPlugin` 直接实现 `AgentPlugin<SharedMemoryPluginConfig>`(`SharedMemoryPluginConfig` 是 object 占位,满足 `C : Any` 约束),`load_shared_memory` / `save_shared_memory` 两个工具都是普通 `Tool`,在 `install` 里手工 `registerTool`。不继承 `CapabilityPlugin`、不调 `CapabilityAdapter`、不依赖 `CapabilityLoadTool`。
-- **公开面最小**:对外只暴露一个扩展函数 `AgentBuilder.sharedMemory(...)`。`SharedMemory` / `SharedMemoryLoader` / `SharedMemoryStore` / `PathSharedMemoryStore` / 两个 Tool / `SharedMemoryPlugin` / `SharedMemoryPluginConfig` 全部 `internal`——它们是同一模块内的实现细节,宿主不需要也不应该感知。将来要开放(如平台存储适配)再逐个提权。
+- **独立实现,不依赖 capability 框架**:共享记忆是内部生成的(由 `SharedMemoryLoader` 扫描目录构建),不需要外部宿主或插件提供 `Capability` 实例,与 Skill 的"外部注册"形态本质不同。`SharedMemoryPlugin` 直接实现 `AgentPlugin<Unit>`,`load_shared_memory` / `save_shared_memory` 两个工具都是普通 `Tool`,在 `install` 里手工 `registerTool`。不继承 `CapabilityPlugin`、不调 `CapabilityAdapter`、不依赖 `CapabilityLoadTool`。
+- **公开面最小**:对外只暴露一个扩展函数 `AgentBuilder.sharedMemory(...)`。`SharedMemory` / `SharedMemoryLoader` / `SharedMemoryStore` / `PathSharedMemoryStore` / 两个 Tool / `SharedMemoryPlugin` 全部 `internal`——它们是同一模块内的实现细节,宿主不需要也不应该感知。将来要开放(如平台存储适配)再逐个提权。
 - **写入决策在 LLM**:不暴露写入 API 给宿主代码,只有 `save_shared_memory` 工具。宿主只负责传 `directory` 与可选的 `maxFileCount` / `maxFileCharSize` / `LlmProvider`。
 - **存储抽象最小**:`SharedMemoryStore` 是模块内部的可替换缝(单测可换内存实现),v1 只有 `PathSharedMemoryStore` 一个实现,不对外暴露。不预先做 Android/iOS 平台适配。
 - **分层清晰**:`SharedMemory` 是纯值对象(元数据 + md 编解码),不持 store、无 IO;`SharedMemoryStore` 只管文本存取;`SharedMemoryLoader` 独占持有 store,负责扫描、条数淘汰与读写入口(锁内读 + touch、`modify`)。依赖方向只有 `Loader → SharedMemory / Store`。
@@ -65,7 +65,7 @@ agent/memory/shared/
 └── src
     ├── main/kotlin/io/github/yeyi/agent/memory/shared/
     │   ├── SharedMemory.kt          # internal data class SharedMemory(纯值对象:元数据 + md 编解码,无 IO)
-    │   ├── SharedMemoryPlugin.kt    # internal class SharedMemoryPlugin : AgentPlugin<SharedMemoryPluginConfig>
+    │   ├── SharedMemoryPlugin.kt    # internal class SharedMemoryPlugin : AgentPlugin<Unit>
     │   ├── SharedMemoryLoader.kt    # internal class:按目录单例(of) / 扫描 / 条数淘汰 / 读写入口(内部自动 reload)
     │   ├── SharedMemoryStore.kt     # internal interface SharedMemoryStore + internal PathSharedMemoryStore
     │   ├── SharedMemoryLoadTool.kt  # internal class,工具 load_shared_memory
@@ -137,7 +137,7 @@ internal data class SharedMemory(
     fun render(body: String): String { /* "---" + frontmatter + "---" + body */ }
 
     companion object {
-        /** 保留名:跨会话用户画像。不参与记忆清单,也不允许 LLM 直接 load。 */
+        /** 保留名:跨会话用户画像。不进入记忆快照(即 LLM 看到的清单),也不允许 LLM 直接 load。 */
         const val USER_PROFILE_NAME: String = "user"
 
         /**
@@ -408,7 +408,7 @@ internal class SharedMemoryLoader private constructor(
 
 ### 4.3 `SharedMemoryPlugin` —— 接线契约
 
-**直接实现 `AgentPlugin`**:不继承 `CapabilityPlugin`、不调 `CapabilityAdapter`、不依赖 `CapabilityLoadTool`。`load_shared_memory` / `save_shared_memory` 两个工具都是普通 `Tool`,在 `install` 里手工 `registerTool`。`SharedMemoryPluginConfig` 是 object 占位,满足 `AgentPlugin<C : Any>` 的 `C : Any` 约束。
+**直接实现 `AgentPlugin`**:不继承 `CapabilityPlugin`、不调 `CapabilityAdapter`、不依赖 `CapabilityLoadTool`。`load_shared_memory` / `save_shared_memory` 两个工具都是普通 `Tool`,在 `install` 里手工 `registerTool`。配置项全在 `sharedMemory(...)` 的参数里,插件自身没有 config block(`C = Unit`)。
 
 ```kotlin
 package io.github.yeyi.agent.memory.shared
@@ -420,14 +420,11 @@ import kotlinx.coroutines.runBlocking
 import java.time.Instant
 
 /**
- * 占位 config 类型,满足 [AgentPlugin] 的 `C : Any` 约束。
- *
- * SharedMemoryPlugin 的所有配置在构造器完成,configure block 为 no-op。
- */
-internal object SharedMemoryPluginConfig
-
-/**
  * 共享记忆插件的接线类。
+ *
+ * 无 config block(`C = Unit`):所有配置项都是 `AgentBuilder.sharedMemory` 的参数
+ * (directory / maxFileCount / maxFileCharSize / llmProvider),在构造本类时已经就绪——
+ * 宿主不会也没办法再通过 `plugin(...) { }` 二次配置一个 `internal` 插件。
  *
  * 直接实现 [AgentPlugin],install 阶段完成:
  * 1. 经 loader.modify(USER_PROFILE_NAME) 确保 `user.md` 存在(不存在则写空正文模板)
@@ -448,11 +445,13 @@ internal class SharedMemoryPlugin(
     private val loader: SharedMemoryLoader,
     private val maxFileCharSize: Int,
     private val llmProvider: LlmProvider?,
-) : AgentPlugin<SharedMemoryPluginConfig> {
+) : AgentPlugin<Unit> {
 
     override val id: String = "shared-memory"
 
-    override fun configure(block: SharedMemoryPluginConfig.() -> Unit) { /* no-op,配置已在构造器完成 */ }
+    override fun configure(block: Unit.() -> Unit) {
+        // no-op: 本插件没有 config block,配置项全部在构造参数里
+    }
 
     override fun install(context: AgentPluginContext) {
         runBlocking { ensureUserMemory() }   // 只保证文件存在;正文由动态段落每轮读取
