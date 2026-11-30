@@ -71,12 +71,12 @@ internal class SharedMemorySaveTool(
     override val name: String = "save_shared_memory"
 
     override val description: String = """
-        将信息写入共享记忆文件。用户明确要求记住,或你发现了下次会话仍然成立、以后还会用到的信息(如稳定的偏好、已确认的结论)时调用;
+        将信息写入共享记忆文件。用户明确要求记住,或你得知了下次会话仍然成立、以后还会用到的信息(如稳定的用户偏好、已确认的结论)时调用;
         本次任务的一次性细节、能从代码或文件里直接读到的信息不要记。
 
         记忆按主题分文件:每个主题一个独立的 .md 文件,同类信息写进同一个文件,新主题新建一个。
 
-        先判断信息是否属于用户画像(user.md):关于用户本人的长期设定与事实(偏好、背景、习惯、身份等),用 name="user" 写入。
+        先判断信息是否属于用户画像(user.md):关于用户本人的长期设定与事实(偏好、背景、习惯、身份、社交关系等),用 name="user" 写入。
         - system prompt 里的 <user-profile> 就是 user.md 的现有内容,update 时引用其中原文作 old_text；
         - 它每轮自动注入 system prompt,所以要精炼:只留对以后对话有用的结论,不要写过程。
 

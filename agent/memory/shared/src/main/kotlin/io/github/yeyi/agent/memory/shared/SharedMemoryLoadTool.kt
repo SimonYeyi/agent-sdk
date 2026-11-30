@@ -23,7 +23,7 @@ internal class SharedMemoryLoadTool(private val loader: SharedMemoryLoader) : To
     override val description: String
         get() = buildString {
             appendLine("加载共享记忆。")
-            appendLine("当前可用的记忆文件:")
+            appendLine("当前可加载的记忆文件:")
             val memories = loader.all()   // 只取一次快照:判空与遍历必须是同一份
             if (memories.isEmpty()) {
                 appendLine("(暂无)")
