@@ -19,40 +19,42 @@ internal data class NamedCapability(val name: String, val description: String)
 
 internal class PublishTaskTool(
     private val bulletinBoard: BulletinBoard,
-    private val capabilitiesByType: Map<String, List<NamedCapability>>,
+    // 能力清单的 supplier：每次读取 description 时现算，注册新能力后无需重建工具。
+    private val capabilities: () -> Map<String, List<NamedCapability>>,
 ) : Tool, FinalizableTool {
 
     override val name: String = "publish_task"
 
-    override val description: String = buildString {
-        append("""
-            Publish an array of tasks to the bulletin board. Each task declares a `ref` (your short symbolic name, unique within this call)
-            and optionally lists references in `depends_on` to form a DAG. References in `depends_on` rules:
-              - Same publish_task call: use `ref` (your symbolic name from another task in this same call).
-                This is the ONLY option within one call because task_id is assigned AFTER publish.
-              - Different publish_task call (cross-round): MUST use `task_id` (UUID). Refs are NOT stable
-                across calls — the same ref name may be reused, mapped to different tasks, or absent.
-                Always read the prior round's summary to get task_ids, then list them in `depends_on`.
-              - Mixing `ref` (same call) and `task_id` (cross-call) in the same `depends_on` array is allowed.
-            Tasks without dependencies run concurrently once published; a task with `depends_on` waits for all referenced
-            tasks to finish, then runs with their final results prepended to its context. For a chain A→B,
-            put both in one call:
-              tasks=[{ref:"lookup",...}, {ref:"summary", depends_on:["lookup"],...}]
-            Each publish_task call belongs to the current round — extend a chain across rounds by listing
-            earlier task_ids in depends_on. For chitchat or simple questions, just respond directly without
-            calling this tool.
+    override val description: String
+        get() = buildString {
+            append("""
+                Publish an array of tasks to the bulletin board. Each task declares a `ref` (your short symbolic name, unique within this call)
+                and optionally lists references in `depends_on` to form a DAG. References in `depends_on` rules:
+                  - Same publish_task call: use `ref` (your symbolic name from another task in this same call).
+                    This is the ONLY option within one call because task_id is assigned AFTER publish.
+                  - Different publish_task call (cross-round): MUST use `task_id` (UUID). Refs are NOT stable
+                    across calls — the same ref name may be reused, mapped to different tasks, or absent.
+                    Always read the prior round's summary to get task_ids, then list them in `depends_on`.
+                  - Mixing `ref` (same call) and `task_id` (cross-call) in the same `depends_on` array is allowed.
+                Tasks without dependencies run concurrently once published; a task with `depends_on` waits for all referenced
+                tasks to finish, then runs with their final results prepended to its context. For a chain A→B,
+                put both in one call:
+                  tasks=[{ref:"lookup",...}, {ref:"summary", depends_on:["lookup"],...}]
+                Each publish_task call belongs to the current round — extend a chain across rounds by listing
+                earlier task_ids in depends_on. For chitchat or simple questions, just respond directly without
+                calling this tool.
 
-            Each task must specify exactly one 'selection' {type, name}. A selection represents an atomic capability —
-            pick one skill, one tool, one toolset, or one subagent per task. If you need multiple capabilities,
-            split them into separate tasks and use 'depends_on' to express dependencies between them.
+                Each task must specify exactly one 'selection' {type, name}. A selection represents an atomic capability —
+                pick one skill, one tool, one toolset, or one subagent per task. If you need multiple capabilities,
+                split them into separate tasks and use 'depends_on' to express dependencies between them.
 
-            Capabilities available to worker (grouped by type):
-        """.trimIndent())
-        capabilitiesByType.forEach { (type, caps) ->
-            append("\n  [").append(type).append("]")
-            caps.forEach { cap -> append("\n    - ").append(cap.name).append(": ").append(cap.description) }
+                Capabilities available to worker (grouped by type):
+            """.trimIndent())
+            capabilities().forEach { (type, caps) ->
+                append("\n  [").append(type).append("]")
+                caps.forEach { cap -> append("\n    - ").append(cap.name).append(": ").append(cap.description) }
+            }
         }
-    }
 
     override val parametersSchema: ToolParameters = ToolParameters.JsonSchema(
         SCHEMA_JSON.replace($$"$ENUM", Selection.FACTORIES.keys.joinToString("\", \"", "\"", "\""))

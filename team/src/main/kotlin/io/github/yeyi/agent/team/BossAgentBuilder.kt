@@ -174,35 +174,39 @@ public class BossAgentBuilder internal constructor() {
         bulletinBoard: BulletinBoard,
         scope: CoroutineScope,
     ): BossAgent {
-        val capabilitiesByType: Map<String, List<NamedCapability>> = buildMap {
-            lazyToolRegistry0?.let { reg ->
-                put(
-                    Selection.Type.Tool.value,
-                    reg.all().map { NamedCapability(it.name, it.description) }
-                )
-            }
-            toolsetRegistry0?.let { reg ->
-                put(
-                    Selection.Type.Toolset.value,
-                    reg.all().map { NamedCapability(it.name, it.description) }
-                )
-            }
-            skillRegistry0?.let { reg ->
-                put(
-                    Selection.Type.Skill.value,
-                    reg.all().map { NamedCapability(it.name, it.description) }
-                )
-            }
-            subagentRegistry0?.let { reg ->
-                put(
-                    Selection.Type.Subagent.value,
-                    reg.all().map { NamedCapability(it.name, it.description) }
-                )
+        // 能力清单在每次读取 publish_task.description 时现算：外部后续注册的
+        // tool / toolset / skill / subagent（含 MCP）下一轮请求即可被发现，无需重建 boss。
+        val capabilities: () -> Map<String, List<NamedCapability>> = {
+            buildMap {
+                lazyToolRegistry0?.let { reg ->
+                    put(
+                        Selection.Type.Tool.value,
+                        reg.all().map { NamedCapability(it.name, it.description) }
+                    )
+                }
+                toolsetRegistry0?.let { reg ->
+                    put(
+                        Selection.Type.Toolset.value,
+                        reg.all().map { NamedCapability(it.name, it.description) }
+                    )
+                }
+                skillRegistry0?.let { reg ->
+                    put(
+                        Selection.Type.Skill.value,
+                        reg.all().map { NamedCapability(it.name, it.description) }
+                    )
+                }
+                subagentRegistry0?.let { reg ->
+                    put(
+                        Selection.Type.Subagent.value,
+                        reg.all().map { NamedCapability(it.name, it.description) }
+                    )
+                }
             }
         }
 
         val persona = AgentPersona(baseRole).apply { bossPersona0?.let { extra { it.toString() } } }
-        val publishTask = PublishTaskTool(bulletinBoard, capabilitiesByType)
+        val publishTask = PublishTaskTool(bulletinBoard, capabilities)
         val cancelTask = CancelTaskTool(bulletinBoard)
 
         val innerAgent = agent {

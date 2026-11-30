@@ -106,7 +106,7 @@ class BossAgentIntegrationTest {
         val bossLlm = FakeLlmProvider(
             nonStreamResponses = listOf(BOSS_PUBLISH_CALL, BOSS_WAITING, BOSS_CONTINUATION),
         )
-        val publishTask = PublishTaskTool(bb, capabilitiesByType)
+        val publishTask = PublishTaskTool(bb) { capabilitiesByType }
         val cancelTask = CancelTaskTool(bb)
         val innerAgent = io.github.yeyi.agent.agent {
             llmProvider(bossLlm)
@@ -208,7 +208,7 @@ class BossAgentIntegrationTest {
         val bossLlm = FakeLlmProvider(
             nonStreamResponses = listOf(twoTaskCall, BOSS_WAITING, BOSS_CONTINUATION, BOSS_CONTINUATION),
         )
-        val publishTask = PublishTaskTool(bb, capabilitiesByType)
+        val publishTask = PublishTaskTool(bb) { capabilitiesByType }
         val cancelTask = CancelTaskTool(bb)
         val innerAgent = io.github.yeyi.agent.agent {
             llmProvider(bossLlm)
@@ -255,7 +255,7 @@ class BossAgentIntegrationTest {
 
         // 只提供一个响应:若短路失效,FakeLlmProvider 会在第二次 chat() 时越界 check 直接失败
         val bossLlm = FakeLlmProvider(nonStreamResponses = listOf(BOSS_PUBLISH_CALL))
-        val publishTask = PublishTaskTool(bb, capabilitiesByType)
+        val publishTask = PublishTaskTool(bb) { capabilitiesByType }
         val cancelTask = CancelTaskTool(bb)
         val innerAgent = io.github.yeyi.agent.agent {
             llmProvider(bossLlm)
