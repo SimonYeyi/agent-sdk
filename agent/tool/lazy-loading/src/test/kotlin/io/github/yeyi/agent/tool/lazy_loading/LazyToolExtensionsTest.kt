@@ -31,7 +31,7 @@ class LazyToolExtensionsTest {
         override fun registerTool(tool: Tool) {
             tools.add(tool)
         }
-        override fun addInstruction(content: String, label: String?) {}
+        override fun addInstruction(label: String?, content: () -> String?) {}
 
         fun getInstalledTools(): List<Tool> = tools.toList()
     }

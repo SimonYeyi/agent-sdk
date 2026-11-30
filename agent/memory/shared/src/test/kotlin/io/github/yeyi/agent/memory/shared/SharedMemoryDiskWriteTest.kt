@@ -90,9 +90,9 @@ class SharedMemoryDiskWriteTest {
 
     private class RecordingContext : AgentPluginContext {
         override val hookPipeline: AgentHook = FakeAgentHook
-        val instructions = mutableListOf<Pair<String, String?>>()
+        val instructions = mutableListOf<Pair<() -> String?, String?>>()
         override fun registerTool(tool: Tool) = Unit
-        override fun addInstruction(content: String, label: String?) {
+        override fun addInstruction(label: String?, content: () -> String?) {
             instructions += content to label
         }
     }
@@ -125,7 +125,10 @@ class SharedMemoryDiskWriteTest {
         val context = RecordingContext()
         install(loader, context)
 
-        assertEquals(listOf<Pair<String, String?>>("- 偏好中文" to "user-profile"), context.instructions)
+        assertEquals(
+            listOf<Pair<String, String?>>("- 偏好中文" to "user-profile"),
+            context.instructions.map { it.first() to it.second },
+        )
         assertUntouched(SharedMemory.RESERVED_USER)   // 但这一次没有写
     }
 
