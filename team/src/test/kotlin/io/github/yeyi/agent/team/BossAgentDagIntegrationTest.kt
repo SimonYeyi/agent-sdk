@@ -125,7 +125,7 @@ class BossAgentDagIntegrationTest {
         runBlocking { pasture.observe(bb) }
 
         val bossLlm = FakeLlmProvider(nonStreamResponses = bossResponses)
-        val publishTask = PublishTaskTool(bb, capabilitiesByType)
+        val publishTask = PublishTaskTool(bb) { capabilitiesByType }
         val cancelTask = CancelTaskTool(bb)
         val innerAgent = io.github.yeyi.agent.agent {
             llmProvider(bossLlm)
@@ -475,7 +475,7 @@ class BossAgentDagIntegrationTest {
         val pasture = Pasture(assembler = assembler, scope = scope)
         runBlocking { pasture.observe(bb) }
 
-        val publishTask = PublishTaskTool(bb, caps)
+        val publishTask = PublishTaskTool(bb) { caps }
         val cancelTask = CancelTaskTool(bb)
         val innerAgent = io.github.yeyi.agent.agent {
             llmProvider(recordingLlm)
@@ -658,7 +658,7 @@ class BossAgentDagIntegrationTest {
         val pasture = Pasture(assembler = assembler, scope = scope)
         runBlocking { pasture.observe(bb) }
 
-        val publishTask = PublishTaskTool(bb, caps)
+        val publishTask = PublishTaskTool(bb) { caps }
         val cancelTask = CancelTaskTool(bb)
         val innerAgent = io.github.yeyi.agent.agent {
             llmProvider(cancellingLlm)

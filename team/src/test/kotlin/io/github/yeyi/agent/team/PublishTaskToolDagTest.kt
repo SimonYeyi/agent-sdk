@@ -24,7 +24,7 @@ import kotlin.test.assertTrue
 
 class PublishTaskToolDagTest {
 
-    private val emptyCaps: Map<String, List<NamedCapability>> = emptyMap()
+    private val emptyCaps: () -> Map<String, List<NamedCapability>> = { emptyMap() }
 
     private fun ctx(callId: String = "call1"): ToolExecutionContext = ToolExecutionContext(
         toolCallId = callId,

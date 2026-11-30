@@ -22,7 +22,7 @@ import kotlin.test.assertTrue
 
 class PublishTaskToolTest {
 
-    private val emptyCaps: Map<String, List<NamedCapability>> = emptyMap()
+    private val emptyCaps: () -> Map<String, List<NamedCapability>> = { emptyMap() }
 
     // 构造一个最小可用的 ToolExecutionContext（execute 不消费 agentContext，但 ToolExecutionContext.agentContext 非空）
     private fun ctx(callId: String = "call1"): ToolExecutionContext = ToolExecutionContext(
@@ -173,17 +173,31 @@ class PublishTaskToolTest {
 
     @Test
     fun `parametersSchema enum contains all selection types`() {
-        val caps = mapOf(
-            "skill" to listOf(NamedCapability("s1", "d1")),
-            "tool" to listOf(NamedCapability("t1", "d1")),
-            "toolset" to listOf(NamedCapability("ts1", "d1")),
-            "subagent" to listOf(NamedCapability("sa1", "d1")),
-        )
+        val caps: () -> Map<String, List<NamedCapability>> = {
+            mapOf(
+                "skill" to listOf(NamedCapability("s1", "d1")),
+                "tool" to listOf(NamedCapability("t1", "d1")),
+                "toolset" to listOf(NamedCapability("ts1", "d1")),
+                "subagent" to listOf(NamedCapability("sa1", "d1")),
+            )
+        }
         val tool = PublishTaskTool(BulletinBoard(), caps)
         val schema = (tool.parametersSchema as ToolParameters.JsonSchema).schema
         assertTrue(schema.contains("\"skill\""), "schema should contain skill enum value")
         assertTrue(schema.contains("\"tool\""), "schema should contain tool enum value")
         assertTrue(schema.contains("\"toolset\""), "schema should contain toolset enum value")
         assertTrue(schema.contains("\"subagent\""), "schema should contain subagent enum value")
+    }
+
+    @Test
+    fun `description reflects capabilities registered after construction`() {
+        var caps = mapOf("tool" to listOf(NamedCapability("t1", "d1")))
+        val tool = PublishTaskTool(BulletinBoard()) { caps }
+
+        assertTrue("t1" in tool.description)
+        assertTrue("t2" !in tool.description)
+
+        caps = caps + ("tool" to (caps.getValue("tool") + NamedCapability("t2", "d2")))
+        assertTrue("t2" in tool.description, "新注册的能力应在下一次读取 description 时出现")
     }
 }
