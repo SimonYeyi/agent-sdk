@@ -27,10 +27,9 @@ import java.util.UUID
  * ## Validation
  *
  * - [llmProvider] must be set before calling [build]; otherwise [IllegalArgumentException] is thrown.
- * - Registering two tools with the same name throws [IllegalArgumentException] at registration
- *   time (the [ToolRegistry] rejects duplicates eagerly so an ambiguous name can never reach
- *   the LLM).
- *   such an agent can only do pure chat and is usually a misconfiguration.
+ * - Registering two tools with the same name throws [io.github.yeyi.agent.tool.ToolDuplicateException]
+ *   at registration time; [build] additionally validates the merged tables (builder-local plus
+ *   [tools]-appended registries), so a conflicting name fails at build instead of during a run.
  *
  * Plugins are NOT built in here: that concept is a higher-level composition (see
  * [plugin] for the plugin extension point). The core builder only deals with persona, tools, memory, hook, and the LLM provider.
@@ -117,6 +116,7 @@ public class AgentBuilder {
      *
      * 每次请求实时读取，因此后续增删对已构建的 agent 可见；
      * [tool] / [tools] 与插件注册始终写入 builder 自己的表，不会落到传入的 [registry] 上。
+     * 与本地工具重名时，[build] 会抛出 [io.github.yeyi.agent.tool.ToolDuplicateException]。
      */
     public fun tools(registry: ToolRegistry) {
         toolRegistry.append(registry)
@@ -196,6 +196,10 @@ public class AgentBuilder {
         val hook = (hook as? AgentHook.Layerable)?.layer() ?: hook
 
         installPlugins(hook)
+
+        // 构建期合并一次：跨来源（本地表 / tools(registry) / 插件注册）的重名在此即失败，
+        // 而不是拖到运行后首次 buildRequest 才抛
+        toolRegistry.all()
 
         return ReActAgent(
             id = id ?: UUID.randomUUID().toString(),

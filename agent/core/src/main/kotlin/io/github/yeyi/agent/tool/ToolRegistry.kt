@@ -138,7 +138,7 @@ internal class CompositeToolRegistry : ToolRegistry {
     }.all()
 
     override fun get(name: String): Tool =
-        getOrNull(name) ?: throw AgentException.ToolNotFound(name, all().map { it.name })
+        getOrNull(name) ?: throw AgentException.ToolNotFound(name, names())
 
     override fun getOrNull(name: String): Tool? =
         registries.firstNotNullOfOrNull { it.getOrNull(name) }
@@ -148,7 +148,12 @@ internal class CompositeToolRegistry : ToolRegistry {
         arguments: JsonElement,
         context: ToolExecutionContext
     ): ToolExecutionResult {
-        val owner = registries.firstOrNull { it.getOrNull(name) != null } ?: registries.last()
+        val owner = registries.firstOrNull { it.getOrNull(name) != null }
+            ?: return ToolExecutionResult.error(AgentException.ToolNotFound(name, names()).message.orEmpty())
         return owner.dispatch(name, arguments, context)
     }
+
+    /** 各表工具名的并集（保持顺序、去重）；只用于错误消息，不复用 [all] 以免顺带触发重名查重。 */
+    private fun names(): List<String> =
+        registries.flatMap { registry -> registry.all().map(Tool::name) }.distinct()
 }
