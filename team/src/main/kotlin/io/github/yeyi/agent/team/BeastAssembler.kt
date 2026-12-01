@@ -72,7 +72,7 @@ internal class BeastAssembler(
         return Horse(
             llmProvider,
             persona,
-            if (tools == null) toolRegistry?.copy() else ToolRegistry().apply { register(tools) },
+            if (tools == null) toolRegistry else ToolRegistry().apply { register(tools) },
             if (tools == null) lazyToolRegistry else null,
             if (tools == null) toolsetRegistry else null,
             maxIterations,
@@ -83,7 +83,7 @@ internal class BeastAssembler(
     private fun buildOx(): Ox = Ox(
         llmProvider = llmProvider,
         persona = basePersona,
-        toolRegistry = toolRegistry?.copy(),
+        toolRegistry = toolRegistry,
         lazyToolRegistry = lazyToolRegistry,
         toolsetRegistry = toolsetRegistry,
         skillRegistry = skillRegistry,
