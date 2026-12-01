@@ -326,7 +326,7 @@ class BossAgentMcpIntegrationTest {
             while (report.none { it is AgentEvent.Final }) delay(50)
         }
 
-        // 宿主存活期间手动注销 — 共享 toolsetRegistry0 的 calc 条目同步移除
+        // 宿主存活期间手动注销 — boss 能力视图里的 calc 立即消失（私有表被清空）
         mcpRegistry.unregisterAll().join()
 
         // 第二轮: 再派发 calc → 已移除 → Ox 兜底,不再触达 MCP 连接

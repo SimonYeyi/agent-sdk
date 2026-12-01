@@ -1,16 +1,17 @@
 package io.github.yeyi.agent.mcp
 
 import io.github.yeyi.agent.AgentBuilder
-import io.github.yeyi.agent.toolset.ToolsetRegistry
 import io.github.yeyi.agent.toolset.toolsets
 
 /**
  * 将 MCP 服务注册表挂载到 Agent Builder。
  *
- * 与 [io.github.yeyi.agent.toolset.toolsets] **可共存** —— 本 DSL 把 [McpRegistry]
- * 的存储并入共享的 toolset 插件并接管存储,两个 DSL 谁先谁后都只会安装一份
- * `load_toolset` + `member_tool_delegate`,普通 Toolset 与 MCP 服务同挂其下。
- * 并入后的注册/注销动态反映到已构建的 Agent。
+ * 与 [io.github.yeyi.agent.toolset.toolsets] **可共存,且无先后要求** —— 本 DSL 把
+ * [McpRegistry] 的存储作为只读来源追加到 toolset 组合表,两个 DSL 谁先谁后都只会安装
+ * 一份 `load_toolset` + `member_tool_delegate`,普通 Toolset 与 MCP 服务同挂其下。
+ *
+ * 追加的是注册表本体而非快照：此后向 [McpRegistry] 注册/注销的 MCP 服务动态反映到
+ * 已构建的 Agent,且不会写入 Agent 的可写层。
  *
  * 示例:
  * ```kotlin
@@ -26,9 +27,7 @@ import io.github.yeyi.agent.toolset.toolsets
  * ```
  */
 public fun AgentBuilder.mcps(registry: McpRegistry) {
-    // 空 registry 只是借壳: toolsets() 返回真正收敛的共享本体(无插件时空壳成为共享,
-    // 已有共享时空壳被丢弃),真正的并入由 mergeInto 完成。
-    registry.mergeInto(toolsets(ToolsetRegistry()))
+    toolsets(registry.toolsetRegistry)
 }
 
 /**

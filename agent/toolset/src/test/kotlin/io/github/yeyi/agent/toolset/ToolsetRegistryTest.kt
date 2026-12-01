@@ -175,4 +175,24 @@ class ToolsetRegistryTest {
         val r = ToolsetRegistry()
         assertTrue(r.all().isEmpty())
     }
+
+    @Test
+    fun `composite view is read-only and reflects source mutations`() {
+        val source = ToolsetRegistry()
+        val view = ToolsetRegistry(listOf(source))
+
+        assertTrue(view.all().isEmpty())
+        assertFailsWith<UnsupportedOperationException> { view.register(Toolset("x", "d")) }
+        assertFailsWith<UnsupportedOperationException> { view.unregisterAll() }
+
+        source.register(Toolset("weather", "d"))
+        assertEquals(listOf("weather"), view.all().map { it.name })
+    }
+
+    @Test
+    fun `composite view with no sources is empty and safe`() {
+        val view = ToolsetRegistry(emptyList())
+        assertTrue(view.all().isEmpty())
+        assertEquals(Toolset.CAPABILITY_TYPE, view.capabilityType)
+    }
 }

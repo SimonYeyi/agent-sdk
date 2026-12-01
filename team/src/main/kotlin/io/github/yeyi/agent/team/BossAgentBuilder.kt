@@ -132,12 +132,11 @@ public class BossAgentBuilder internal constructor() {
         val llm = requireNotNull(llmProvider0) { "llmProvider must be set" }
         val mem = requireNotNull(memory0) { "memory must be set" }
 
-        // MCP 服务作为 Toolset 特例并入 worker 通道,并接管 McpRegistry 存储。
-        // 此后 BeastAssembler 的能力清单与派发均自动包含 MCP 服务;
-        // unregisterAll 时按名移除,共享注册表无残留。
-        mcpRegistry0?.let { mcp ->
-            val target = toolsetRegistry0 ?: ToolsetRegistry().also { toolsetRegistry0 = it }
-            mcp.mergeInto(target)
+        // MCP 服务作为 Toolset 特例并入 worker 的能力通道：
+        // 由 McpRegistry 自己组合私有存储, 不写入调用方的 ToolsetRegistry, 也不暴露私有表。
+        // 此后 register / unregisterAll 动态反映到 boss 的能力清单与派发路径。
+        mcpRegistry0?.let {
+            toolsetRegistry0 = it.combineWith(toolsetRegistry0)
         }
 
         val bulletinBoard = BulletinBoard()
