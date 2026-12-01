@@ -445,6 +445,15 @@ class McpTest {
     }
 
     @Test
+    fun `combineWith view reports a name clash with the host registry on read`() {
+        val registry = McpRegistry(ClientInfo("", "")).apply { register(fakeMcp(name = "calc")) }
+        val host = ToolsetRegistry().apply { register(Toolset("calc", "host-desc")) }
+
+        val view = registry.combineWith(host)
+        assertFailsWith<IllegalArgumentException> { view.all() }
+    }
+
+    @Test
     fun `two registries keep independent storage in one view`() {
         val a = McpRegistry(ClientInfo("", "")).apply { register(fakeMcp(name = "a")) }
         val b = McpRegistry(ClientInfo("", "")).apply { register(fakeMcp(name = "b")) }

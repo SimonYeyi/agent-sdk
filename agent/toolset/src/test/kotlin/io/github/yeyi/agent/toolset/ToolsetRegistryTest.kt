@@ -195,4 +195,39 @@ class ToolsetRegistryTest {
         assertTrue(view.all().isEmpty())
         assertEquals(Toolset.CAPABILITY_TYPE, view.capabilityType)
     }
+
+    @Test
+    fun `composite view reports a name clash across sources on first read`() {
+        val a = ToolsetRegistry().apply { register(Toolset("dup", "d1")) }
+        val b = ToolsetRegistry().apply { register(Toolset("dup", "d2")) }
+
+        // 组合本身不主动读来源表，冲突在首次读取时爆；何时 fail-fast 由装配方决定
+        val view = ToolsetRegistry(listOf(a, b))
+        val ex = assertFailsWith<IllegalArgumentException> { view.all() }
+        assertTrue("dup" in (ex.message ?: ""), "exception should mention the clashing name, got: ${ex.message}")
+    }
+
+    @Test
+    fun `composite view tolerates the same source listed twice`() {
+        val source = ToolsetRegistry().apply { register(Toolset("weather", "d")) }
+
+        val view = ToolsetRegistry(listOf(source, source))
+
+        assertEquals(listOf("weather"), view.all().map { it.name })
+        assertEquals("weather", view.getOrNull("weather")?.name)
+    }
+
+    @Test
+    fun `clash introduced after construction is reported by all`() {
+        val a = ToolsetRegistry()
+        val b = ToolsetRegistry()
+        val view = ToolsetRegistry(listOf(a, b))
+
+        // 来源表后续动态注册导致的冲突：由每轮能力清单的 all() 兜住，解析路径不重复校验
+        a.register(Toolset("dup", "d1"))
+        b.register(Toolset("dup", "d2"))
+
+        assertFailsWith<IllegalArgumentException> { view.all() }
+        assertEquals("d1", view.getOrNull("dup")?.description)
+    }
 }

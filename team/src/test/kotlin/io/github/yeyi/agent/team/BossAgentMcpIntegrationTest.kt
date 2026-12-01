@@ -36,6 +36,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** 记录 TOOLS_CALL 参数与 close 调用的假 MCP 传输。 */
@@ -282,6 +283,28 @@ class BossAgentMcpIntegrationTest {
         assertTrue("weather" in publishTask.description, "toolset 'weather' should be visible: ${publishTask.description}")
 
         boss.shutdown()
+    }
+
+    @Test
+    fun `boss build fails fast when an MCP name clashes with a plain toolset`() = runBlocking<Unit> {
+        // 同名不共用实例：构建期就拒绝,而不是等到首次 publish_task 读能力清单才抛
+        val mcpRegistry = McpRegistry(ClientInfo("team-test", "1.0")).apply {
+            register(calcMcp(RecordingTransport()))
+        }
+        val toolsetReg = io.github.yeyi.agent.toolset.ToolsetRegistry().apply {
+            register(io.github.yeyi.agent.toolset.Toolset("calc", "clashing-desc"))
+        }
+
+        val llm = FakeLlmProvider(nonStreamResponses = listOf(BOSS_PUBLISH_TOOLSET))
+        assertFailsWith<IllegalArgumentException> {
+            bossAgent {
+                llmProvider(llm)
+                memory(io.github.yeyi.agent.memory.InMemoryMemory(), 20)
+                maxIterations(5)
+                toolsets(toolsetReg)
+                mcps(mcpRegistry)
+            }
+        }
     }
 
     @Test

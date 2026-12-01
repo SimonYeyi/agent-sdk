@@ -9,6 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ToolRegistryCompositeTest {
@@ -141,5 +142,17 @@ class ToolRegistryCompositeTest {
         composite.append(ToolRegistry().apply { register(tool("shared")) })
 
         assertFailsWith<AgentException.ToolNotFound> { composite.get("missing") }
+    }
+
+    @Test
+    fun `conflict is reported by all while getOrNull resolves the first table`() {
+        val local = tool("shared")
+        val composite = CompositeToolRegistry()
+        composite.register(local)
+        composite.append(ToolRegistry().apply { register(tool("shared")) })
+
+        // 菜单每轮经 all() 生成，冲突在那时就抛；解析路径不做重复校验，取靠前的表
+        assertSame(local, composite.getOrNull("shared"))
+        assertFailsWith<ToolDuplicateException> { composite.all() }
     }
 }

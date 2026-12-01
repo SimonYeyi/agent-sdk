@@ -114,6 +114,9 @@ private class DefaultToolRegistry : ToolRegistry {
  *
  * 初始化时先放入一张内部可写表，后续只能追加外部表（见 [append]）：写入永远落在第一项，
  * 读取按列表顺序进行。不缓存任何结果，各表在运行期新增/删除工具会自动反映到下一次读取。
+ *
+ * 重名冲突只在合并读取（[all]）时查：菜单每轮都经 [all] 生成，冲突在请求发出前就会抛；
+ * 本类的 [getOrNull] / [dispatch] 只做顺序解析，不重复校验，避免热路径上多一次全表合并。
  */
 internal class CompositeToolRegistry : ToolRegistry {
     /** 第一项是内部可写表，其余是追加的外部表。 */
@@ -140,6 +143,9 @@ internal class CompositeToolRegistry : ToolRegistry {
     override fun get(name: String): Tool =
         getOrNull(name) ?: throw AgentException.ToolNotFound(name, names())
 
+    /**
+     * 按名称解析；不做重名校验（由 [all] 在每轮菜单构建时兜住），冲突状态下返回靠前的表。
+     */
     override fun getOrNull(name: String): Tool? =
         registries.firstNotNullOfOrNull { it.getOrNull(name) }
 
