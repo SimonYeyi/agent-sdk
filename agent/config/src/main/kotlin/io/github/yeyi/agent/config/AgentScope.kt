@@ -87,63 +87,63 @@ public class AgentResolver internal constructor(private val scope: AgentScope) {
     }
 
     private fun resolveTools(definition: AgentDefinition): Pair<ToolRegistry?, LazyToolRegistry?> {
-        val resolvedToolRegistry = ToolRegistry()
-        val resolvedLazyToolRegistry = LazyToolRegistry()
-
+        // 全量：直接复用 scope 的表 —— 构建后向 scope 注册的工具，下一轮请求即可见。
+        // 安全性来自 builder 侧：插件与 tool() 写各自本地表，tools(registry) 只追加只读，不会写回 scope。
         if (definition.tools == null) {
-            resolvedToolRegistry.register(scope.toolRegistry?.all() ?: emptyList())
-            resolvedLazyToolRegistry.register(scope.lazyToolRegistry?.all() ?: emptyList())
-        } else {
-            definition.tools.forEach { name ->
-                scope.lazyToolRegistry?.getOrNull(name)?.let {
-                    resolvedLazyToolRegistry.register(it)
-                } ?: scope.toolRegistry?.getOrNull(name)?.let {
-                    resolvedToolRegistry.register(it)
-                } ?: log.warn("Runtime Tool not found: $name")
-            }
+            return scope.toolRegistry to scope.lazyToolRegistry
         }
 
-        return resolvedToolRegistry to if (resolvedLazyToolRegistry.isEmpty()) null else resolvedLazyToolRegistry
+        // 按名挑选：一次性快照，"此刻这些工具"就是语义本身。元素仍按引用共享，
+        // 其内部变化（如 toolset 成员增删）继续实时生效；集合成员不随 scope 后续增删变化。
+        val resolvedToolRegistry = ToolRegistry()
+        val resolvedLazyToolRegistry = LazyToolRegistry()
+        definition.tools.forEach { name ->
+            scope.lazyToolRegistry?.getOrNull(name)?.let {
+                resolvedLazyToolRegistry.register(it)
+            } ?: scope.toolRegistry?.getOrNull(name)?.let {
+                resolvedToolRegistry.register(it)
+            } ?: log.warn("Runtime Tool not found: $name")
+        }
+
+        return resolvedToolRegistry to resolvedLazyToolRegistry.takeUnless { it.isEmpty() }
     }
 
     private fun resolveToolsets(definition: AgentDefinition): ToolsetRegistry? {
-        if (scope.toolsetRegistry == null) return null
+        val scopeRegistry = scope.toolsetRegistry ?: return null
+        // 全量：复用 scope 的表，构建后向 scope 注册的 Toolset 下一轮请求即可见。
+        // MCP 走「私有表追加」，不会再写回这张共享表。
+        if (definition.toolsets == null) return scopeRegistry
+
         val resolved = ToolsetRegistry()
-        if (definition.toolsets == null) {
-            resolved.register(scope.toolsetRegistry.all())
-        } else {
-            definition.toolsets.forEach { name ->
-                scope.toolsetRegistry.getOrNull(name)?.let { resolved.register(it) }
-                    ?: log.warn("Runtime Toolset not found: $name")
-            }
+        definition.toolsets.forEach { name ->
+            scopeRegistry.getOrNull(name)?.let { resolved.register(it) }
+                ?: log.warn("Runtime Toolset not found: $name")
         }
         return if (resolved.isEmpty()) null else resolved
     }
 
     private fun resolveSkills(definition: AgentDefinition): SkillRegistry? {
-        if (scope.skillRegistry == null) return null
+        val scopeRegistry = scope.skillRegistry ?: return null
+        // 全量：复用 scope 的表 —— 构建后向 scope 注册的 Skill 下一轮请求即可见。
+        if (definition.skills == null) return scopeRegistry
+
         val resolved = SkillRegistry()
-        if (definition.skills == null) {
-            resolved.register(scope.skillRegistry.all())
-        } else {
-            definition.skills.forEach { name ->
-                scope.skillRegistry.getOrNull(name)?.let { resolved.register(it) }
-                    ?: log.warn("Runtime Skill not found: $name")
-            }
+        definition.skills.forEach { name ->
+            scopeRegistry.getOrNull(name)?.let { resolved.register(it) }
+                ?: log.warn("Runtime Skill not found: $name")
         }
         return if (resolved.isEmpty()) null else resolved
     }
 
     private fun resolveSubagents(definition: AgentDefinition): SubagentRegistry? {
-        if (scope.subagentRegistry == null) return null
+        val scopeRegistry = scope.subagentRegistry ?: return null
+        // 全量：复用 scope 的表 —— 构建后向 scope 注册的 Subagent 下一轮请求即可见。
+        if (definition.subagents == null) return scopeRegistry
+
         val resolved = SubagentRegistry()
-        if (definition.subagents == null) {
-            resolved.register(scope.subagentRegistry.all())
-        } else {
-            definition.subagents.forEach { name ->
-                scope.subagentRegistry.getOrNull(name)?.let { resolved.register(it) }
-                    ?: log.warn("Runtime Subagent not found: $name")
-            }
+        definition.subagents.forEach { name ->
+            scopeRegistry.getOrNull(name)?.let { resolved.register(it) }
+                ?: log.warn("Runtime Subagent not found: $name")
         }
         return if (resolved.isEmpty()) null else resolved
     }

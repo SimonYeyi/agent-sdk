@@ -42,6 +42,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class AgentScopeTest {
@@ -137,6 +138,29 @@ class AgentScopeTest {
     }
 
     @Test
+    fun `resolve with null tools reuses scope registries so later registrations stay visible`() = runTest {
+        val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
+            register(createTool("tool1"))
+        }
+        val lazyToolRegistry = LazyToolRegistry().apply {
+            register(LazyTool(createTool("lazy1")))
+        }
+        val scope = AgentScope(
+            toolRegistry = toolRegistry,
+            lazyToolRegistry = lazyToolRegistry
+        )
+
+        val info = scope.resolver().resolve(createTestDefinition(tools = null))
+
+        // 全量分支必须复用 scope 的表，而不是拷贝：拷贝会让后续注册永远不可见
+        assertSame(toolRegistry, info.toolRegistry)
+        assertSame(lazyToolRegistry, info.lazyToolRegistry)
+
+        toolRegistry.register(createTool("tool2"))
+        assertEquals(setOf("tool1", "tool2"), info.toolRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
     fun `resolve with emptyList tools returns null for both`() = runTest {
         val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
             register(createTool("tool1"))
@@ -192,6 +216,20 @@ class AgentScopeTest {
         val info = scope.resolver().resolve(definition)
 
         assertEquals(2, info.toolsetRegistry!!.all().size)
+    }
+
+    @Test
+    fun `resolve with null toolsets reuses scope registry so later registrations stay visible`() = runTest {
+        val toolsetRegistry = io.github.yeyi.agent.toolset.ToolsetRegistry().apply {
+            register(io.github.yeyi.agent.toolset.Toolset("weather", "weather-desc"))
+        }
+        val scope = AgentScope(toolsetRegistry = toolsetRegistry)
+
+        val info = scope.resolver().resolve(createTestDefinition(toolsets = null))
+
+        assertSame(toolsetRegistry, info.toolsetRegistry)
+        toolsetRegistry.register(io.github.yeyi.agent.toolset.Toolset("news", "news-desc"))
+        assertEquals(setOf("weather", "news"), info.toolsetRegistry!!.all().map { it.name }.toSet())
     }
 
     @Test
@@ -253,6 +291,20 @@ class AgentScopeTest {
     }
 
     @Test
+    fun `resolve with null skills reuses scope registry so later registrations stay visible`() = runTest {
+        val skillRegistry = io.github.yeyi.agent.skill.SkillRegistry().apply {
+            register(createSkill("skill1"))
+        }
+        val scope = AgentScope(skillRegistry = skillRegistry)
+
+        val info = scope.resolver().resolve(createTestDefinition(skills = null))
+
+        assertSame(skillRegistry, info.skillRegistry)
+        skillRegistry.register(createSkill("skill2"))
+        assertEquals(setOf("skill1", "skill2"), info.skillRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
     fun `resolve with null subagents returns all`() = runTest {
         val subagentRegistry = io.github.yeyi.agent.subagent.SubagentRegistry().apply {
             register(createSubagent("subagent1"))
@@ -277,6 +329,20 @@ class AgentScopeTest {
         val info = scope.resolver().resolve(definition)
 
         assertNull(info.subagentRegistry)
+    }
+
+    @Test
+    fun `resolve with null subagents reuses scope registry so later registrations stay visible`() = runTest {
+        val subagentRegistry = io.github.yeyi.agent.subagent.SubagentRegistry().apply {
+            register(createSubagent("subagent1"))
+        }
+        val scope = AgentScope(subagentRegistry = subagentRegistry)
+
+        val info = scope.resolver().resolve(createTestDefinition(subagents = null))
+
+        assertSame(subagentRegistry, info.subagentRegistry)
+        subagentRegistry.register(createSubagent("subagent2"))
+        assertEquals(setOf("subagent1", "subagent2"), info.subagentRegistry!!.all().map { it.name }.toSet())
     }
 
     @Test
