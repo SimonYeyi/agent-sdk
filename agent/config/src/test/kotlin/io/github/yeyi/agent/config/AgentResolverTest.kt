@@ -45,7 +45,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
-class AgentScopeTest {
+class AgentResolverTest {
 
     private class NoopHook : AgentHook {
         override suspend fun beforeMemoryCompress(context: AgentContext, summaries: List<Summary>) {}
@@ -125,13 +125,13 @@ class AgentScopeTest {
         val lazyToolRegistry = LazyToolRegistry().apply {
             register(LazyTool(createTool("lazy1")))
         }
-        val scope = AgentScope(
+        val runtime = AgentRuntime(
             toolRegistry = toolRegistry,
             lazyToolRegistry = lazyToolRegistry
         )
         val definition = createTestDefinition(tools = null)
 
-        val info = scope.resolver().resolve(definition)
+        val info = runtime.resolver().resolveForTest(definition)
 
         assertEquals(2, info.toolRegistry!!.all().size)
         assertEquals(1, info.lazyToolRegistry!!.all().size)
@@ -145,12 +145,12 @@ class AgentScopeTest {
         val lazyToolRegistry = LazyToolRegistry().apply {
             register(LazyTool(createTool("lazy1")))
         }
-        val scope = AgentScope(
+        val runtime = AgentRuntime(
             toolRegistry = toolRegistry,
             lazyToolRegistry = lazyToolRegistry
         )
 
-        val info = scope.resolver().resolve(createTestDefinition(tools = null))
+        val info = runtime.resolver().resolveForTest(createTestDefinition(tools = null))
 
         // 全量分支必须复用 scope 的表，而不是拷贝：拷贝会让后续注册永远不可见
         assertSame(toolRegistry, info.toolRegistry)
@@ -168,13 +168,13 @@ class AgentScopeTest {
         val lazyToolRegistry = LazyToolRegistry().apply {
             register(LazyTool(createTool("lazy1")))
         }
-        val scope = AgentScope(
+        val runtime = AgentRuntime(
             toolRegistry = toolRegistry,
             lazyToolRegistry = lazyToolRegistry
         )
         val definition = createTestDefinition(tools = emptyList())
 
-        val info = scope.resolver().resolve(definition)
+        val info = runtime.resolver().resolveForTest(definition)
 
         assertTrue(info.toolRegistry == null || info.toolRegistry.all().isEmpty())
         assertNull(info.lazyToolRegistry)
@@ -190,13 +190,13 @@ class AgentScopeTest {
         val lazyToolRegistry = LazyToolRegistry().apply {
             register(LazyTool(createTool("lazyWeather")))
         }
-        val scope = AgentScope(
+        val runtime = AgentRuntime(
             toolRegistry = toolRegistry,
             lazyToolRegistry = lazyToolRegistry
         )
         val definition = createTestDefinition(tools = listOf("weather", "lazyWeather"))
 
-        val info = scope.resolver().resolve(definition)
+        val info = runtime.resolver().resolveForTest(definition)
 
         assertEquals(1, info.toolRegistry!!.all().size)
         assertEquals("weather", info.toolRegistry.all()[0].name)
@@ -210,10 +210,10 @@ class AgentScopeTest {
             register(Toolset("ts1", "Toolset 1"))
             register(Toolset("ts2", "Toolset 2"))
         }
-        val scope = AgentScope(toolsetRegistry = toolsetRegistry)
+        val runtime = AgentRuntime(toolsetRegistry = toolsetRegistry)
         val definition = createTestDefinition(toolsets = null)
 
-        val info = scope.resolver().resolve(definition)
+        val info = runtime.resolver().resolveForTest(definition)
 
         assertEquals(2, info.toolsetRegistry!!.all().size)
     }
@@ -223,9 +223,9 @@ class AgentScopeTest {
         val toolsetRegistry = io.github.yeyi.agent.toolset.ToolsetRegistry().apply {
             register(io.github.yeyi.agent.toolset.Toolset("weather", "weather-desc"))
         }
-        val scope = AgentScope(toolsetRegistry = toolsetRegistry)
+        val runtime = AgentRuntime(toolsetRegistry = toolsetRegistry)
 
-        val info = scope.resolver().resolve(createTestDefinition(toolsets = null))
+        val info = runtime.resolver().resolveForTest(createTestDefinition(toolsets = null))
 
         assertSame(toolsetRegistry, info.toolsetRegistry)
         toolsetRegistry.register(io.github.yeyi.agent.toolset.Toolset("news", "news-desc"))
@@ -237,10 +237,10 @@ class AgentScopeTest {
         val toolsetRegistry = io.github.yeyi.agent.toolset.ToolsetRegistry().apply {
             register(Toolset("ts1", "Toolset 1"))
         }
-        val scope = AgentScope(toolsetRegistry = toolsetRegistry)
+        val runtime = AgentRuntime(toolsetRegistry = toolsetRegistry)
         val definition = createTestDefinition(toolsets = emptyList())
 
-        val info = scope.resolver().resolve(definition)
+        val info = runtime.resolver().resolveForTest(definition)
 
         assertNull(info.toolsetRegistry)
     }
@@ -252,10 +252,10 @@ class AgentScopeTest {
             register(Toolset("search", "Search"))
             register(Toolset("calculator", "Calculator"))
         }
-        val scope = AgentScope(toolsetRegistry = toolsetRegistry)
+        val runtime = AgentRuntime(toolsetRegistry = toolsetRegistry)
         val definition = createTestDefinition(toolsets = listOf("weather", "search"))
 
-        val info = scope.resolver().resolve(definition)
+        val info = runtime.resolver().resolveForTest(definition)
 
         assertEquals(2, info.toolsetRegistry!!.all().size)
         assertTrue(info.toolsetRegistry.all().any { it.name == "weather" })
@@ -269,10 +269,10 @@ class AgentScopeTest {
             register(createSkill("skill1"))
             register(createSkill("skill2"))
         }
-        val scope = AgentScope(skillRegistry = skillRegistry)
+        val runtime = AgentRuntime(skillRegistry = skillRegistry)
         val definition = createTestDefinition(skills = null)
 
-        val info = scope.resolver().resolve(definition)
+        val info = runtime.resolver().resolveForTest(definition)
 
         assertEquals(2, info.skillRegistry!!.all().size)
     }
@@ -282,10 +282,10 @@ class AgentScopeTest {
         val skillRegistry = io.github.yeyi.agent.skill.SkillRegistry().apply {
             register(createSkill("skill1"))
         }
-        val scope = AgentScope(skillRegistry = skillRegistry)
+        val runtime = AgentRuntime(skillRegistry = skillRegistry)
         val definition = createTestDefinition(skills = emptyList())
 
-        val info = scope.resolver().resolve(definition)
+        val info = runtime.resolver().resolveForTest(definition)
 
         assertNull(info.skillRegistry)
     }
@@ -295,9 +295,9 @@ class AgentScopeTest {
         val skillRegistry = io.github.yeyi.agent.skill.SkillRegistry().apply {
             register(createSkill("skill1"))
         }
-        val scope = AgentScope(skillRegistry = skillRegistry)
+        val runtime = AgentRuntime(skillRegistry = skillRegistry)
 
-        val info = scope.resolver().resolve(createTestDefinition(skills = null))
+        val info = runtime.resolver().resolveForTest(createTestDefinition(skills = null))
 
         assertSame(skillRegistry, info.skillRegistry)
         skillRegistry.register(createSkill("skill2"))
@@ -310,10 +310,10 @@ class AgentScopeTest {
             register(createSubagent("subagent1"))
             register(createSubagent("subagent2"))
         }
-        val scope = AgentScope(subagentRegistry = subagentRegistry)
+        val runtime = AgentRuntime(subagentRegistry = subagentRegistry)
         val definition = createTestDefinition(subagents = null)
 
-        val info = scope.resolver().resolve(definition)
+        val info = runtime.resolver().resolveForTest(definition)
 
         assertEquals(2, info.subagentRegistry!!.all().size)
     }
@@ -323,10 +323,10 @@ class AgentScopeTest {
         val subagentRegistry = io.github.yeyi.agent.subagent.SubagentRegistry().apply {
             register(createSubagent("subagent1"))
         }
-        val scope = AgentScope(subagentRegistry = subagentRegistry)
+        val runtime = AgentRuntime(subagentRegistry = subagentRegistry)
         val definition = createTestDefinition(subagents = emptyList())
 
-        val info = scope.resolver().resolve(definition)
+        val info = runtime.resolver().resolveForTest(definition)
 
         assertNull(info.subagentRegistry)
     }
@@ -336,9 +336,9 @@ class AgentScopeTest {
         val subagentRegistry = io.github.yeyi.agent.subagent.SubagentRegistry().apply {
             register(createSubagent("subagent1"))
         }
-        val scope = AgentScope(subagentRegistry = subagentRegistry)
+        val runtime = AgentRuntime(subagentRegistry = subagentRegistry)
 
-        val info = scope.resolver().resolve(createTestDefinition(subagents = null))
+        val info = runtime.resolver().resolveForTest(createTestDefinition(subagents = null))
 
         assertSame(subagentRegistry, info.subagentRegistry)
         subagentRegistry.register(createSubagent("subagent2"))
@@ -347,27 +347,27 @@ class AgentScopeTest {
 
     @Test
     fun `resolve with null mcps returns null`() = runTest {
-        val scope = AgentScope()
+        val runtime = AgentRuntime()
         val definition = createTestDefinition(mcps = null)
 
-        val info = scope.resolver().resolve(definition)
+        val info = runtime.resolver().resolveForTest(definition)
 
         assertNull(info.mcpRegistry)
     }
 
     @Test
     fun `resolve with emptyList mcps returns null`() = runTest {
-        val scope = AgentScope()
+        val runtime = AgentRuntime()
         val definition = createTestDefinition(mcps = emptyList())
 
-        val info = scope.resolver().resolve(definition)
+        val info = runtime.resolver().resolveForTest(definition)
 
         assertNull(info.mcpRegistry)
     }
 
     @Test
     fun `resolve with Http transport creates Mcp`() = runTest {
-        val scope = AgentScope()
+        val runtime = AgentRuntime()
         val definition = createTestDefinition(
             mcps = listOf(
                 AgentDefinition.Mcp(
@@ -381,14 +381,14 @@ class AgentScopeTest {
             )
         )
 
-        val info = scope.resolver().resolve(definition)
+        val info = runtime.resolver().resolveForTest(definition)
 
         assertTrue(info.mcpRegistry != null)
     }
 
     @Test
     fun `resolve with Stdio transport creates Mcp`() = runTest {
-        val scope = AgentScope()
+        val runtime = AgentRuntime()
         val definition = createTestDefinition(
             mcps = listOf(
                 AgentDefinition.Mcp(
@@ -402,7 +402,7 @@ class AgentScopeTest {
             )
         )
 
-        val info = scope.resolver().resolve(definition)
+        val info = runtime.resolver().resolveForTest(definition)
 
         assertTrue(info.mcpRegistry != null)
     }
@@ -412,7 +412,7 @@ class AgentScopeTest {
         val toolsetRegistry = io.github.yeyi.agent.toolset.ToolsetRegistry().apply {
             register(Toolset("ts1", "Toolset 1"))
         }
-        val scope = AgentScope(toolsetRegistry = toolsetRegistry)
+        val runtime = AgentRuntime(toolsetRegistry = toolsetRegistry)
         val definition = createTestDefinition(
             toolsets = listOf("ts1"),
             mcps = listOf(
@@ -424,32 +424,32 @@ class AgentScopeTest {
             )
         )
 
-        val info = scope.resolver().resolve(definition)
+        val info = runtime.resolver().resolveForTest(definition)
 
         // mcps 与 toolsets 同时非空：两者都解析，spawn 经共享插件自动合并，不再互斥
         assertNotNull(info.toolsetRegistry)
         assertNotNull(info.mcpRegistry)
 
-        val agent = definition.spawn("agent_test", InMemoryMemory(), scope)
+        val agent = definition.spawn("agent_test", InMemoryMemory(), runtime)
         assertNotNull(agent)
     }
 
     @Test
     fun `spawn wires scope hook and modalityAdapter`() = runTest {
-        val scope = AgentScope(
+        val runtime = AgentRuntime(
             hook = NoopHook(),
             modalityAdapter = createPassthroughModalityAdapter()
         )
         val definition = createTestDefinition()
 
-        val agent = definition.spawn("agent_test", InMemoryMemory(), scope)
+        val agent = definition.spawn("agent_test", InMemoryMemory(), runtime)
 
         assertNotNull(agent)
     }
 
     @Test
     fun `spawnedAgent is shutdownable and shutdown is terminal and idempotent`() = runTest {
-        val spawned: Shutdownable = createTestDefinition().spawn("agent_test", InMemoryMemory(), AgentScope())
+        val spawned: Shutdownable = createTestDefinition().spawn("agent_test", InMemoryMemory(), AgentRuntime())
 
         spawned.shutdown()
         spawned.shutdown() // 幂等，第二次无副作用
@@ -469,7 +469,7 @@ class AgentScopeTest {
                 )
             )
         )
-        val spawned = definition.spawn("agent_test", InMemoryMemory(), AgentScope())
+        val spawned = definition.spawn("agent_test", InMemoryMemory(), AgentRuntime())
 
         spawned.shutdown()
         spawned.shutdown() // 幂等
@@ -707,3 +707,7 @@ class AgentScopeTest {
         }
     }
 }
+
+/** 单测辅助：以固定身份与空记忆解析作用域，聚焦 registry 投影逻辑。 */
+private fun AgentResolver.resolveForTest(definition: AgentDefinition): AgentScope =
+    resolve(definition, "agent_test", InMemoryMemory())

@@ -1,6 +1,7 @@
 package io.github.yeyi.agent.config
 
 import io.github.yeyi.agent.Agent
+import io.github.yeyi.agent.memory.InMemoryMemory
 import io.github.yeyi.agent.session.AgentReference
 import io.github.yeyi.agent.session.Session
 import io.github.yeyi.agent.session.SessionManager
@@ -20,7 +21,7 @@ import java.io.File
 import java.nio.file.Files
 
 /**
- * 集成测试：验证「会话恢复 → AgentReference.name → AgentRegistry → AgentScope → spawn」闭环。
+ * 集成测试：验证「会话恢复 → AgentReference.name → AgentRegistry → AgentRuntime → spawn」闭环。
  *
  * session 模块通过 test 依赖反向引入，不改变生产依赖方向。
  */
@@ -74,8 +75,8 @@ class SessionRestoreIntegrationTest {
         assertNotNull(definition)
 
         fun rebuild(session: Session): Agent {
-            val scope = AgentScope(toolRegistry = toolRegistry)
-            return definition!!.spawn(session.uniqueKey, session.memory, scope)
+            val runtime = AgentRuntime(toolRegistry = toolRegistry)
+            return definition!!.spawn(session.uniqueKey, session.memory, runtime)
         }
 
         // 创建时与恢复时各构建一次，均可成功
@@ -99,8 +100,12 @@ class SessionRestoreIntegrationTest {
         val session = manager.create("acct-1", "会话一", AgentReference(name = "assistant"))
         val restored = manager.get("acct-1", session.id)
 
-        val scope = AgentScope(toolRegistry = toolRegistry)
-        val info = scope.resolver().resolve(registry.getOrNull(restored.agent.name)!!)
+        val runtime = AgentRuntime(toolRegistry = toolRegistry)
+        val info = runtime.resolver().resolve(
+            registry.getOrNull(restored.agent.name)!!,
+            restored.uniqueKey,
+            InMemoryMemory()
+        )
 
         assertEquals(setOf("greet", "search"), info.toolRegistry!!.all().map { it.name }.toSet())
     }

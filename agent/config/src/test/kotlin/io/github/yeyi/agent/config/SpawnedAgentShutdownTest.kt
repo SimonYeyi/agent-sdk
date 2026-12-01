@@ -8,7 +8,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 
 /**
- * spawn 产物的关闭后契约 —— 覆盖 [AgentScopeTest] 中 spawnedAgent 用例未涉及的
+ * spawn 产物的关闭后契约 —— 覆盖 [AgentResolverTest] 中 spawnedAgent 用例未涉及的
  * 「shutdown 后的能力行为」：run / runStream 因 delegate 的 runTurn 守卫抛 ISE，
  * steer 跟随 delegate 原生语义返回 false。
  */
@@ -24,7 +24,7 @@ class SpawnedAgentShutdownTest {
                 apiKey = "k"
             )
         )
-        val agent: SpawnedAgent = definition.spawn("agent_test", InMemoryMemory(), AgentScope())
+        val agent: SpawnedAgent = definition.spawn("agent_test", InMemoryMemory(), AgentRuntime())
 
         agent.shutdown()
         agent.shutdown() // 幂等：第二次无副作用

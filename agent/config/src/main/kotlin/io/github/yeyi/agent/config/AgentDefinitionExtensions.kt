@@ -14,31 +14,31 @@ import io.github.yeyi.agent.tool.lazy_loading.lazyTools
 import io.github.yeyi.agent.toolset.toolsets
 
 /**
- * 从 AgentDefinition 和 AgentScope 构建 Agent 实例。
+ * 从 AgentDefinition 和 AgentRuntime 构建 Agent 实例。
  *
  * @param agentId agent 身份标识，典型取值为会话唯一标识（session.uniqueKey），唯一性由调用方保证。
  * @param memory 会话记忆，本次 spawn 产出的 agent 独占
- * @param scope 运行时上下文，只含可复用的运行时组件，同一份 scope 可 spawn 多个 agent
+ * @param runtime 运行时上下文，只含可复用的运行时组件，同一份 runtime 可 spawn 多个 agent
  * @return [SpawnedAgent]，可通过 [Shutdownable.shutdown] 永久关闭并回收资源
  */
-public fun AgentDefinition.spawn(agentId: String, memory: Memory, scope: AgentScope): SpawnedAgent {
-    val resolveInfo = scope.resolver().resolve(this@spawn)
+public fun AgentDefinition.spawn(agentId: String, memory: Memory, runtime: AgentRuntime): SpawnedAgent {
+    val scope = runtime.resolver().resolve(this@spawn, agentId, memory)
     val delegate = agent {
-        id(agentId)
+        id(scope.agentId)
         persona(AgentPersona(persona ?: "").apply { instructions?.let { instructions(it) } })
-        llmProvider(resolveInfo.llmProvider)
-        memory(memory, maxMemoryRounds)
+        llmProvider(scope.llmProvider)
+        memory(scope.memory, maxMemoryRounds)
         maxIterations(maxIterations)
         scope.hook?.let { hook(it) }
         scope.modalityAdapter?.let { modalityAdapter(it) }
-        resolveInfo.toolRegistry?.let { tools(it) }
-        resolveInfo.lazyToolRegistry?.let { lazyTools(it) }
-        resolveInfo.toolsetRegistry?.let { toolsets(it) }
-        resolveInfo.skillRegistry?.let { skills(it) }
-        resolveInfo.subagentRegistry?.let { subagents(it) }
-        resolveInfo.mcpRegistry?.let { mcps(it) }
+        scope.toolRegistry?.let { tools(it) }
+        scope.lazyToolRegistry?.let { lazyTools(it) }
+        scope.toolsetRegistry?.let { toolsets(it) }
+        scope.skillRegistry?.let { skills(it) }
+        scope.subagentRegistry?.let { subagents(it) }
+        scope.mcpRegistry?.let { mcps(it) }
     }
-    return SpawnedAgent(delegate, resolveInfo.mcpRegistry)
+    return SpawnedAgent(delegate, scope.mcpRegistry)
 }
 
 /**

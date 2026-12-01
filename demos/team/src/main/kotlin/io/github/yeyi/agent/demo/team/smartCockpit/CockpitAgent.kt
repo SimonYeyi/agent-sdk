@@ -2,7 +2,7 @@ package io.github.yeyi.agent.demo.team.smartCockpit
 
 import io.github.yeyi.agent.config.AgentDefinition
 import io.github.yeyi.agent.config.AgentRegistry
-import io.github.yeyi.agent.config.AgentScope
+import io.github.yeyi.agent.config.AgentRuntime
 import io.github.yeyi.agent.demo.team.BuildConfig
 import io.github.yeyi.agent.genui.tool.GenUiTool
 import io.github.yeyi.agent.memory.Memory
@@ -20,7 +20,7 @@ import io.github.yeyi.agent.toolset.ToolsetRegistry
  *
  * 配置与运行时分离：
  * - [definition] 声明完整 [AgentDefinition]（persona / provider / 能力名称列表），注册进 [AgentRegistry]
- * - [scope] 组装运行时上下文 [AgentScope]：注册表全集（记忆由 spawn 参数单独传入，来自 session 持久化）
+ * - [runtime] 组装运行时上下文 [AgentRuntime]：注册表全集（记忆由 spawn 参数单独传入，来自 session 持久化）
  * - [create] 通过 [spawnBoss] 构建 [BossAgent]，供文本聊天与全双工语音共享同一实例
  */
 object CockpitAgent {
@@ -31,7 +31,7 @@ object CockpitAgent {
     private val registry = AgentRegistry().apply { register(definition()) }
 
     /**
-     * 配置驱动定义：能力按名称声明，运行时由 [AgentScope.resolver] 从 scope 注册表投影。
+     * 配置驱动定义：能力按名称声明，运行时由 [AgentRuntime.resolver] 从 runtime 注册表投影。
      *
      * persona 在 boss 场景由框架收敛（角色固定为团队老板），必须留空；
      * 行为风格约束可经 [AgentDefinition.instructions] 配置。
@@ -49,7 +49,7 @@ object CockpitAgent {
     )
 
     /** 运行时上下文：注册表全集。记忆由 spawn 参数单独传入。 */
-    private fun scope(): AgentScope = AgentScope(
+    private fun runtime(): AgentRuntime = AgentRuntime(
         // 产卡工具随 agent 构造：卡片内嵌工具结果 metadata，随事件流实时送达渲染、
         // 随记忆链路持久化恢复，无运行期路由。
         toolRegistry = ToolRegistry().apply {
@@ -88,7 +88,7 @@ object CockpitAgent {
         val definition = requireNotNull(registry.getOrNull(NAME)) {
             "CockpitAgent definition not registered"
         }
-        return definition.spawnBoss(agentId, memory, scope())
+        return definition.spawnBoss(agentId, memory, runtime())
     }
 
     private fun providerFromBuildConfig(): AgentDefinition.Provider {
