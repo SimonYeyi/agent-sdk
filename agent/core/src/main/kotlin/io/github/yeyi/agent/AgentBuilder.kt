@@ -46,11 +46,11 @@ public class AgentBuilder {
     }
 
     /**
-     * 设置 Agent 人设。
+     * 设置 Agent 人设，按引用持有。
      *
-     * 按引用持有传入实例：之后的 [build] 产物与外部共享同一份 persona，插件通过
-     * [AgentPluginContext.addInstruction] 的写入也会落到它上面。若该 persona 被多个
-     * agent 复用，传 `copy()` 即可让写入互不串台。
+     * 构建产物与调用方共享同一份 persona：之后对它的修改（包括 [AgentPersona.extra] 的动态
+     * supplier）在下一轮渲染中可见；插件通过 [AgentPluginContext.addInstruction] 的写入也会
+     * 落到它上面。因此每个 agent 应使用独立的 persona 实例，不要跨 agent 复用同一对象。
      */
     public fun persona(persona: AgentPersona) {
         this.persona = persona
@@ -169,8 +169,10 @@ public class AgentBuilder {
      *
      * Re-calling `build()` on the same builder produces two agents that **share** the same
      * tool registry, persona, and hook instance (they are handed over by reference), so a later
-     * `tool(...)` / `tools(registry)` / `addInstruction(...)` on that state is visible to every
-     * agent already built.
+     * `tool(...)` / `tools(registry)` or persona mutation on that state is visible to every agent
+     * already built. Plugin tool registrations go to the builder's own table instead of the
+     * injected registry, while plugin instructions are written into the shared persona — use a
+     * dedicated persona instance per agent if their instructions must not mix.
      * Plugins are installed on every `build()`, so a plugin registering a fresh tool instance
      * fails the second build with [AgentPlugin.InstallException] (cause:
      * [io.github.yeyi.agent.tool.ToolDuplicateException]) — one builder is meant to be built once;
