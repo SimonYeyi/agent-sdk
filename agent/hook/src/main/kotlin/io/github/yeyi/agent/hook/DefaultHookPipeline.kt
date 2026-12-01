@@ -30,43 +30,50 @@ import kotlin.reflect.KClass
  */
 internal class DefaultHookPipeline(
     initialHooks: List<Hook> = emptyList(),
-    logging: Boolean = false
-) :
-    HookPipeline {
-    private val hooks = mutableListOf<Hook>()
+    logging: Boolean = false,
+    /** 叠加的基础流水线：读取时合并它的 hooks，写入仍只落在本层。 */
+    private val base: HookPipeline? = null,
+) : HookPipeline, AgentHook.Layerable {
+    /** 上层注册的 hooks；读取时与 [base] 合并，写入只影响这里。 */
+    private val overlay = mutableListOf<Hook>()
 
     init {
-        if (logging) hooks.add(LoggingHook())
-        hooks.addAll(initialHooks)
-        sortHooks()
-    }
-
-    private fun sortHooks() {
-        hooks.sortByDescending { it.priority }
+        if (logging) overlay.add(LoggingHook())
+        overlay.addAll(initialHooks)
     }
 
     override fun register(hook: Hook) {
-        hooks.add(hook)
-        sortHooks()
+        overlay.add(hook)
     }
 
     override fun unregister(hookName: String) {
-        hooks.removeAll { it.name == hookName }
+        overlay.removeAll { it.name == hookName }
     }
 
     override fun unregister(hookClass: KClass<out Hook>) {
-        hooks.removeAll { it::class == hookClass }
+        overlay.removeAll { it::class == hookClass }
     }
 
-    override fun getHooks(): List<Hook> = hooks.toList()
+    override fun getHooks(): List<Hook> = allHooks()
 
     override fun getHooks(eventClass: KClass<out HookEvent>): List<Hook> =
-        hooks.filter { matches(it, eventClass) }
+        allHooks().filter { matches(it, eventClass) }
 
-    override fun copy(): HookPipeline = DefaultHookPipeline(hooks.toList(), logging = false)
+    /**
+     * 派生一个可写叠加层：写入落在新层，读取时合并本对象的 hooks。
+     *
+     * 构建时由 [io.github.yeyi.agent.AgentBuilder] 通过 [AgentHook.Layerable] 自动调用，调用方无需关心：
+     * 把共享流水线直接传给 `hook(...)` 即可，插件注册的 hook 只落在各自 agent 的叠加层，
+     * 共享流水线后续增删对所有已构建 agent 实时生效。
+     */
+    override fun layer(): HookPipeline = DefaultHookPipeline(base = this)
+
+    /** 基础层 hooks 与上层 hooks 按 priority 合并；同优先级保持基础层在前。 */
+    private fun allHooks(): List<Hook> =
+        (base?.getHooks().orEmpty() + overlay).sortedByDescending { it.priority }
 
     override suspend fun run(event: HookEvent, context: HookContext): HookResult {
-        val matchingHooks = hooks.filter { matches(it, event::class) }
+        val matchingHooks = allHooks().filter { matches(it, event::class) }
         if (matchingHooks.isEmpty()) return HookResult.Continue
         return runEvents(matchingHooks, event, context)
     }

@@ -116,37 +116,35 @@ class DefaultHookPipelineTest {
         arguments = JsonObject(mapOf("k" to JsonPrimitive("v")))
     )
 
-    // --- copy() ---
+    // --- layer() ---
 
     @Test
-    fun `copy keeps the same hook instances`() {
+    fun `overlay layer merges base hooks but keeps its registrations separate`() = runTest {
         val a = RecordingHook("a")
-        val original = DefaultHookPipeline(listOf(a))
+        val base = DefaultHookPipeline(listOf(a))
+        val layer = base.layer()
+        val b = RecordingHook("b")
 
-        val copy = original.copy()
+        layer.register(b)
+        layer.beforeLlmCall(context(1), request)
 
-        assertEquals(listOf("a"), copy.getHooks().map { it.name })
-        assertSame(a, copy.getHooks().single())
+        assertEquals(listOf("a:beforeLlmCall(1)"), a.recordedEvents)
+        assertEquals(listOf("b:beforeLlmCall(1)"), b.recordedEvents)
+        assertEquals(listOf("a"), base.getHooks().map { it.name })
+        assertEquals(listOf("a", "b"), layer.getHooks().map { it.name })
     }
 
     @Test
-    fun `register and unregister on copy do not affect original`() {
-        val a = RecordingHook("a")
-        val original = DefaultHookPipeline(listOf(a))
-        val copy = original.copy()
+    fun `overlay layer sees base hooks registered later`() = runTest {
+        val base = DefaultHookPipeline()
+        val layer = base.layer()
+        val late = RecordingHook("late")
 
-        copy.register(RecordingHook("b"))
-        original.unregister("a")
+        base.register(late)
+        layer.beforeLlmCall(context(1), request)
 
-        assertEquals(listOf("a", "b"), copy.getHooks().map { it.name })
-        assertTrue(original.getHooks().isEmpty())
-    }
-
-    @Test
-    fun `copy preserves the logging hook`() {
-        val copy = DefaultHookPipeline(listOf(RecordingHook("a")), logging = true).copy()
-
-        assertEquals(setOf("LoggingHook", "a"), copy.getHooks().map { it.name }.toSet())
+        assertEquals(listOf("late:beforeLlmCall(1)"), late.recordedEvents)
+        assertEquals(listOf("late"), layer.getHooks().map { it.name })
     }
 
     // --- Fan-out: void callbacks ---

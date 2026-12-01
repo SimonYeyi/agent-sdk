@@ -16,6 +16,14 @@ import java.util.UUID
  *
  * `build()` produces an [OmniAgent] configured from the current builder state.
  *
+ * ## 职责边界
+ *
+ * 只负责组装 agent 的核心要素：LLM provider、工具、记忆与 ReAct 循环参数。
+ *
+ * [AgentHook] 是开放式扩展点：builder 只做“接入”。若传入的 hook 实现 [AgentHook.Layerable]，
+ * [build] 会自动派生叠加层，插件注册不会写回宿主实例，调用方无需关心层级；
+ * 分层与组合的实现归 `agent/hook` 模块的 HookPipeline。
+ *
  * ## Validation
  *
  * - [llmProvider] must be set before calling [build]; otherwise [IllegalArgumentException] is thrown.
@@ -86,9 +94,9 @@ public class AgentBuilder {
     /**
      * @param hook 挂单个 hook，或挂一个已组合好的 hook 树。
      *
-     * 同样按引用持有：插件会在 install 时把 [hook] 强转为 `agent/hook` 模块的 HookPipeline
-     * 并注册自己的 hook（见 [AgentPluginContext.hookPipeline]）。想把这些注册留在本 agent 内，
-     * 传 `pipeline.copy()`；想全局生效就传原件。
+     * 若它是 [AgentHook.Layerable] 的实现，[build] 会自动派生叠加层。
+     * 插件通过 [AgentPluginContext.hookPipeline] 注册的 hook 落在该层，不会写回传入实例；
+     * 传入实例后续增删对下一轮事件可见。
      */
     public fun hook(hook: AgentHook) {
         this.hook = hook
@@ -147,9 +155,9 @@ public class AgentBuilder {
     /** 按 id 反查已注册插件（泛型能力，不感知具体插件）。 */
     public fun findPlugin(id: String): AgentPlugin<*>? = plugins[id]
 
-    private fun installPlugins() {
+    private fun installPlugins(hook: AgentHook) {
         val pluginContext = object : AgentPluginContext {
-            override val hookPipeline: AgentHook get() = this@AgentBuilder.hook
+            override val hookPipeline: AgentHook get() = hook
             override fun registerTool(tool: Tool) = toolRegistry.register(tool)
             override fun addInstruction(label: String?, content: () -> String?) {
                 persona.extra(label, content)
@@ -168,11 +176,12 @@ public class AgentBuilder {
      * Terminal operation: snapshots the current builder state and returns a fresh [OmniAgent].
      *
      * Re-calling `build()` on the same builder produces two agents that **share** the same
-     * tool registry, persona, and hook instance (they are handed over by reference), so a later
+     * tool registry, persona, and host hook (they are handed over by reference), so a later
      * `tool(...)` / `tools(registry)` or persona mutation on that state is visible to every agent
      * already built. Plugin tool registrations go to the builder's own table instead of the
-     * injected registry, while plugin instructions are written into the shared persona — use a
-     * dedicated persona instance per agent if their instructions must not mix.
+     * injected registry, while plugin hook registrations go to the per-build overlay layer when the
+     * hook implements [AgentHook.Layerable]. Plugin instructions are written into the shared persona — use
+     * a dedicated persona instance per agent if their instructions must not mix.
      * Plugins are installed on every `build()`, so a plugin registering a fresh tool instance
      * fails the second build with [AgentPlugin.InstallException] (cause:
      * [io.github.yeyi.agent.tool.ToolDuplicateException]) — one builder is meant to be built once;
@@ -184,8 +193,9 @@ public class AgentBuilder {
         val provider = requireNotNull(llmProvider) { "llmProvider must be set" }
         val modalityAdapter = modalityAdapter
             ?: DefaultModalityAdapter((memory as? MediaArchivable)?.mediaArchive)
+        val hook = (hook as? AgentHook.Layerable)?.layer() ?: hook
 
-        installPlugins()
+        installPlugins(hook)
 
         return ReActAgent(
             id = id ?: UUID.randomUUID().toString(),
