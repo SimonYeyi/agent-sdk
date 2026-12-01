@@ -15,14 +15,15 @@ Session 模块（agent/session）
 
 config 模块（agent/config）
 ├── AgentDefinition              # Agent 的完整声明（可序列化）
-├── AgentScope                   # 运行时上下文：memory + 各注册表
-├── AgentResolver                # 从 AgentScope 按定义投影出 ResolveInfo
-├── AgentDefinitionExtensions    # spawn(scope) 组装入口
+├── AgentRuntime                 # 运行时上下文：各注册表 + hook/modalityAdapter（进程级共享）
+├── AgentResolver                # 从 AgentRuntime 与定义解析出单 agent 的 AgentScope
+├── AgentScope                   # 单个 agent 的只读作用域：agentId + memory + 解析出的组件
+├── AgentDefinitionExtensions    # spawn(agentId, memory, runtime) 组装入口
 ├── AgentRegistry                # 管理 AgentDefinition 的注册与查找
 └── LoggingExtensions            # 日志 tag 封装
 ```
 
-Session 模块不依赖 config 模块（session 只依赖 core/hook）；恢复闭环由应用层胶水代码完成：`session.agent.name → AgentRegistry.getOrNull → AgentScope(session.memory, registries) → definition.spawn(scope)`。
+Session 模块不依赖 config 模块（session 只依赖 core/hook）；恢复闭环由应用层胶水代码完成：`session.agent.name → AgentRegistry.getOrNull → AgentRuntime(registries) → definition.spawn(session.uniqueKey, session.memory, runtime)`。
 
 ## 依赖扩展
 
@@ -156,11 +157,10 @@ public data class AgentDefinition(
 
 Provider 采用 sealed interface + `@JsonClassDiscriminator("name")`，`when` 分支编译期穷尽，无需 `else -> error`。
 
-### AgentScope / AgentResolver（config 模块）
+### AgentRuntime / AgentScope（config 模块）
 
 ```kotlin
-public class AgentScope(
-    public val memory: Memory,
+public class AgentRuntime(
     public val toolRegistry: ToolRegistry? = null,
     public val lazyToolRegistry: LazyToolRegistry? = null,
     public val toolsetRegistry: ToolsetRegistry? = null,
@@ -173,21 +173,32 @@ public class AgentScope(
 }
 ```
 
-`hook` 与 `modalityAdapter` 是纯运行时注入项，随 `AgentScope` 传入、由 `spawn` 接线；**不进入 AgentDefinition 配置契约**（两者都是代码态对象，无法序列化声明）。
+`AgentRuntime` 是进程/应用级共享的运行时上下文，只装可复用组件；agentId / memory 不属于 runtime，由 `spawn` 参数传入。
+
+`hook` 与 `modalityAdapter` 是纯运行时注入项，随 `AgentRuntime` 传入、由 `spawn` 接线；**不进入 AgentDefinition 配置契约**（两者都是代码态对象，无法序列化声明）。
 
 ```kotlin
-public class AgentResolver internal constructor(private val scope: AgentScope) {
-    public fun resolve(definition: AgentDefinition): ResolveInfo
-    public class ResolveInfo(
-        public val toolRegistry: ToolRegistry?,
-        public val lazyToolRegistry: LazyToolRegistry?,
-        public val toolsetRegistry: ToolsetRegistry?,
-        public val skillRegistry: SkillRegistry?,
-        public val subagentRegistry: SubagentRegistry?,
-        public val llmProvider: LlmProvider,
-        public val mcpRegistry: McpRegistry?
-    )
+public class AgentResolver internal constructor(private val runtime: AgentRuntime) {
+    public fun resolve(definition: AgentDefinition, agentId: String, memory: Memory): AgentScope
 }
+```
+
+`resolve` 产出的 `AgentScope` 是**单个 agent 的只读作用域**（依赖注入作用域，与 `CoroutineScope` 无关）：
+
+```kotlin
+public class AgentScope(
+    public val agentId: String,
+    public val memory: Memory,
+    public val llmProvider: LlmProvider,
+    public val toolRegistry: ToolRegistry?,
+    public val lazyToolRegistry: LazyToolRegistry?,
+    public val toolsetRegistry: ToolsetRegistry?,
+    public val skillRegistry: SkillRegistry?,
+    public val subagentRegistry: SubagentRegistry?,
+    public val mcpRegistry: McpRegistry?,
+    public val hook: AgentHook?,
+    public val modalityAdapter: ModalityAdapter?
+)
 ```
 
 `resolve` 一次性按序投影：
@@ -199,22 +210,24 @@ public class AgentResolver internal constructor(private val scope: AgentScope) {
 ### spawn（AgentDefinitionExtensions.kt）
 
 ```kotlin
-public fun AgentDefinition.spawn(scope: AgentScope): Agent {
-    val info = scope.resolver().resolve(this@spawn)
-    return agent {
-        persona(AgentPersona(persona))
-        llmProvider(info.llmProvider)
+public fun AgentDefinition.spawn(agentId: String, memory: Memory, runtime: AgentRuntime): SpawnedAgent {
+    val scope = runtime.resolver().resolve(this@spawn, agentId, memory)
+    val delegate = agent {
+        id(scope.agentId)
+        persona(AgentPersona(persona ?: ""))
+        llmProvider(scope.llmProvider)
         memory(scope.memory, maxMemoryRounds)
         maxIterations(maxIterations)
-        info.toolRegistry?.let { tools(it) }
-        info.lazyToolRegistry?.let { lazyTools(it) }
-        info.toolsetRegistry?.let { toolsets(it) }
-        info.skillRegistry?.let { skills(it) }
-        info.subagentRegistry?.let { subagents(it) }
-        info.mcpRegistry?.let { mcps(it) }
+        scope.toolRegistry?.let { tools(it) }
+        scope.lazyToolRegistry?.let { lazyTools(it) }
+        scope.toolsetRegistry?.let { toolsets(it) }
+        scope.skillRegistry?.let { skills(it) }
+        scope.subagentRegistry?.let { subagents(it) }
+        scope.mcpRegistry?.let { mcps(it) }
         scope.hook?.let { hook(it) }
         scope.modalityAdapter?.let { modalityAdapter(it) }
     }
+    return SpawnedAgent(delegate, scope.mcpRegistry)
 }
 ```
 
@@ -285,15 +298,14 @@ val session = sessionManager.create(
     sessionName = "我的智能家居",
     agent = AgentReference(name = "smartHome")
 )
-val scope = AgentScope(
-    memory = session.memory,
+val runtime = AgentRuntime(
     toolRegistry = toolRegistry,
     lazyToolRegistry = lazyToolRegistry,
     toolsetRegistry = toolsetRegistry,
     skillRegistry = skillRegistry,
     subagentRegistry = subagentRegistry
 )
-val agent = definition.spawn(scope)
+val agent = definition.spawn(session.uniqueKey, session.memory, runtime)
 ```
 
 ## 恢复会话流程
@@ -301,19 +313,18 @@ val agent = definition.spawn(scope)
 ```kotlin
 val session = sessionManager.get("user1", "session-id")
 val definition = agentRegistry.getOrNull(session.agent.name) ?: error("Agent not found")
-val scope = AgentScope(
-    memory = session.memory,
+val runtime = AgentRuntime(
     toolRegistry = toolRegistry,
     // ... 同上
 )
-val agent = definition.spawn(scope)
+val agent = definition.spawn(session.uniqueKey, session.memory, runtime)
 ```
 
 ## 安全边界（apiKey）
 
 - **现状**：`Provider.apiKey` 必填且随 `AgentDefinition` 序列化。`AgentRegistry` 纯内存、session 只存 `AgentReference`，因此默认路径下 apiKey 不会落盘。
 - **责任约定**：`AgentDefinition` 属于敏感配置。任何持久化 AgentDefinition 的介质（配置文件、注册表落盘、日志）必须视为凭证存储，由持有方负责保护；不应序列化到非受控介质。
-- **可选演进**：将 `Provider.apiKey` 改为可空，`AgentScope` 增加 `apiKeyResolver` 兜底，null 时由运行时注入，均缺失则抛明确异常。兼顾"配置自包含"与"凭证不落盘"两种模式。
+- **可选演进**：将 `Provider.apiKey` 改为可空，`AgentRuntime` 增加 `apiKeyResolver` 兜底，null 时由运行时注入，均缺失则抛明确异常。兼顾"配置自包含"与"凭证不落盘"两种模式。
 
 ## 设计原则
 
