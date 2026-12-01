@@ -154,9 +154,8 @@ object AgentRuntime {
             persona(AgentPersona(role = "你是一个全能助手。"))
             memory(memory)
             llmProvider(provider)
-            // 产卡工具:卡片内嵌工具结果 metadata,随事件流与记忆链路送达消费方
-            // 全局工具与产卡工具合并进一份新注册表传入:全局注册表只读,不被写入
-            tools(toolRegistry.all())
+            // 全局工具表作为只读来源并入:构建后新增的工具下一轮请求即可见,且 agent 的本地注册不会写回它
+            tools(toolRegistry)
             lazyTools(lazyToolRegistry)
             skills(skillRegistry)
             mcps(mcpRegistry)
