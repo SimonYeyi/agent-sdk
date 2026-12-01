@@ -30,17 +30,4 @@ public interface HookPipeline : AgentHook {
 
     /** 获取订阅指定事件类型的 hooks */
     public fun getHooks(eventClass: KClass<out HookEvent>): List<Hook>
-
-    /**
-     * 复制一条独立的流水线：**hook 实例共享，容器独立**。
-     *
-     * 副本初始 hooks = 原件当前已注册的 hooks（含构造时 `logging = true` 自动加入的 LoggingHook），
-     * 因此两者行为一致；之后任一方 register / unregister 对方都不可见。
-     *
-     * 用途在调用方：插件在 install 里会把
-     * [io.github.yeyi.agent.AgentPluginContext.hookPipeline] 强转成本接口后注册 hook。
-     * 宿主流水线若是跨 agent 共享的，`hook(pipeline.copy())` 可把这些写入关在单个 agent 内；
-     * 传原件则全局生效。
-     */
-    public fun copy(): HookPipeline
 }

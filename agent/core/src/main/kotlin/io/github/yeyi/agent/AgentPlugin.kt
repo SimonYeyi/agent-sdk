@@ -73,8 +73,8 @@ public interface AgentPluginContext {
      * (context.hookPipeline as? HookPipeline)?.register(myHook)
      * ```
      * 宿主没配 pipeline（默认空实现）时强转失败，插件需自行降级，不要假设成功。
-     * 注册目标就是宿主传入的那一个实例：宿主传全局流水线则对所有 agent 生效；
-     * 想关在单个 agent 内，宿主用 `hook(pipeline.copy())` 传副本。
+     * 注册落在本 agent 的叠加层：宿主传入的 hook 若实现 [AgentHook.Layerable]（hook 模块的默认流水线即是），
+     * 构建时自动派生该层，不会写回共享实例。
      *
      * 取值的时点：插件在 [AgentBuilder.build] 内 install，此时宿主的 [AgentBuilder.hook]
      * 已执行完毕，读到的一定是最终值；宿主没设置时才是默认空实现。

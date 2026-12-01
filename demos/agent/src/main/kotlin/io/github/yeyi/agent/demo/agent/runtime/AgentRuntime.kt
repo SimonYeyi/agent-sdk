@@ -84,8 +84,8 @@ object AgentRuntime {
     /**
      * hook 流水线模板：日志 hook 与审批策略都不需要 agent 私有数据，因此全局装配一份。
      *
-     * 每个 agent 通过 [HookPipeline.copy] 拿到独立副本（hook 实例共享、注册容器独立），
-     * 插件在 install 里注册的 hook 只落在自己的 agent 上，不会串到其他会话。
+     * 每个 agent 直接传入这条流水线：builder 会自动派生叠加层，插件在 install 里注册的 hook
+     * 只落在自己的 agent 上，不会串到其他会话；这里后续追加的 hook 对所有 agent 实时生效。
      * 将来接审批 UI 时，per-agent 的是**出口**（审批请求投到哪个会话），届时换成按 agent 构造的 ApprovalHook 即可。
      */
     val hookPipeline: HookPipeline = HookPipeline(listOf(ApprovalHook(AgentApprover())), logging = true)
@@ -159,8 +159,8 @@ object AgentRuntime {
             lazyTools(lazyToolRegistry)
             skills(skillRegistry)
             mcps(mcpRegistry)
-            // 每个 agent 独立流水线：hook 实例共享，插件注册的 hook 不跨 agent 串台
-            hook(hookPipeline.copy())
+            // 直接传共享流水线：builder 自动派生叠加层，插件注册不跨 agent 串台
+            hook(hookPipeline)
             subagents(registry = subagentRegistry, dynamic = true)
             // 跨会话的 markdown 记忆：与上一行的 memory(...)（短期会话历史）正交
             sharedMemory(sharedMemoryDir)
