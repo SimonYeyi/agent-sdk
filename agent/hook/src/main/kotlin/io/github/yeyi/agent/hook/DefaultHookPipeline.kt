@@ -46,10 +46,22 @@ internal class DefaultHookPipeline(
         overlay.add(hook)
     }
 
+    /**
+     * 按名称注销 hook —— 只清理**本层自己注册**的 hooks。
+     *
+     * 分层模型是“读取聚合、写入各自负责”：[getHooks] 与事件分发都会把 [base] 合并进来，
+     * 呈现为一个聚合视图；而 [register] / unregister 只影响本层的 [overlay]。
+     * 因此通过 [layer] 派生出的叠加层无法在此移除基础层的 hook，反之亦然。
+     *
+     * 这是有意为之：基础层通常是跨 agent 共享的实例，若允许子层删除其 hook，
+     * 会波及所有已构建的 agent。要下线某个宿主 hook，请在宿主流水线自身上调用本方法
+     * —— 该操作对所有叠加层实时可见。
+     */
     override fun unregister(hookName: String) {
         overlay.removeAll { it.name == hookName }
     }
 
+    /** 按类型批量注销 —— 同样只清理本层注册的 hooks，理由见上方同名方法说明。 */
     override fun unregister(hookClass: KClass<out Hook>) {
         overlay.removeAll { it::class == hookClass }
     }
@@ -65,6 +77,9 @@ internal class DefaultHookPipeline(
      * 构建时由 [io.github.yeyi.agent.AgentBuilder] 通过 [AgentHook.Layerable] 自动调用，调用方无需关心：
      * 把共享流水线直接传给 `hook(...)` 即可，插件注册的 hook 只落在各自 agent 的叠加层，
      * 共享流水线后续增删对所有已构建 agent 实时生效。
+     *
+     * 注意：本层与基础层是“聚合读取、各自写入”的关系 —— 注销只清理本层注册的 hook，
+     * 继承自基础层的 hook 无法在本层移除，详见 [unregister] 同名方法的说明。
      */
     override fun layer(): HookPipeline = DefaultHookPipeline(base = this)
 
