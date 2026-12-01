@@ -30,6 +30,9 @@ public class McpRegistry(private val clientInfo: ClientInfo) {
      *
      * 不修改任何一方: 宿主后续向 [registry] 增删、或本注册表 [register] / [unregisterAll],
      * 都会实时反映到返回视图。宿主传入 null 时只暴露私有存储的只读视图。
+     *
+     * 两侧同名不同实例时，视图中 [ToolsetRegistry.all] 抛出 [IllegalArgumentException]
+     * （能力清单每轮读 [ToolsetRegistry.all]，冲突不会活到派发）；组合本身不做预校验。
      */
     public fun combineWith(registry: ToolsetRegistry?): ToolsetRegistry =
         ToolsetRegistry(listOfNotNull(registry, toolsetRegistry))

@@ -54,14 +54,21 @@ private class DefaultToolsetRegistry :
  *
  * 纯只读：内部不持可写表，`register` / `unregister*` 一律抛 [UnsupportedOperationException]。
  * 读取不缓存，各来源表运行期增删会自动反映到下一次读取。
+ *
+ * 重名冲突只在合并读取（[all]）时查：能力清单每轮都经 [all] 生成，冲突在请求发出前就会抛；
+ * [getOrNull] 只做顺序解析，不重复校验。何时 fail-fast 由装配方决定
+ * （与 [io.github.yeyi.agent.tool.ToolRegistry] 一致：`AgentBuilder.build()` 里调用一次 `all()`）。
  */
 internal class CompositeToolsetRegistry(registries: List<ToolsetRegistry> = emptyList()) :
     ToolsetRegistry {
+    override val capabilityType: String = Toolset.CAPABILITY_TYPE
+
     private val registries: MutableList<ToolsetRegistry> = registries.toMutableList()
 
-    /** 追加一个只读来源；重复追加同一实例视为幂等。 */
+    /** 追加一个只读来源；重复追加同一实例视为幂等，与其他来源重名则立即抛错。 */
     internal fun append(registry: ToolsetRegistry) {
         if (registries.any { it === registry }) return
+        // 以当前合并视图为基准预检，校验失败时不落表。
         val known = all().associateBy { it.name }
         registry.all().forEach { toolset ->
             val existing = known[toolset.name]
@@ -71,8 +78,6 @@ internal class CompositeToolsetRegistry(registries: List<ToolsetRegistry> = empt
         }
         registries += registry
     }
-
-    override val capabilityType: String = Toolset.CAPABILITY_TYPE
 
     override fun register(capability: Toolset) {
         throw UnsupportedOperationException(
@@ -91,6 +96,7 @@ internal class CompositeToolsetRegistry(registries: List<ToolsetRegistry> = empt
         registries.forEach { registry ->
             registry.all().forEach inner@{ toolset ->
                 val existing = merged[toolset.name]
+                // 同一实例被多个来源共享视为幂等，同名不同实例才是冲突。
                 if (existing === toolset) return@inner
                 require(existing == null) {
                     "$capabilityType with name '${toolset.name}' is already registered"
@@ -101,10 +107,12 @@ internal class CompositeToolsetRegistry(registries: List<ToolsetRegistry> = empt
         return merged.values.toList()
     }
 
-    override fun get(name: String): Toolset =
-        getOrNull(name)
-            ?: throw NoSuchElementException("$capabilityType with name '$name' not found")
+    override fun get(name: String): Toolset = getOrNull(name)
+        ?: throw NoSuchElementException("$capabilityType with name '$name' not found")
 
+    /**
+     * 按来源顺序解析；不做重名校验（由 [all] 在每轮能力清单构建时兜住），冲突状态下返回靠前的来源。
+     */
     override fun getOrNull(name: String): Toolset? =
         registries.firstNotNullOfOrNull { it.getOrNull(name) }
 

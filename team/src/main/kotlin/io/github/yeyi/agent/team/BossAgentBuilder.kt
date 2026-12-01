@@ -139,6 +139,10 @@ public class BossAgentBuilder internal constructor() {
             toolsetRegistry0 = it.combineWith(toolsetRegistry0)
         }
 
+        // 构建期合并一次：跨来源（调用方 Toolset 表 / MCP 私有表）的重名在此即失败，
+        // 而不是拖到运行后首次读能力清单才抛（与 AgentBuilder.build 的 toolRegistry.all() 对齐）
+        toolsetRegistry0?.all()
+
         val bulletinBoard = BulletinBoard()
         val bossScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
