@@ -5,6 +5,7 @@ import io.github.yeyi.agent.llm.ChatMessage
 import io.github.yeyi.agent.llm.ChatResponse
 import io.github.yeyi.agent.llm.FinishReason
 import io.github.yeyi.agent.tool.Tool
+import io.github.yeyi.agent.tool.ToolDuplicateException
 import io.github.yeyi.agent.tool.ToolExecutionContext
 import io.github.yeyi.agent.tool.ToolExecutionResult
 import io.github.yeyi.agent.tool.ToolParameters
@@ -291,5 +292,18 @@ class AgentBuilderTest {
             provider.recordedRequests.last().tools.map { it.name },
             "外部表后续注册的工具应在下一轮请求中可见"
         )
+    }
+
+    @Test
+    fun `build fails fast when a local tool and an appended registry share a name`() {
+        val external = ToolRegistry().apply { register(namedTool("dup")) }
+
+        assertFailsWith<ToolDuplicateException> {
+            agent {
+                llmProvider(fakeProvider())
+                tool(namedTool("dup"))
+                tools(external)
+            }
+        }
     }
 }

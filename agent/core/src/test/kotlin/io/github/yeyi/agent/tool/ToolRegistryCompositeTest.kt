@@ -1,10 +1,15 @@
 package io.github.yeyi.agent.tool
 
+import io.github.yeyi.agent.AgentException
+import io.github.yeyi.agent.fakes.testAgentContext
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ToolRegistryCompositeTest {
 
@@ -97,5 +102,44 @@ class ToolRegistryCompositeTest {
 
         assertEquals(listOf("local", "another", "late"), composite.all().map { it.name })
         assertEquals(listOf("late"), external.all().map { it.name })
+    }
+
+    @Test
+    fun `dispatch of a missing tool returns an error result without touching external registries`() = runTest {
+        var externalDispatches = 0
+        val external = object : ToolRegistry {
+            override fun register(tool: Tool) = error("read-only")
+            override fun register(tools: Iterable<Tool>) = error("read-only")
+            override fun all(): List<Tool> = emptyList()
+            override fun get(name: String): Tool = error("read-only")
+            override fun getOrNull(name: String): Tool? = null
+            override suspend fun dispatch(
+                name: String,
+                arguments: JsonElement,
+                context: ToolExecutionContext
+            ): ToolExecutionResult {
+                externalDispatches++
+                return ToolExecutionResult.success("external")
+            }
+        }
+        val composite = CompositeToolRegistry().apply { append(external) }
+
+        val result = composite.dispatch(
+            "ghost",
+            JsonObject(emptyMap()),
+            ToolExecutionContext("c1", testAgentContext())
+        )
+
+        assertTrue(result.isError)
+        assertEquals(0, externalDispatches)
+    }
+
+    @Test
+    fun `get of a missing name reports ToolNotFound even when sources have conflicting names`() {
+        val composite = CompositeToolRegistry()
+        composite.register(tool("shared"))
+        composite.append(ToolRegistry().apply { register(tool("shared")) })
+
+        assertFailsWith<AgentException.ToolNotFound> { composite.get("missing") }
     }
 }
