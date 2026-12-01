@@ -6,6 +6,7 @@ import io.github.yeyi.agent.memory.MediaArchivable
 import io.github.yeyi.agent.memory.Memory
 import io.github.yeyi.agent.modality.DefaultModalityAdapter
 import io.github.yeyi.agent.modality.ModalityAdapter
+import io.github.yeyi.agent.tool.CompositeToolRegistry
 import io.github.yeyi.agent.tool.Tool
 import io.github.yeyi.agent.tool.ToolRegistry
 import java.util.UUID
@@ -36,7 +37,7 @@ public class AgentBuilder {
     private var modalityAdapter: ModalityAdapter? = null
     private var hook: AgentHook = NoOpAgentHook
 
-    private var toolRegistry = ToolRegistry()
+    private val toolRegistry: CompositeToolRegistry = CompositeToolRegistry()
     private val plugins = mutableMapOf<String, AgentPlugin<*>>()
 
     /** 设置 agent 身份标识（默认不配置，构建时自动生成实例唯一 UUID） */
@@ -104,15 +105,13 @@ public class AgentBuilder {
     }
 
     /**
-     * 注册完整工具集。
+     * 追加一个工具注册表，只读参与读取与执行路由。
      *
-     * 接管传入的 [registry] 实例（并把本 builder 已注册的工具写入其中），此后 `tool(...)`、
-     * 插件注册、运行时增删都作用在这一个实例上——这也是“构建后仍能动态加工具”的实现方式。
-     * 若它是跨 agent 共享的全局表，请传 `registry.copy()`，否则这些写入会泄漏给其它持有者。
+     * 每次请求实时读取，因此后续增删对已构建的 agent 可见；
+     * [tool] / [tools] 与插件注册始终写入 builder 自己的表，不会落到传入的 [registry] 上。
      */
     public fun tools(registry: ToolRegistry) {
-        registry.register(toolRegistry.all())
-        toolRegistry = registry
+        toolRegistry.append(registry)
     }
 
     /**
@@ -170,7 +169,8 @@ public class AgentBuilder {
      *
      * Re-calling `build()` on the same builder produces two agents that **share** the same
      * tool registry, persona, and hook instance (they are handed over by reference), so a later
-     * `tool(...)` / `addInstruction(...)` on that state is visible to every agent already built.
+     * `tool(...)` / `tools(registry)` / `addInstruction(...)` on that state is visible to every
+     * agent already built.
      * Plugins are installed on every `build()`, so a plugin registering a fresh tool instance
      * fails the second build with [AgentPlugin.InstallException] (cause:
      * [io.github.yeyi.agent.tool.ToolDuplicateException]) — one builder is meant to be built once;

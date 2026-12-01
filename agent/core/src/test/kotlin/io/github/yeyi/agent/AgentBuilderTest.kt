@@ -8,6 +8,7 @@ import io.github.yeyi.agent.tool.Tool
 import io.github.yeyi.agent.tool.ToolExecutionContext
 import io.github.yeyi.agent.tool.ToolExecutionResult
 import io.github.yeyi.agent.tool.ToolParameters
+import io.github.yeyi.agent.tool.ToolRegistry
 import kotlinx.serialization.json.JsonElement
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -244,5 +245,51 @@ class AgentBuilderTest {
 
         val b = AgentBuilder().apply { plugin(testPlugin) }
         kotlin.test.assertTrue(configured, "configure should have run inside plugin()")
+    }
+
+    // --- tools(registry) source semantics ---
+
+    private fun namedTool(name: String): Tool = object : Tool {
+        override val name: String = name
+        override val description: String = "tool $name"
+        override val parametersSchema: ToolParameters = ToolParameters.Empty
+        override suspend fun execute(
+            arguments: JsonElement,
+            context: ToolExecutionContext
+        ): ToolExecutionResult = ToolExecutionResult.success(name)
+    }
+
+    @Test
+    fun `tools(registry) is a live source and is not written back`() = runTest {
+        val external = ToolRegistry().apply { register(namedTool("ext-1")) }
+        val provider = FakeLlmProvider(
+            nonStreamResponses = List(2) {
+                ChatResponse(ChatMessage.Assistant(content = "ok"), finishReason = FinishReason.Stop)
+            }
+        )
+        val a = agent {
+            llmProvider(provider)
+            tool(namedTool("local"))
+            tools(external)
+        }
+
+        a.run(AgentQuery.text("hi")).awaitResult()
+        assertEquals(
+            listOf("local", "ext-1"),
+            provider.recordedRequests.last().tools.map { it.name }
+        )
+        assertEquals(
+            listOf("ext-1"),
+            external.all().map { it.name },
+            "builder 的本地工具不应写回外部注册表"
+        )
+
+        external.register(namedTool("ext-2"))
+        a.run(AgentQuery.text("hi")).awaitResult()
+        assertEquals(
+            listOf("local", "ext-1", "ext-2"),
+            provider.recordedRequests.last().tools.map { it.name },
+            "外部表后续注册的工具应在下一轮请求中可见"
+        )
     }
 }

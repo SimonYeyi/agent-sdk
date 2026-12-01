@@ -88,8 +88,10 @@ public class BossAgentBuilder internal constructor() {
     }
 
     /**
-     * 注册直接可用的工具 — 合并进 innerAgent 的 ToolRegistry.
+     * 注册直接可用的工具 — 作为只读来源并入 innerAgent 的工具来源链.
      * LLM 可见可调, 走 boss 同步路径, 无 beast 派发开销.
+     *
+     * 不接管也不写入传入的 registry: 构建后向它注册的新工具在下一轮请求即可见.
      *
      * **注意**: 注册的工具由 boss LLM 直接控制 (同步阻塞当前 run), 必须确保
      * 工具执行耗时足够短, 否则会阻塞 boss 的 ReAct 循环.
@@ -219,7 +221,7 @@ public class BossAgentBuilder internal constructor() {
             hook0?.let { hook(it) }
             tool(publishTask)
             tool(cancelTask)
-            toolRegistry0?.let { tools(it.all()) }
+            toolRegistry0?.let { tools(it) }
         }
 
         return BossAgent(innerAgent, scope) { mcpRegistry0?.unregisterAll() }
