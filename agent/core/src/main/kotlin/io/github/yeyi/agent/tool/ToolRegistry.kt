@@ -29,14 +29,6 @@ public interface ToolRegistry {
     /** 返回当前所有工具的快照列表，保持注册顺序。 */
     public fun all(): List<Tool>
 
-    /**
-     * 复制一份独立的注册表：**工具实例共享，容器独立**。
-     *
-     * 复制后两边的 `register` / `all` 互不可见，但仍注册着同一批 [Tool] 实例。
-     * 需要把某一时刻的工具集冻结下来时使用。
-     */
-    public fun copy(): ToolRegistry
-
     /** 根据名称获取工具，找不到则抛出 [AgentException.ToolNotFound]。 */
     public fun get(name: String): Tool
 
@@ -89,11 +81,6 @@ private class DefaultToolRegistry : ToolRegistry {
 
     override fun all(): List<Tool> = byName.values.toList()
 
-    override fun copy(): ToolRegistry = ToolRegistry().apply {
-        // 必须写 this@DefaultToolRegistry：不带标签的 byName 会解析到 apply 的接收者（刚建的空表）
-        register(this@DefaultToolRegistry.byName.values)
-    }
-
     override fun get(name: String): Tool = byName[name]
         ?: throw AgentException.ToolNotFound(name, byName.keys)
 
@@ -126,8 +113,7 @@ private class DefaultToolRegistry : ToolRegistry {
  * （与单表注册的行为一致），同一实例重复出现则合并。
  *
  * 初始化时先放入一张内部可写表，后续只能追加外部表（见 [append]）：写入永远落在第一项，
- * 读取按列表顺序进行。不缓存任何结果，各表在运行期新增/删除工具会自动反映到下一次读取；
- * [copy] 把当前合并结果冻结成一份独立快照。
+ * 读取按列表顺序进行。不缓存任何结果，各表在运行期新增/删除工具会自动反映到下一次读取。
  */
 internal class CompositeToolRegistry : ToolRegistry {
     /** 第一项是内部可写表，其余是追加的外部表。 */
@@ -150,11 +136,6 @@ internal class CompositeToolRegistry : ToolRegistry {
         // 复用一个临时表来合并：插入顺序、同实例幂等、不同实例重名抛异常都由它保证
         this@CompositeToolRegistry.registries.forEach { register(it.all()) }
     }.all()
-
-    override fun copy(): ToolRegistry = ToolRegistry().apply {
-        // 必须写 this@CompositeToolRegistry：不带标签的 all() 会解析到 apply 的接收者（刚建的空表）
-        register(this@CompositeToolRegistry.all())
-    }
 
     override fun get(name: String): Tool =
         getOrNull(name) ?: throw AgentException.ToolNotFound(name, all().map { it.name })

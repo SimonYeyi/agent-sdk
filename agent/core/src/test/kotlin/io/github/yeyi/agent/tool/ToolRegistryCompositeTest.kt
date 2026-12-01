@@ -98,18 +98,4 @@ class ToolRegistryCompositeTest {
         assertEquals(listOf("local", "another", "late"), composite.all().map { it.name })
         assertEquals(listOf("late"), external.all().map { it.name })
     }
-
-    @Test
-    fun `copy freezes the current merged view`() {
-        val first = ToolRegistry().apply { register(tool("a")) }
-        val second = ToolRegistry().apply { register(tool("b")) }
-        val snapshot = CompositeToolRegistry().apply {
-            append(first)
-            append(second)
-        }.copy()
-
-        second.register(tool("late"))
-
-        assertEquals(listOf("a", "b"), snapshot.all().map { it.name })
-    }
 }
