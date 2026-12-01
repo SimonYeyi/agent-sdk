@@ -156,11 +156,44 @@ class ToolsetExtensionsTest {
     }
 
     @Test
+    fun `toolset registered after agent build is visible on next request`() = runTest {
+        val llm = RecordingLlm()
+        val registry = registryWith("weather" to "d1")
+        val b = AgentBuilder().apply { llmProvider(llm) }
+        b.toolsets(registry)
+        val agent = b.build()
+
+        registry.register(Toolset("news", "d2").apply { add(StubMemberTool("news_inner")) })
+        agent.run(AgentQuery.text("hi")).toList()
+
+        val loadToolset = llm.recorded.single().tools.single { it.name == "load_toolset" }
+        assertTrue("news" in loadToolset.description, "late toolset should be visible: ${loadToolset.description}")
+        assertTrue("weather" in loadToolset.description)
+    }
+
+    @Test
     fun `toolsets called twice with duplicate toolset name throws IllegalArgumentException`() = runTest {
         val b = AgentBuilder().apply { llmProvider(RecordingLlm()) }
         b.toolsets(registryWith("weather" to "d1"))
         assertFailsWith<IllegalArgumentException> {
             b.toolsets(registryWith("weather" to "d2"))
         }
+    }
+
+    @Test
+    fun `sharing a composite registry across builders keeps channels isolated`() = runTest {
+        val shared = ToolsetRegistry(listOf(registryWith("weather" to "d1")))
+        val a = AgentBuilder().apply { llmProvider(RecordingLlm()) }
+        val b = AgentBuilder().apply { llmProvider(RecordingLlm()) }
+
+        a.toolsets(shared)
+        b.toolsets(shared)
+        a.toolsets(registryWith("news" to "d2"))
+
+        val aPlugin = a.findPlugin(Toolset.CAPABILITY_TYPE) as ToolsetPlugin
+        val bPlugin = b.findPlugin(Toolset.CAPABILITY_TYPE) as ToolsetPlugin
+        assertTrue(aPlugin.registry.all().any { it.name == "news" })
+        assertFalse(bPlugin.registry.all().any { it.name == "news" }, "b must not see a's appended source")
+        assertFalse(shared.all().any { it.name == "news" }, "shared composite must stay untouched")
     }
 }

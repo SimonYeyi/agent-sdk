@@ -57,7 +57,7 @@ class ToolsetPluginTest {
         val registry = ToolsetRegistry().apply {
             register(Toolset("alpha", "alpha tools"))
         }
-        val installer = ToolsetPlugin(registry)
+        val installer = ToolsetPlugin(CompositeToolsetRegistry(listOf(registry)))
         val context = FakePluginContext()
         installer.install(context)
         val toolNames = context.tools.map { it.name }

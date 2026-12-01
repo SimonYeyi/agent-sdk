@@ -413,52 +413,75 @@ class McpTest {
         assertEquals(listOf("a"), closed, "clients must be closed exactly once")
     }
 
-    // ---------- mergeInto / shared storage ----------
+    // ---------- combined view / private storage ----------
 
     @Test
-    fun `mergeInto moves storage to the target registry keeping entries`() {
+    fun `combined view reflects later Mcp registrations`() {
         val registry = McpRegistry(ClientInfo("", ""))
         val mcp = fakeMcp(name = "calc", description = "calc-desc")
         registry.register(mcp)
 
-        val shared = io.github.yeyi.agent.toolset.ToolsetRegistry()
-        registry.mergeInto(shared)
+        val view = io.github.yeyi.agent.toolset.ToolsetRegistry(
+            listOf(registry.toolsetRegistry)
+        )
 
-        assertSame(mcp, shared.get("calc"))
-        // mergeInto 后 register 直接作用于共享本体
+        assertSame(mcp, view.get("calc"))
         val late = fakeMcp(name = "news")
         registry.register(late)
-        assertSame(late, shared.get("news"))
+        assertSame(late, view.get("news"))
     }
 
     @Test
-    fun `mergeInto same registry twice is a no-op`() {
+    fun `combining the same store twice is a no-op`() {
         val registry = McpRegistry(ClientInfo("", ""))
         registry.register(fakeMcp(name = "calc"))
 
-        val shared = io.github.yeyi.agent.toolset.ToolsetRegistry()
-        registry.mergeInto(shared)
-        // 第二次自并自若无恒等守卫会撞重名 require
-        registry.mergeInto(shared)
+        // 同一实例重复追加应幂等，否则读取期会撞重名
+        val view = io.github.yeyi.agent.toolset.ToolsetRegistry(
+            listOf(registry.toolsetRegistry, registry.toolsetRegistry)
+        )
 
-        assertEquals(1, shared.all().size)
+        assertEquals(1, view.all().size)
     }
 
     @Test
-    fun `unregisterAll removes Mcp entries from shared registry but keeps plain toolsets`() {
+    fun `two registries keep independent storage in one view`() {
+        val a = McpRegistry(ClientInfo("", "")).apply { register(fakeMcp(name = "a")) }
+        val b = McpRegistry(ClientInfo("", "")).apply { register(fakeMcp(name = "b")) }
+        val view = io.github.yeyi.agent.toolset.ToolsetRegistry(
+            listOf(a.toolsetRegistry, b.toolsetRegistry)
+        )
+
+        val late = fakeMcp(name = "a2")
+        a.register(late)
+        assertSame(late, view.get("a2"), "a's later registration must be visible")
+
+        kotlinx.coroutines.runBlocking { b.unregisterAll().join() }
+
+        assertNotNull(view.getOrNull("a"), "a must survive b's unregisterAll")
+        assertNotNull(view.getOrNull("a2"), "a's late entry must survive b's unregisterAll")
+        assertNull(view.getOrNull("b"))
+    }
+
+    @Test
+    fun `unregisterAll only clears the private store and keeps plain toolsets`() {
         val registry = McpRegistry(ClientInfo("", ""))
         registry.register(fakeMcp(name = "calc"))
 
         val shared = io.github.yeyi.agent.toolset.ToolsetRegistry().apply {
             register(io.github.yeyi.agent.toolset.Toolset("weather", "weather-desc"))
         }
-        registry.mergeInto(shared)
+        val view = io.github.yeyi.agent.toolset.ToolsetRegistry(
+            listOf(shared, registry.toolsetRegistry)
+        )
 
         kotlinx.coroutines.runBlocking { registry.unregisterAll().join() }
 
-        assertNull(shared.getOrNull("calc"), "Mcp entry must be removed from the shared registry")
-        assertNotNull(shared.getOrNull("weather"), "plain Toolset must survive unregisterAll")
+        assertNull(view.getOrNull("calc"), "Mcp entry must disappear from the combined view")
+        assertNotNull(view.getOrNull("weather"), "plain Toolset must survive unregisterAll")
         assertEquals(0, registry.all().size)
+        assertEquals(0, registry.toolsetRegistry.all().size, "only the private store is cleared")
+        assertEquals(1, shared.all().size, "caller's registry must never be written")
     }
 
     @Test
