@@ -82,24 +82,6 @@ public class AgentPersona(public val role: String) {
         }
     }
 
-    /**
-     * 复制一份独立的人设：**段落 supplier 共享，容器独立**。
-     *
-     * 复制后两边的 `personality` / `knowledge` / `capabilities` / `instructions` / `extra`
-     * 互不可见，但同名 label 的 supplier 是同一段 lambda（动态段落仍读同一来源）。
-     *
-     * 用途在调用方而不在框架内部：[io.github.yeyi.agent.AgentBuilder.persona] 按引用持有传入实例，
-     * 插件在 install 里通过 [AgentPluginContext.addInstruction] 写入，也会落到同一个对象上。
-     * 若该 persona 被多个 agent 复用，传 `copy()` 即可让插件写入互不串台。
-     */
-    public fun copy(): AgentPersona = AgentPersona(role).also { target ->
-        target.personality = personality
-        target.knowledge.addAll(knowledge)
-        target.capabilities.addAll(capabilities)
-        target.instructions.addAll(instructions)
-        target.extras.addAll(extras)
-    }
-
     override fun toString(): String {
         val sections = mutableListOf<String>()
         if (role.isNotBlank()) sections += role
