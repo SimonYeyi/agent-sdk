@@ -17,6 +17,10 @@ import kotlinx.coroutines.launch
  * 因为存储私有：`register` / `unregisterAll` 天然动态且互不串台；多个 McpRegistry
  * 可以并存于同一能力通道,注销时互不影响。
  *
+ * **生命周期归创建者**：可以把同一实例交给多个 agent 共享；[unregisterAll] 是拥有者
+ * 动作（清条目并关闭连接），agent 的 shutdown 不会代为调用。连接是懒建立的 ——
+ * 只有首次 [McpClient] 调用才握手,所以 [unregisterAll] 也需对"从未启动"的客户端安全。
+ *
  * `register` 时把 [clientInfo] 注入到每个 [Mcp] 实例的 [McpClient]。
  *
  * @param clientInfo 注入到每个 MCP 客户端的 [ClientInfo]。

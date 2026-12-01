@@ -37,6 +37,7 @@ import kotlinx.serialization.json.putJsonArray
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** 记录 TOOLS_CALL 参数与 close 调用的假 MCP 传输。 */
@@ -175,7 +176,7 @@ private val OX_FINAL: ChatResponse = ChatResponse(
 /**
  * mcps() 接通集成测试 — MCP 服务经 [BossAgentBuilder.mcps] 并入 worker 的
  * toolset 通道: boss 能力清单可见、worker 经 Selection.Toolset 派发执行远端
- * 工具、shutdown 经 onShutdown 钩子关闭 MCP 连接。
+ * 工具、连接生命周期由调用方经 [McpRegistry.unregisterAll] 关闭。
  *
  * boss 与 worker 共用同一 FakeLlmProvider,响应按消费顺序排列:
  * publish_task 短路首轮 → worker 调 add → worker Final → boss 续轮 Final。
@@ -183,7 +184,7 @@ private val OX_FINAL: ChatResponse = ChatResponse(
 class BossAgentMcpIntegrationTest {
 
     @Test
-    fun `worker executes MCP tool via toolset selection and shutdown closes the connection`() = runBlocking {
+    fun `worker executes MCP tool via toolset selection and caller closes the connection`() = runBlocking {
         val transport = RecordingTransport()
         val mcpRegistry = McpRegistry(ClientInfo("team-test", "1.0")).apply {
             register(calcMcp(transport))
@@ -218,15 +219,16 @@ class BossAgentMcpIntegrationTest {
         }
         assertEquals(listOf("add"), transport.calledTools)
 
-        // 续轮完成后 shutdown → onShutdown → unregisterAll 关闭 MCP 连接
+        // 续轮完成后 shutdown：只停止 boss 自身，不关闭调用方的 MCP 连接
         withTimeout(5000) {
             while (report.none { it is AgentEvent.Final }) delay(50)
         }
         boss.shutdown()
-        withTimeout(5000) {
-            while (!transport.closed) delay(50)
-        }
-        assertTrue(transport.closed, "MCP connection must be closed after shutdown")
+        assertFalse(transport.closed, "BossAgent.shutdown must not close caller-owned MCP connections")
+
+        // 调用方显式注销后才关闭连接
+        mcpRegistry.unregisterAll().join()
+        assertTrue(transport.closed, "MCP connection must be closed by the owner via unregisterAll")
 
         contJob.cancel()
     }

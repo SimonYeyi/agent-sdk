@@ -122,7 +122,9 @@ public class BossAgentBuilder internal constructor() {
 
     /**
      * 注册 MCP 服务 — 内容并入 worker 的 toolset 通道, boss LLM 不直接可见.
-     * 生命周期由 [BossAgent.shutdown] 经 [BossAgent.onShutdown] 钩子关闭 MCP 连接.
+     *
+     * 生命周期归调用方: [BossAgent.shutdown] 只停止 boss 自身, 不注销也不关闭传入的
+     * registry; 不再使用时请由创建者调用 [McpRegistry.unregisterAll].
      */
     public fun mcps(registry: McpRegistry) {
         mcpRegistry0 = registry
@@ -227,7 +229,7 @@ public class BossAgentBuilder internal constructor() {
             toolRegistry0?.let { tools(it) }
         }
 
-        return BossAgent(innerAgent, scope) { mcpRegistry0?.unregisterAll() }
+        return BossAgent(innerAgent, scope)
     }
 }
 
