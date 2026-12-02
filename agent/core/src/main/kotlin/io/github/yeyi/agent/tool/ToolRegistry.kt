@@ -11,6 +11,9 @@ import kotlinx.serialization.json.JsonElement
  * 运行时只依赖本接口，默认实现由 [ToolRegistry] 工厂函数构造。实现方可自定义（如只读表），
  * 也可以基于 [copy] 复制出独立实例交给不同 agent。
  *
+ * 实现方至少需要提供 [register]、[all]、[getOrNull]、[dispatch] 四项；批量注册重载与 [get]
+ * 自带默认实现，实现方直接继承即可。
+ *
  * 实现方负责保证并发读安全：运行时会每轮请求重新读取 [all] 与 [getOrNull]，
  * 注册内容可以在运行期被外部修改。
  */
@@ -23,14 +26,25 @@ public interface ToolRegistry {
      */
     public fun register(tool: Tool)
 
-    /** Register each tool in [tools] in iteration order. */
-    public fun register(tools: Iterable<Tool>)
+    /**
+     * Register each tool in [tools] in iteration order.
+     *
+     * 默认实现逐个委托 [register]，不保证原子性：中途遇到重名时，此前已注册的工具会保留。
+     */
+    public fun register(tools: Iterable<Tool>) {
+        tools.forEach(::register)
+    }
 
     /** 返回当前所有工具的快照列表，保持注册顺序。 */
     public fun all(): List<Tool>
 
-    /** 根据名称获取工具，找不到则抛出 [AgentException.ToolNotFound]。 */
-    public fun get(name: String): Tool
+    /**
+     * 根据名称获取工具，找不到则抛出 [AgentException.ToolNotFound]。
+     *
+     * 默认实现委托 [getOrNull]，失败时以 [all] 的名称作为候选。
+     */
+    public fun get(name: String): Tool =
+        getOrNull(name) ?: throw AgentException.ToolNotFound(name, all().map { it.name })
 
     /** 根据名称获取工具，找不到返回 null —— 供能力探测（如 `is FinalizableTool`）等非抛错场景使用。 */
     public fun getOrNull(name: String): Tool?
@@ -87,14 +101,7 @@ private class DefaultToolRegistry : ToolRegistry {
         byName[tool.name] = tool
     }
 
-    override fun register(tools: Iterable<Tool>) {
-        tools.forEach(::register)
-    }
-
     override fun all(): List<Tool> = byName.values.toList()
-
-    override fun get(name: String): Tool = byName[name]
-        ?: throw AgentException.ToolNotFound(name, byName.keys)
 
     override fun getOrNull(name: String): Tool? = byName[name]
 
