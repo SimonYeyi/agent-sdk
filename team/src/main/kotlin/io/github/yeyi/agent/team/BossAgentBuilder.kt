@@ -91,7 +91,9 @@ public class BossAgentBuilder internal constructor() {
      * 注册直接可用的工具 — 作为只读来源并入 innerAgent 的工具来源链.
      * LLM 可见可调, 走 boss 同步路径, 无 beast 派发开销.
      *
-     * 不接管也不写入传入的 registry: 构建后向它注册的新工具在下一轮请求即可见.
+     * 工具表按引用交给 innerAgent 接管：构建后向它注册的新工具在下一轮请求即可见；
+     * boss 自身的工具（发布/取消任务）也会写入该表。跨多个 boss 共享同一实例时写入共享，
+     * 需要隔离时传入 `ToolRegistry.copy()` 出的副本。
      *
      * **注意**: 注册的工具由 boss LLM 直接控制 (同步阻塞当前 run), 必须确保
      * 工具执行耗时足够短, 否则会阻塞 boss 的 ReAct 循环.

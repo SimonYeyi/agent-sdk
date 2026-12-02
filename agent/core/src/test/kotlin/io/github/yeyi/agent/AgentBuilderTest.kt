@@ -10,6 +10,7 @@ import io.github.yeyi.agent.tool.ToolExecutionContext
 import io.github.yeyi.agent.tool.ToolExecutionResult
 import io.github.yeyi.agent.tool.ToolParameters
 import io.github.yeyi.agent.tool.ToolRegistry
+import io.github.yeyi.agent.tool.copy
 import kotlinx.serialization.json.JsonElement
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -261,7 +262,7 @@ class AgentBuilderTest {
     }
 
     @Test
-    fun `tools(registry) is a live source and is not written back`() = runTest {
+    fun `tools(registry) is adopted so builder and later registrations share it`() = runTest {
         val external = ToolRegistry().apply { register(namedTool("ext-1")) }
         val provider = FakeLlmProvider(
             nonStreamResponses = List(2) {
@@ -276,26 +277,48 @@ class AgentBuilderTest {
 
         a.run(AgentQuery.text("hi")).awaitResult()
         assertEquals(
-            listOf("local", "ext-1"),
+            listOf("ext-1", "local"),
             provider.recordedRequests.last().tools.map { it.name }
         )
         assertEquals(
-            listOf("ext-1"),
+            listOf("ext-1", "local"),
             external.all().map { it.name },
-            "builder 的本地工具不应写回外部注册表"
+            "接管语义：builder 的本地工具并入外部注册表"
         )
 
         external.register(namedTool("ext-2"))
         a.run(AgentQuery.text("hi")).awaitResult()
         assertEquals(
-            listOf("local", "ext-1", "ext-2"),
+            listOf("ext-1", "local", "ext-2"),
             provider.recordedRequests.last().tools.map { it.name },
             "外部表后续注册的工具应在下一轮请求中可见"
         )
     }
 
     @Test
-    fun `build fails fast when a local tool and an appended registry share a name`() {
+    fun `tools(copy) isolates the agent from the shared registry`() = runTest {
+        val shared = ToolRegistry().apply { register(namedTool("shared")) }
+        val provider = FakeLlmProvider(
+            nonStreamResponses = List(1) {
+                ChatResponse(ChatMessage.Assistant(content = "ok"), finishReason = FinishReason.Stop)
+            }
+        )
+        val a = agent {
+            llmProvider(provider)
+            tools(shared.copy())
+        }
+
+        shared.register(namedTool("later"))
+        a.run(AgentQuery.text("hi")).awaitResult()
+        assertEquals(
+            listOf("shared"),
+            provider.recordedRequests.last().tools.map { it.name },
+            "传入 copy 后，共享表的后续变更不应影响该 agent"
+        )
+    }
+
+    @Test
+    fun `tools(registry) fails fast when a local tool and the registry share a name`() {
         val external = ToolRegistry().apply { register(namedTool("dup")) }
 
         assertFailsWith<ToolDuplicateException> {

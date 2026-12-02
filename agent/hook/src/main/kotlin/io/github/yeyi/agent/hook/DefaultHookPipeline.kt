@@ -31,64 +31,37 @@ import kotlin.reflect.KClass
 internal class DefaultHookPipeline(
     initialHooks: List<Hook> = emptyList(),
     logging: Boolean = false,
-    /** 叠加的基础流水线：读取时合并它的 hooks，写入仍只落在本层。 */
-    private val base: HookPipeline? = null,
-) : HookPipeline, AgentHook.Layerable {
-    /** 上层注册的 hooks；读取时与 [base] 合并，写入只影响这里。 */
-    private val overlay = mutableListOf<Hook>()
+) : HookPipeline {
+    /** 本流水线注册的 hooks，始终按 priority 降序（高优先级在前）。 */
+    private val hooks = mutableListOf<Hook>()
 
     init {
-        if (logging) overlay.add(LoggingHook())
-        overlay.addAll(initialHooks)
+        if (logging) register(LoggingHook())
+        initialHooks.forEach { register(it) }
     }
 
     override fun register(hook: Hook) {
-        overlay.add(hook)
+        hooks.add(hook)
+        hooks.sortByDescending { it.priority }
     }
 
-    /**
-     * 按名称注销 hook —— 只清理**本层自己注册**的 hooks。
-     *
-     * 分层模型是“读取聚合、写入各自负责”：[getHooks] 与事件分发都会把 [base] 合并进来，
-     * 呈现为一个聚合视图；而 [register] / unregister 只影响本层的 [overlay]。
-     * 因此通过 [layer] 派生出的叠加层无法在此移除基础层的 hook，反之亦然。
-     *
-     * 这是有意为之：基础层通常是跨 agent 共享的实例，若允许子层删除其 hook，
-     * 会波及所有已构建的 agent。要下线某个宿主 hook，请在宿主流水线自身上调用本方法
-     * —— 该操作对所有叠加层实时可见。
-     */
+    /** 按名称注销 hook。 */
     override fun unregister(hookName: String) {
-        overlay.removeAll { it.name == hookName }
+        hooks.removeAll { it.name == hookName }
     }
 
-    /** 按类型批量注销 —— 同样只清理本层注册的 hooks，理由见上方同名方法说明。 */
+    /** 按类型批量注销 hook。 */
     override fun unregister(hookClass: KClass<out Hook>) {
-        overlay.removeAll { it::class == hookClass }
+        hooks.removeAll { it::class == hookClass }
     }
 
-    override fun getHooks(): List<Hook> = allHooks()
+    override fun getHooks(): List<Hook> = hooks.toList()
 
     override fun getHooks(eventClass: KClass<out HookEvent>): List<Hook> =
-        allHooks().filter { matches(it, eventClass) }
-
-    /**
-     * 派生一个可写叠加层：写入落在新层，读取时合并本对象的 hooks。
-     *
-     * 构建时由 [io.github.yeyi.agent.AgentBuilder] 通过 [AgentHook.Layerable] 自动调用，调用方无需关心：
-     * 把共享流水线直接传给 `hook(...)` 即可，插件注册的 hook 只落在各自 agent 的叠加层，
-     * 共享流水线后续增删对所有已构建 agent 实时生效。
-     *
-     * 注意：本层与基础层是“聚合读取、各自写入”的关系 —— 注销只清理本层注册的 hook，
-     * 继承自基础层的 hook 无法在本层移除，详见 [unregister] 同名方法的说明。
-     */
-    override fun layer(): HookPipeline = DefaultHookPipeline(base = this)
-
-    /** 基础层 hooks 与上层 hooks 按 priority 合并；同优先级保持基础层在前。 */
-    private fun allHooks(): List<Hook> =
-        (base?.getHooks().orEmpty() + overlay).sortedByDescending { it.priority }
+        hooks.filter { matches(it, eventClass) }
 
     override suspend fun run(event: HookEvent, context: HookContext): HookResult {
-        val matchingHooks = allHooks().filter { matches(it, event::class) }
+        val matchingHooks = hooks.filter { matches(it, event::class) }
         if (matchingHooks.isEmpty()) return HookResult.Continue
         return runEvents(matchingHooks, event, context)
     }
@@ -143,7 +116,8 @@ internal class DefaultHookPipeline(
         context: AgentContext,
         request: ChatRequest,
     ): ChatRequest {
-        return when (val result = run(AgentHookEvent.BeforeLlmCall(request), HookContext(context))) {
+        return when (val result =
+            run(AgentHookEvent.BeforeLlmCall(request), HookContext(context))) {
             is HookResult.Modify -> result.newResult as ChatRequest
             else -> request
         }
@@ -193,3 +167,12 @@ public fun HookPipeline(
     initialHooks: List<Hook> = emptyList(),
     logging: Boolean = false
 ): HookPipeline = DefaultHookPipeline(initialHooks, logging)
+
+/**
+ * 复制成一条独立流水线：容器独立，[Hook] 实例按引用共享。
+ *
+ * 之后对任一流水线 register/unregister 互不影响。把共享流水线交给某个 agent 时，
+ * 先 [copy] 再传入即可把插件注册隔离在该 agent 内；反之直接传共享实例，
+ * 写入对共享方可见 —— 由调用方决定。
+ */
+public fun HookPipeline.copy(): HookPipeline = HookPipeline(getHooks(), logging = false)

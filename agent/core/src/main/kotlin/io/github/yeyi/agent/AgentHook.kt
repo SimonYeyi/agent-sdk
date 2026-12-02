@@ -42,7 +42,7 @@ import io.github.yeyi.agent.tool.ToolExecutionResult
  *
  * 接入方式:
  * - ReActAgent 构造器只接受单个 [AgentHook](默认 agent 模块内部的空实现);如需挂载多个 hook,
- *   使用 `hook` 模块的 `CompositeHook` 组合
+ *   使用 `hook` 模块的 `HookPipeline` 组合
  */
 public interface AgentHook {
     public suspend fun beforeMemoryCompress(context: AgentContext, summaries: List<Summary>)
@@ -83,20 +83,6 @@ public interface AgentHook {
     public suspend fun onRunCompleted(context: AgentContext, result: AgentResult)
 
     public suspend fun onRunFailed(context: AgentContext, cause: Throwable)
-
-    /**
-     * 可选能力：能派生“可写叠加层”的 hook。
-     *
-     * [AgentBuilder] 在构建时用它把插件注册关在单个 agent 内：读取叠加宿主 hook，
-     * 写入落在新层，宿主实例不被写回、且后续增删保持实时可见。
-     *
-     * 分层与组合由 `agent/hook` 模块的流水线实现提供；普通 hook 无需实现本接口，
-     * 业务代码也不需要关心它的存在。
-     */
-    public interface Layerable {
-        /** 派生一个可写叠加层；返回对象读取时叠加本 hook，写入只落新层。 */
-        public fun layer(): AgentHook
-    }
 }
 
 /**

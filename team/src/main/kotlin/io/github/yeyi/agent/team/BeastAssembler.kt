@@ -6,6 +6,7 @@ import io.github.yeyi.agent.skill.SkillRegistry
 import io.github.yeyi.agent.subagent.SubagentRegistry
 import io.github.yeyi.agent.tool.Tool
 import io.github.yeyi.agent.tool.ToolRegistry
+import io.github.yeyi.agent.tool.copy
 import io.github.yeyi.agent.tool.lazy_loading.LazyToolRegistry
 import io.github.yeyi.agent.toolset.ToolsetRegistry
 
@@ -68,13 +69,26 @@ internal class BeastAssembler(
             instructions?.let { instructions(instructions) }
         }
 
+        val toolRegistry: ToolRegistry?
+        val lazyToolRegistry: LazyToolRegistry?
+        val toolsetRegistry: ToolsetRegistry?
         // tools == null 表示无法预处理工具
+        if (tools == null) {
+            toolRegistry = this.toolRegistry?.copy()
+            lazyToolRegistry = this.lazyToolRegistry
+            toolsetRegistry = this.toolsetRegistry
+        } else {
+            toolRegistry = ToolRegistry().apply { register(tools) }
+            lazyToolRegistry = null
+            toolsetRegistry = null
+        }
+
         return Horse(
             llmProvider,
             persona,
-            if (tools == null) toolRegistry else ToolRegistry().apply { register(tools) },
-            if (tools == null) lazyToolRegistry else null,
-            if (tools == null) toolsetRegistry else null,
+            toolRegistry,
+            lazyToolRegistry,
+            toolsetRegistry,
             maxIterations,
             maxRounds
         )
@@ -83,7 +97,7 @@ internal class BeastAssembler(
     private fun buildOx(): Ox = Ox(
         llmProvider = llmProvider,
         persona = basePersona,
-        toolRegistry = toolRegistry,
+        toolRegistry = toolRegistry?.copy(),
         lazyToolRegistry = lazyToolRegistry,
         toolsetRegistry = toolsetRegistry,
         skillRegistry = skillRegistry,
