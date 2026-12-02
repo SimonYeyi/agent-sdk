@@ -88,17 +88,12 @@ public class BossAgentBuilder internal constructor() {
     }
 
     /**
-     * 注册 boss 可直接调用的工具池 — 由 innerAgent 接管，与 boss 同步链路的工具同表.
+     * 注册 boss 可直接调用的工具池 — 作为只读来源并入 boss 的工具视图.
      * LLM 可见可调, 走 boss 同步路径, 无 beast 派发开销.
      *
-     * 工具表按引用交给 innerAgent 接管：构建后向它注册的新工具在下一轮请求即可见；
-     * boss 自身的工具（发布/取消任务）也会写入该表。因此同一实例只能供一个 boss 使用 ——
-     * 再建第二个 boss 会因 publish_task / cancel_task 重名抛 ToolDuplicateException；
-     * 需要多个 boss 时各自传入 `ToolRegistry.copy()` 出的副本。
-     *
-     * 写入该表的 boss 专属编排工具会被标记为内部工具，boss 派生 beast 的组装会复制该表
-     * 并剔除它们，因此发布/取消任务不会渗透到 beast。该过滤只覆盖 BeastAssembler 这条路径，
-     * 其他直接使用该表的消费者仍能看到它们，需要时自行 copy 并排除。
+     * 不接管也不写入传入的 registry：boss 自身的编排工具（发布/取消任务）与插件工具
+     * 只存在于内部本地层，因此该池始终是普通工具池，可直接交给 worker 或其他 agent；
+     * 构建后向它注册的新工具在 boss 的下一轮请求即可见。
      *
      * **注意**: 注册的工具由 boss LLM 直接控制 (同步阻塞当前 run), 必须确保
      * 工具执行耗时足够短, 否则会阻塞 boss 的 ReAct 循环.
@@ -155,6 +150,7 @@ public class BossAgentBuilder internal constructor() {
         val bulletinBoard = BulletinBoard()
         val bossScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+        // Beast 直接使用调用方的共享池：boss 的编排工具在本地层，从不写入这里。
         val assembler = BeastAssembler(
             llmProvider = llm,
             toolRegistry = toolRegistry0,
@@ -233,7 +229,9 @@ public class BossAgentBuilder internal constructor() {
             hook0?.let { hook(it) }
             tool(publishTask)
             tool(cancelTask)
-            toolRegistry0?.let { tools(it) }
+            // 本地层承载 boss 编排工具，共享池只读并入：不写回调用方的表，
+            // 同一个池因此可以直接交给 worker 与其他 agent。
+            tools(BossToolRegistry(shared = toolRegistry0))
         }
 
         return BossAgent(innerAgent, scope)
