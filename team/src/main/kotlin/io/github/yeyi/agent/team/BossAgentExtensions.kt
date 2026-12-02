@@ -4,13 +4,14 @@ import io.github.yeyi.agent.AgentPersona
 import io.github.yeyi.agent.config.AgentDefinition
 import io.github.yeyi.agent.config.AgentRuntime
 import io.github.yeyi.agent.config.AgentScope
+import io.github.yeyi.agent.config.resolve
 import io.github.yeyi.agent.memory.Memory
 
 /**
  * 快捷方法：解析出本定义的 [AgentScope] 并立即组装 BossAgent。
  *
  * 如需让插件/调用方的动态注册跨多次构建保留，请缓存
- * `runtime.resolver().resolve(...)` 得到的 scope，再调用 [AgentScope.spawnBoss]。
+ * `runtime.resolve(...)` 得到的 scope，再调用 [AgentScope.spawnBoss]。
  *
  * @param agentId agent 身份标识，典型取值为会话唯一标识（session.uniqueKey），唯一性由调用方保证。
  * @param memory 会话记忆，本次 spawn 产出的 boss 独占
@@ -19,7 +20,7 @@ import io.github.yeyi.agent.memory.Memory
  * @return BossAgent 实例
  */
 public fun AgentDefinition.spawnBoss(agentId: String, memory: Memory, runtime: AgentRuntime): BossAgent =
-    runtime.resolver().resolve(this, agentId, memory).spawnBoss()
+    runtime.resolve(this, agentId, memory).spawnBoss()
 
 /**
  * 用本 scope 的组件组装 BossAgent。

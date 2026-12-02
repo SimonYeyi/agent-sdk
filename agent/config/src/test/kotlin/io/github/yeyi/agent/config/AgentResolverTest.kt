@@ -131,7 +131,7 @@ class AgentResolverTest {
         )
         val definition = createTestDefinition(tools = null)
 
-        val info = runtime.resolver().resolveForTest(definition)
+        val info = runtime.resolveForTest(definition)
 
         assertEquals(2, info.toolRegistry!!.all().size)
         assertEquals(1, info.lazyToolRegistry!!.all().size)
@@ -150,7 +150,7 @@ class AgentResolverTest {
             lazyToolRegistry = lazyToolRegistry
         )
 
-        val info = runtime.resolver().resolveForTest(createTestDefinition(tools = null))
+        val info = runtime.resolveForTest(createTestDefinition(tools = null))
 
         // 全量分支拷贝给 scope：插件与调用方的写入不落到 runtime 共享表
         assertNotSame(toolRegistry, info.toolRegistry)
@@ -173,7 +173,7 @@ class AgentResolverTest {
             maxMemoryRounds = 9
         )
 
-        val scope = runtime.resolver().resolveForTest(definition)
+        val scope = runtime.resolveForTest(definition)
 
         assertEquals("Test persona", scope.persona)
         assertEquals("Be brief", scope.instructions)
@@ -203,7 +203,7 @@ class AgentResolverTest {
         )
         val definition = createTestDefinition(tools = emptyList())
 
-        val info = runtime.resolver().resolveForTest(definition)
+        val info = runtime.resolveForTest(definition)
 
         assertTrue(info.toolRegistry == null || info.toolRegistry.all().isEmpty())
         assertNull(info.lazyToolRegistry)
@@ -225,7 +225,7 @@ class AgentResolverTest {
         )
         val definition = createTestDefinition(tools = listOf("weather", "lazyWeather"))
 
-        val info = runtime.resolver().resolveForTest(definition)
+        val info = runtime.resolveForTest(definition)
 
         assertEquals(1, info.toolRegistry!!.all().size)
         assertEquals("weather", info.toolRegistry.all()[0].name)
@@ -242,7 +242,7 @@ class AgentResolverTest {
         val runtime = AgentRuntime(toolsetRegistry = toolsetRegistry)
         val definition = createTestDefinition(toolsets = null)
 
-        val info = runtime.resolver().resolveForTest(definition)
+        val info = runtime.resolveForTest(definition)
 
         assertEquals(2, info.toolsetRegistry!!.all().size)
     }
@@ -254,7 +254,7 @@ class AgentResolverTest {
         }
         val runtime = AgentRuntime(toolsetRegistry = toolsetRegistry)
 
-        val info = runtime.resolver().resolveForTest(createTestDefinition(toolsets = null))
+        val info = runtime.resolveForTest(createTestDefinition(toolsets = null))
 
         assertNotSame(toolsetRegistry, info.toolsetRegistry)
         toolsetRegistry.register(io.github.yeyi.agent.toolset.Toolset("news", "news-desc"))
@@ -269,7 +269,7 @@ class AgentResolverTest {
         val runtime = AgentRuntime(toolsetRegistry = toolsetRegistry)
         val definition = createTestDefinition(toolsets = emptyList())
 
-        val info = runtime.resolver().resolveForTest(definition)
+        val info = runtime.resolveForTest(definition)
 
         assertNull(info.toolsetRegistry)
     }
@@ -284,7 +284,7 @@ class AgentResolverTest {
         val runtime = AgentRuntime(toolsetRegistry = toolsetRegistry)
         val definition = createTestDefinition(toolsets = listOf("weather", "search"))
 
-        val info = runtime.resolver().resolveForTest(definition)
+        val info = runtime.resolveForTest(definition)
 
         assertEquals(2, info.toolsetRegistry!!.all().size)
         assertTrue(info.toolsetRegistry.all().any { it.name == "weather" })
@@ -301,7 +301,7 @@ class AgentResolverTest {
         val runtime = AgentRuntime(skillRegistry = skillRegistry)
         val definition = createTestDefinition(skills = null)
 
-        val info = runtime.resolver().resolveForTest(definition)
+        val info = runtime.resolveForTest(definition)
 
         assertEquals(2, info.skillRegistry!!.all().size)
     }
@@ -314,7 +314,7 @@ class AgentResolverTest {
         val runtime = AgentRuntime(skillRegistry = skillRegistry)
         val definition = createTestDefinition(skills = emptyList())
 
-        val info = runtime.resolver().resolveForTest(definition)
+        val info = runtime.resolveForTest(definition)
 
         assertNull(info.skillRegistry)
     }
@@ -326,7 +326,7 @@ class AgentResolverTest {
         }
         val runtime = AgentRuntime(skillRegistry = skillRegistry)
 
-        val info = runtime.resolver().resolveForTest(createTestDefinition(skills = null))
+        val info = runtime.resolveForTest(createTestDefinition(skills = null))
 
         assertNotSame(skillRegistry, info.skillRegistry)
         skillRegistry.register(createSkill("skill2"))
@@ -342,7 +342,7 @@ class AgentResolverTest {
         val runtime = AgentRuntime(subagentRegistry = subagentRegistry)
         val definition = createTestDefinition(subagents = null)
 
-        val info = runtime.resolver().resolveForTest(definition)
+        val info = runtime.resolveForTest(definition)
 
         assertEquals(2, info.subagentRegistry!!.all().size)
     }
@@ -355,7 +355,7 @@ class AgentResolverTest {
         val runtime = AgentRuntime(subagentRegistry = subagentRegistry)
         val definition = createTestDefinition(subagents = emptyList())
 
-        val info = runtime.resolver().resolveForTest(definition)
+        val info = runtime.resolveForTest(definition)
 
         assertNull(info.subagentRegistry)
     }
@@ -367,7 +367,7 @@ class AgentResolverTest {
         }
         val runtime = AgentRuntime(subagentRegistry = subagentRegistry)
 
-        val info = runtime.resolver().resolveForTest(createTestDefinition(subagents = null))
+        val info = runtime.resolveForTest(createTestDefinition(subagents = null))
 
         assertNotSame(subagentRegistry, info.subagentRegistry)
         subagentRegistry.register(createSubagent("subagent2"))
@@ -379,7 +379,7 @@ class AgentResolverTest {
         val runtime = AgentRuntime()
         val definition = createTestDefinition(mcps = null)
 
-        val info = runtime.resolver().resolveForTest(definition)
+        val info = runtime.resolveForTest(definition)
 
         assertNull(info.mcpRegistry)
     }
@@ -389,7 +389,7 @@ class AgentResolverTest {
         val runtime = AgentRuntime()
         val definition = createTestDefinition(mcps = emptyList())
 
-        val info = runtime.resolver().resolveForTest(definition)
+        val info = runtime.resolveForTest(definition)
 
         assertNull(info.mcpRegistry)
     }
@@ -410,7 +410,7 @@ class AgentResolverTest {
             )
         )
 
-        val info = runtime.resolver().resolveForTest(definition)
+        val info = runtime.resolveForTest(definition)
 
         assertTrue(info.mcpRegistry != null)
     }
@@ -431,7 +431,7 @@ class AgentResolverTest {
             )
         )
 
-        val info = runtime.resolver().resolveForTest(definition)
+        val info = runtime.resolveForTest(definition)
 
         assertTrue(info.mcpRegistry != null)
     }
@@ -453,7 +453,7 @@ class AgentResolverTest {
             )
         )
 
-        val info = runtime.resolver().resolveForTest(definition)
+        val info = runtime.resolveForTest(definition)
 
         // mcps 与 toolsets 同时非空：两者都解析，spawn 经共享插件自动合并，不再互斥
         assertNotNull(info.toolsetRegistry)
@@ -738,5 +738,5 @@ class AgentResolverTest {
 }
 
 /** 单测辅助：以固定身份与空记忆解析作用域，聚焦 registry 投影逻辑。 */
-private fun AgentResolver.resolveForTest(definition: AgentDefinition): AgentScope =
+private fun AgentRuntime.resolveForTest(definition: AgentDefinition): AgentScope =
     resolve(definition, "agent_test", InMemoryMemory())

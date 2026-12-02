@@ -26,16 +26,17 @@ import io.github.yeyi.agent.toolset.copy
  *
  * 只负责「definition → 组件」；agentId / memory 由 spawn 传入并原样放进 scope。
  */
-public class AgentResolver internal constructor(private val runtime: AgentRuntime) {
-
-    /**
-     * 一次性解析所有组件，组装成该 agent 的 [AgentScope]。
-     */
-    public fun resolve(definition: AgentDefinition, agentId: String, memory: Memory): AgentScope {
-        val (toolRegistry, lazyToolRegistry) = resolveTools(definition)
-        val toolsetRegistry = resolveToolsets(definition)
-        val skillRegistry = resolveSkills(definition)
-        val subagentRegistry = resolveSubagents(definition)
+internal object AgentResolver {
+    internal fun resolve(
+        runtime: AgentRuntime,
+        definition: AgentDefinition,
+        agentId: String,
+        memory: Memory
+    ): AgentScope {
+        val (toolRegistry, lazyToolRegistry) = resolveTools(runtime, definition)
+        val toolsetRegistry = resolveToolsets(runtime, definition)
+        val skillRegistry = resolveSkills(runtime, definition)
+        val subagentRegistry = resolveSubagents(runtime, definition)
         val llmProvider = resolveProvider(definition)
         val mcpRegistry = resolveMcps(definition)
         return AgentScope(
@@ -57,7 +58,10 @@ public class AgentResolver internal constructor(private val runtime: AgentRuntim
         )
     }
 
-    private fun resolveTools(definition: AgentDefinition): Pair<ToolRegistry?, LazyToolRegistry?> {
+    private fun resolveTools(
+        runtime: AgentRuntime,
+        definition: AgentDefinition
+    ): Pair<ToolRegistry?, LazyToolRegistry?> {
         // 全量：拷贝一份给本 agent —— scope 是单 agent 私有的，插件与调用方的写入
         // 不会落到 runtime 共享表上。runtime 后续增删暂不自动跟随。
         if (definition.tools == null) {
@@ -79,7 +83,7 @@ public class AgentResolver internal constructor(private val runtime: AgentRuntim
         return resolvedToolRegistry to resolvedLazyToolRegistry.takeUnless { it.isEmpty() }
     }
 
-    private fun resolveToolsets(definition: AgentDefinition): ToolsetRegistry? {
+    private fun resolveToolsets(runtime: AgentRuntime, definition: AgentDefinition): ToolsetRegistry? {
         val runtimeRegistry = runtime.toolsetRegistry ?: return null
         // 全量：拷贝一份给本 agent —— scope 是单 agent 私有的，插件写入不落到 runtime 共享表。
         // runtime 后续增删暂不自动跟随。
@@ -93,7 +97,7 @@ public class AgentResolver internal constructor(private val runtime: AgentRuntim
         return if (resolved.isEmpty()) null else resolved
     }
 
-    private fun resolveSkills(definition: AgentDefinition): SkillRegistry? {
+    private fun resolveSkills(runtime: AgentRuntime, definition: AgentDefinition): SkillRegistry? {
         val runtimeRegistry = runtime.skillRegistry ?: return null
         // 全量：拷贝一份给本 agent —— scope 是单 agent 私有的。
         // runtime 后续增删暂不自动跟随。
@@ -107,7 +111,7 @@ public class AgentResolver internal constructor(private val runtime: AgentRuntim
         return if (resolved.isEmpty()) null else resolved
     }
 
-    private fun resolveSubagents(definition: AgentDefinition): SubagentRegistry? {
+    private fun resolveSubagents(runtime: AgentRuntime, definition: AgentDefinition): SubagentRegistry? {
         val runtimeRegistry = runtime.subagentRegistry ?: return null
         // 全量：拷贝一份给本 agent —— scope 是单 agent 私有的。
         // runtime 后续增删暂不自动跟随。

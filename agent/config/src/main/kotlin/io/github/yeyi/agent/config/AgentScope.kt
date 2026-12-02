@@ -22,7 +22,7 @@ import io.github.yeyi.agent.toolset.ToolsetRegistry
 import io.github.yeyi.agent.toolset.toolsets
 
 /**
- * 单个 agent 的实例作用域：由 [AgentResolver] 解析出的运行时组件，加上本次 spawn 的
+ * 单个 agent 的实例作用域：由 [AgentRuntime.resolve] 解析出的运行时组件，加上本次 spawn 的
  * 身份（[agentId]）、会话记忆（[memory]）与定义中固化的行为配置。
  *
  * 只读；同一 [AgentRuntime] 解析出的不同 scope 相互独立（注册表为各自副本，元素按引用共享）。
@@ -54,18 +54,18 @@ public class AgentScope(
     public val agentId: String,
     public val memory: Memory,
     public val llmProvider: LlmProvider,
-    public val persona: String? = null,
-    public val instructions: String? = null,
-    public val maxIterations: Int = 20,
-    public val maxMemoryRounds: Int = 20,
-    public val toolRegistry: ToolRegistry? = null,
-    public val lazyToolRegistry: LazyToolRegistry? = null,
-    public val toolsetRegistry: ToolsetRegistry? = null,
-    public val skillRegistry: SkillRegistry? = null,
-    public val subagentRegistry: SubagentRegistry? = null,
-    public val mcpRegistry: McpRegistry? = null,
-    public val hook: AgentHook? = null,
-    public val modalityAdapter: ModalityAdapter? = null
+    public val persona: String?,
+    public val instructions: String?,
+    public val maxIterations: Int,
+    public val maxMemoryRounds: Int,
+    public val toolRegistry: ToolRegistry?,
+    public val lazyToolRegistry: LazyToolRegistry?,
+    public val toolsetRegistry: ToolsetRegistry?,
+    public val skillRegistry: SkillRegistry?,
+    public val subagentRegistry: SubagentRegistry?,
+    public val mcpRegistry: McpRegistry?,
+    public val hook: AgentHook?,
+    public val modalityAdapter: ModalityAdapter?
 )
 
 /**

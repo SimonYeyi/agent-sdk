@@ -101,7 +101,7 @@ class SessionRestoreIntegrationTest {
         val restored = manager.get("acct-1", session.id)
 
         val runtime = AgentRuntime(toolRegistry = toolRegistry)
-        val info = runtime.resolver().resolve(
+        val info = runtime.resolve(
             registry.getOrNull(restored.agent.name)!!,
             restored.uniqueKey,
             InMemoryMemory()

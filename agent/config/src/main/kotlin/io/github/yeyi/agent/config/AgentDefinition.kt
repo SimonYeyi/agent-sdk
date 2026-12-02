@@ -84,7 +84,7 @@ public data class AgentDefinition(
  * 快捷方法：解析出本定义的 [AgentScope] 并立即组装 agent。
  *
  * 如需让插件/调用方的动态注册跨多次构建保留，请缓存
- * `runtime.resolver().resolve(...)` 得到的 scope，再调用 [AgentScope.spawn]。
+ * `runtime.resolve(...)` 得到的 scope，再调用 [AgentScope.spawn]。
  *
  * @param agentId agent 身份标识，典型取值为会话唯一标识（session.uniqueKey），唯一性由调用方保证。
  * @param memory 会话记忆，本次 spawn 产出的 agent 独占
@@ -93,4 +93,4 @@ public data class AgentDefinition(
  * @return [SpawnedAgent]，可通过 [Shutdownable.shutdown] 永久关闭并回收资源
  */
 public fun AgentDefinition.spawn(agentId: String, memory: Memory, runtime: AgentRuntime): SpawnedAgent =
-    runtime.resolver().resolve(this, agentId, memory).spawn()
+    runtime.resolve(this, agentId, memory).spawn()

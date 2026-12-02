@@ -1,6 +1,7 @@
 package io.github.yeyi.agent.config
 
 import io.github.yeyi.agent.AgentHook
+import io.github.yeyi.agent.memory.Memory
 import io.github.yeyi.agent.modality.ModalityAdapter
 import io.github.yeyi.agent.skill.SkillRegistry
 import io.github.yeyi.agent.subagent.SubagentRegistry
@@ -11,7 +12,7 @@ import io.github.yeyi.agent.toolset.ToolsetRegistry
 /**
  * Agent 运行时上下文：应用级组件注册表与运行时注入项。
  *
- * 只装「可复用的运行时组件」：[resolver] 把它与 [AgentDefinition] 解析成单个 agent 的
+ * 只装「可复用的运行时组件」：[resolve] 把它与 [AgentDefinition] 解析成单个 agent 的
  * [AgentScope]；解析时各注册表会复制一份给该 scope，插件与调用方的写入都落在副本上，
  * 不会写回 runtime。runtime 上的后续增删暂不自动跟随已 spawn 的 agent。
  *
@@ -36,7 +37,10 @@ public class AgentRuntime(
     public val subagentRegistry: SubagentRegistry? = null,
     public val hook: AgentHook? = null,
     public val modalityAdapter: ModalityAdapter? = null
-) {
-    /** 创建解析器：把 [AgentDefinition] 解析成单个 agent 的 [AgentScope]。 */
-    public fun resolver(): AgentResolver = AgentResolver(this)
-}
+)
+
+public fun AgentRuntime.resolve(
+    definition: AgentDefinition,
+    agentId: String,
+    memory: Memory
+): AgentScope = AgentResolver.resolve(this, definition, agentId, memory)
