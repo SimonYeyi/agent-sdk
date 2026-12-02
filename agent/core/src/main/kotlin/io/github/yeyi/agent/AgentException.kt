@@ -24,9 +24,14 @@ public sealed class AgentException(message: String, cause: Throwable? = null) :
     public class InvalidResponse(public val reason: String) :
         AgentException("Invalid LLM response: $reason")
 
-    /** 请求调用的工具未注册。 */
-    public class ToolNotFound(name: String, available: Iterable<String>) :
-        AgentException("Tool '$name' not found. Available: $available") {}
+    /**
+     * 请求调用的工具未注册。
+     *
+     * @param available 当前可用工具名；null 表示无法枚举（如 [io.github.yeyi.agent.tool.ToolRegistry.all]
+     *   抛错），此时消息里不输出候选清单。
+     */
+    public class ToolNotFound(name: String, available: Iterable<String>? = null) :
+        AgentException("Tool '$name' not found." + (available?.let { " Available: $it" } ?: ""))
 
     /** LLM context 超限。 */
     public class ContextOverflow(

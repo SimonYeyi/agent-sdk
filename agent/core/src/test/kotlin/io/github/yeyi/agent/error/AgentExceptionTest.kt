@@ -37,6 +37,13 @@ class AgentExceptionTest {
     }
 
     @Test
+    fun `ToolNotFound omits candidates when names are unavailable`() {
+        val ex = AgentException.ToolNotFound("foo")
+        assertTrue(ex.message!!.contains("foo"))
+        assertFalse(ex.message!!.contains("Available"))
+    }
+
+    @Test
     fun `ContextOverflow carries reason and optional cause`() {
         val cause = RuntimeException("original")
         val ex = AgentException.ContextOverflow("too many tokens", cause)
