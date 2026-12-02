@@ -163,6 +163,33 @@ class AgentResolverTest {
     }
 
     @Test
+    fun `resolve snapshots definition config so a cached scope can rebuild agents`() = runTest {
+        val runtime = AgentRuntime(
+            toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply { register(createTool("tool1")) }
+        )
+        val definition = createTestDefinition().copy(
+            instructions = "Be brief",
+            maxIterations = 7,
+            maxMemoryRounds = 9
+        )
+
+        val scope = runtime.resolver().resolveForTest(definition)
+
+        assertEquals("Test persona", scope.persona)
+        assertEquals("Be brief", scope.instructions)
+        assertEquals(7, scope.maxIterations)
+        assertEquals(9, scope.maxMemoryRounds)
+
+        // 缓存 scope 后可重复组装；注册表的私有副本不随定义或 runtime 变化
+        val first = scope.spawn()
+        val second = scope.spawn()
+        assertNotNull(first)
+        assertNotNull(second)
+        first.shutdown()
+        second.shutdown()
+    }
+
+    @Test
     fun `resolve with emptyList tools returns null for both`() = runTest {
         val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
             register(createTool("tool1"))
