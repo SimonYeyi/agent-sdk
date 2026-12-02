@@ -283,4 +283,44 @@ class BeastAssemblerHorseTest {
         val beast = assembler.assemble(Selection.Toolset("nonexistent"))
         assertTrue(beast is Ox, "expected Ox when toolset not found")
     }
+
+    @Test
+    fun bossInternalToolsAreFilteredFromBeastToolPool() {
+        // boss 与 worker 共用调用方工具池；boss 构建时会把编排工具写进池里
+        val pool = ToolRegistry().apply {
+            register(fakeTool("worker_tool"))
+            register(PublishTaskTool(BulletinBoard()) { emptyMap() })
+            register(CancelTaskTool(BulletinBoard()))
+        }
+        val skillReg = SkillRegistry().apply {
+            register(fakeSkill("analyzer", standalone = false, loadResult = "do it"))
+        }
+        val assembler = makeAssembler(toolRegistry = pool, skillRegistry = skillReg)
+
+        runBlocking {
+            // Horse：tools == null 分支组装时快照共享池
+            val (horseTools, _, _) = getHorseRegistries(assembler, Selection.Skill("analyzer"))
+            assertEquals(setOf("worker_tool"), horseTools!!.all().map { it.name }.toSet())
+
+            // 快照语义：组装后新增对已组装 beast 不可见，下一次组装才生效
+            pool.register(fakeTool("late_tool"))
+            assertTrue(horseTools.all().none { it.name == "late_tool" })
+            val (nextHorseTools, _, _) = getHorseRegistries(assembler, Selection.Skill("analyzer"))
+            assertTrue(nextHorseTools!!.all().any { it.name == "late_tool" })
+
+            // Ox：组装失败回退时同样过滤（skill 注册会额外注入框架工具，按标记断言即可）
+            val ox = assembler.assemble(Selection.Skill("missing")) as Ox
+            val oxTools = Ox::class.java.getDeclaredField("toolRegistry")
+                .apply { isAccessible = true }
+                .get(ox) as ToolRegistry
+            assertTrue(oxTools.all().any { it.name == "late_tool" })
+            assertTrue(oxTools.all().none { it is BossInternalTool })
+
+            // 共享池本身保留 boss 工具
+            assertEquals(
+                setOf("worker_tool", "publish_task", "cancel_task", "late_tool"),
+                pool.all().map { it.name }.toSet(),
+            )
+        }
+    }
 }
