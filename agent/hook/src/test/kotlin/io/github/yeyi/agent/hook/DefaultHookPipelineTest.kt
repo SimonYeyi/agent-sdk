@@ -116,35 +116,35 @@ class DefaultHookPipelineTest {
         arguments = JsonObject(mapOf("k" to JsonPrimitive("v")))
     )
 
-    // --- layer() ---
+    // --- copy() ---
 
     @Test
-    fun `overlay layer merges base hooks but keeps its registrations separate`() = runTest {
+    fun `copy isolates registrations from the source pipeline`() = runTest {
         val a = RecordingHook("a")
-        val base = DefaultHookPipeline(listOf(a))
-        val layer = base.layer()
+        val source = DefaultHookPipeline(listOf(a))
+        val copy = source.copy()
         val b = RecordingHook("b")
 
-        layer.register(b)
-        layer.beforeLlmCall(context(1), request)
+        copy.register(b)
+        copy.beforeLlmCall(context(1), request)
 
         assertEquals(listOf("a:beforeLlmCall(1)"), a.recordedEvents)
         assertEquals(listOf("b:beforeLlmCall(1)"), b.recordedEvents)
-        assertEquals(listOf("a"), base.getHooks().map { it.name })
-        assertEquals(listOf("a", "b"), layer.getHooks().map { it.name })
+        assertEquals(listOf("a"), source.getHooks().map { it.name })
+        assertEquals(listOf("a", "b"), copy.getHooks().map { it.name })
     }
 
     @Test
-    fun `overlay layer sees base hooks registered later`() = runTest {
-        val base = DefaultHookPipeline()
-        val layer = base.layer()
+    fun `copy does not see hooks registered on the source later`() = runTest {
+        val source = DefaultHookPipeline()
+        val copy = source.copy()
         val late = RecordingHook("late")
 
-        base.register(late)
-        layer.beforeLlmCall(context(1), request)
+        source.register(late)
+        copy.beforeLlmCall(context(1), request)
 
-        assertEquals(listOf("late:beforeLlmCall(1)"), late.recordedEvents)
-        assertEquals(listOf("late"), layer.getHooks().map { it.name })
+        assertEquals(emptyList(), late.recordedEvents)
+        assertEquals(emptyList(), copy.getHooks())
     }
 
     // --- Fan-out: void callbacks ---

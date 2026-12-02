@@ -8,8 +8,8 @@ import kotlinx.serialization.json.JsonElement
 /**
  * 工具注册表：Agent 运行时“有哪些工具、怎么执行”的唯一来源。
  *
- * 运行时只依赖本接口，因此实现可以是默认的可变表，也可以是多张表的只读组合
- * （见 [CompositeToolRegistry]）。默认实现由 [ToolRegistry] 工厂函数构造。
+ * 运行时只依赖本接口，默认实现由 [ToolRegistry] 工厂函数构造。实现方可自定义（如只读表），
+ * 也可以基于 [copy] 复制出独立实例交给不同 agent。
  *
  * 实现方负责保证并发读安全：运行时会每轮请求重新读取 [all] 与 [getOrNull]，
  * 注册内容可以在运行期被外部修改。
@@ -52,6 +52,18 @@ public interface ToolRegistry {
 
 /** 构造默认实现：可注册、插入顺序稳定的内存表。 */
 public fun ToolRegistry(): ToolRegistry = DefaultToolRegistry()
+
+/**
+ * 复制成一张独立的默认表。
+ *
+ * 容器独立、[Tool] 实例按引用共享：之后向任一表的增删互不影响。
+ * 把共享注册表交给某个 agent 时，先 [copy] 再传入即可把写入隔离在该 agent 内；
+ * 反之直接传共享实例，则插件/调用方的写入对共享方可见 —— 由调用方决定。
+ */
+public fun ToolRegistry.copy(): ToolRegistry {
+    val source = all()
+    return DefaultToolRegistry().apply { register(source) }
+}
 
 /**
  * Centralized store for the tools an [io.github.yeyi.agent.Agent] can invoke.
@@ -106,60 +118,4 @@ private class DefaultToolRegistry : ToolRegistry {
             ToolExecutionResult.error("$message ${t.message}")
         }
     }
-}
-
-/**
- * 依次读取多个注册表，同名工具视为冲突：不同实例重名时抛 [ToolDuplicateException]
- * （与单表注册的行为一致），同一实例重复出现则合并。
- *
- * 初始化时先放入一张内部可写表，后续只能追加外部表（见 [append]）：写入永远落在第一项，
- * 读取按列表顺序进行。不缓存任何结果，各表在运行期新增/删除工具会自动反映到下一次读取。
- *
- * 重名冲突只在合并读取（[all]）时查：菜单每轮都经 [all] 生成，冲突在请求发出前就会抛；
- * 本类的 [getOrNull] / [dispatch] 只做顺序解析，不重复校验，避免热路径上多一次全表合并。
- */
-internal class CompositeToolRegistry : ToolRegistry {
-    /** 第一项是内部可写表，其余是追加的外部表。 */
-    private val registries: MutableList<ToolRegistry> = mutableListOf(ToolRegistry())
-
-    /** 追加一个外部注册表；已有表的优先级顺序不变。 */
-    internal fun append(registry: ToolRegistry) {
-        registries += registry
-    }
-
-    override fun register(tool: Tool) {
-        registries.first().register(tool)
-    }
-
-    override fun register(tools: Iterable<Tool>) {
-        registries.first().register(tools)
-    }
-
-    override fun all(): List<Tool> = ToolRegistry().apply {
-        // 复用一个临时表来合并：插入顺序、同实例幂等、不同实例重名抛异常都由它保证
-        this@CompositeToolRegistry.registries.forEach { register(it.all()) }
-    }.all()
-
-    override fun get(name: String): Tool =
-        getOrNull(name) ?: throw AgentException.ToolNotFound(name, names())
-
-    /**
-     * 按名称解析；不做重名校验（由 [all] 在每轮菜单构建时兜住），冲突状态下返回靠前的表。
-     */
-    override fun getOrNull(name: String): Tool? =
-        registries.firstNotNullOfOrNull { it.getOrNull(name) }
-
-    override suspend fun dispatch(
-        name: String,
-        arguments: JsonElement,
-        context: ToolExecutionContext
-    ): ToolExecutionResult {
-        val owner = registries.firstOrNull { it.getOrNull(name) != null }
-            ?: return ToolExecutionResult.error(AgentException.ToolNotFound(name, names()).message.orEmpty())
-        return owner.dispatch(name, arguments, context)
-    }
-
-    /** 各表工具名的并集（保持顺序、去重）；只用于错误消息，不复用 [all] 以免顺带触发重名查重。 */
-    private fun names(): List<String> =
-        registries.flatMap { registry -> registry.all().map(Tool::name) }.distinct()
 }

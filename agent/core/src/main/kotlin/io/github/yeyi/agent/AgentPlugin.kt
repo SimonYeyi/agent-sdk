@@ -73,8 +73,8 @@ public interface AgentPluginContext {
      * (context.hookPipeline as? HookPipeline)?.register(myHook)
      * ```
      * 宿主没配 pipeline（默认空实现）时强转失败，插件需自行降级，不要假设成功。
-     * 注册落在本 agent 的叠加层：宿主传入的 hook 若实现 [AgentHook.Layerable]（hook 模块的默认流水线即是），
-     * 构建时自动派生该层，不会写回共享实例。
+     * 注册直接落在传入的 hook 实例上：宿主传入的若是 `HookPipeline`，插件注册对它可见；
+     * 若该实例被多个 agent 共享，注册会互相可见 —— 需要 agent 级隔离时由配置方传入 `copy()` 副本。
      *
      * 取值的时点：插件在 [AgentBuilder.build] 内 install，此时宿主的 [AgentBuilder.hook]
      * 已执行完毕，读到的一定是最终值；宿主没设置时才是默认空实现。

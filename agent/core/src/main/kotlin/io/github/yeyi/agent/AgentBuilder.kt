@@ -6,7 +6,6 @@ import io.github.yeyi.agent.memory.MediaArchivable
 import io.github.yeyi.agent.memory.Memory
 import io.github.yeyi.agent.modality.DefaultModalityAdapter
 import io.github.yeyi.agent.modality.ModalityAdapter
-import io.github.yeyi.agent.tool.CompositeToolRegistry
 import io.github.yeyi.agent.tool.Tool
 import io.github.yeyi.agent.tool.ToolRegistry
 import java.util.UUID
@@ -20,16 +19,17 @@ import java.util.UUID
  *
  * 只负责组装 agent 的核心要素：LLM provider、工具、记忆与 ReAct 循环参数。
  *
- * [AgentHook] 是开放式扩展点：builder 只做“接入”。若传入的 hook 实现 [AgentHook.Layerable]，
- * [build] 会自动派生叠加层，插件注册不会写回宿主实例，调用方无需关心层级；
- * 分层与组合的实现归 `agent/hook` 模块的 HookPipeline。
+ * [AgentHook] 是开放式扩展点：builder 只做“接入”，传入实例被直接使用。
+ * 插件通过 [AgentPluginContext.hookPipeline] 注册的 hook 会写入该实例；
+ * 若该实例被多个 agent 共享，插件注册会互相可见 —— 需要隔离时由配置方传入独立实例
+ * （`agent/hook` 模块的流水线提供 `copy()`）。
  *
  * ## Validation
  *
  * - [llmProvider] must be set before calling [build]; otherwise [IllegalArgumentException] is thrown.
  * - Registering two tools with the same name throws [io.github.yeyi.agent.tool.ToolDuplicateException]
- *   at registration time; [build] additionally validates the merged tables (builder-local plus
- *   [tools]-appended registries), so a conflicting name fails at build instead of during a run.
+ *   at registration time (including when [tools] adopts an external registry whose contents
+ *   conflict with builder-local tools).
  *
  * Plugins are NOT built in here: that concept is a higher-level composition (see
  * [plugin] for the plugin extension point). The core builder only deals with persona, tools, memory, hook, and the LLM provider.
@@ -44,7 +44,7 @@ public class AgentBuilder {
     private var modalityAdapter: ModalityAdapter? = null
     private var hook: AgentHook = NoOpAgentHook
 
-    private val toolRegistry: CompositeToolRegistry = CompositeToolRegistry()
+    private var toolRegistry: ToolRegistry = ToolRegistry()
     private val plugins = mutableMapOf<String, AgentPlugin<*>>()
 
     /** 设置 agent 身份标识（默认不配置，构建时自动生成实例唯一 UUID） */
@@ -93,9 +93,9 @@ public class AgentBuilder {
     /**
      * @param hook 挂单个 hook，或挂一个已组合好的 hook 树。
      *
-     * 若它是 [AgentHook.Layerable] 的实现，[build] 会自动派生叠加层。
-     * 插件通过 [AgentPluginContext.hookPipeline] 注册的 hook 落在该层，不会写回传入实例；
-     * 传入实例后续增删对下一轮事件可见。
+     * 按引用直接使用：插件通过 [AgentPluginContext.hookPipeline] 注册的 hook 写入该实例，
+     * 之后对它的增删在下一轮事件中可见。若它被多个 agent 共享，写入会互相可见 ——
+     * 需要 agent 级隔离时传入独立实例（`agent/hook` 模块的流水线提供 `copy()`）。
      */
     public fun hook(hook: AgentHook) {
         this.hook = hook
@@ -112,14 +112,16 @@ public class AgentBuilder {
     }
 
     /**
-     * 追加一个工具注册表，只读参与读取与执行路由。
+     * 接管一个工具注册表：当前已注册的工具先并入 [registry]，随后本 builder 的
+     * [tool] / [tools] 与插件注册都直接写入它。
      *
-     * 每次请求实时读取，因此后续增删对已构建的 agent 可见；
-     * [tool] / [tools] 与插件注册始终写入 builder 自己的表，不会落到传入的 [registry] 上。
-     * 与本地工具重名时，[build] 会抛出 [io.github.yeyi.agent.tool.ToolDuplicateException]。
+     * 因此构建后向该表增删工具，下一轮请求即可见。接管意味着写入会出现在传入实例上：
+     * 若它被多个 agent 共享，需要隔离时由配置方传入 `ToolRegistry.copy()` 出的副本。
+     * 与已注册工具重名时立即抛 [io.github.yeyi.agent.tool.ToolDuplicateException]。
      */
     public fun tools(registry: ToolRegistry) {
-        toolRegistry.append(registry)
+        registry.register(toolRegistry.all())
+        toolRegistry = registry
     }
 
     /**
@@ -155,7 +157,7 @@ public class AgentBuilder {
     /** 按 id 反查已注册插件（泛型能力，不感知具体插件）。 */
     public fun findPlugin(id: String): AgentPlugin<*>? = plugins[id]
 
-    private fun installPlugins(hook: AgentHook) {
+    private fun installPlugins() {
         val pluginContext = object : AgentPluginContext {
             override val hookPipeline: AgentHook get() = hook
             override fun registerTool(tool: Tool) = toolRegistry.register(tool)
@@ -176,16 +178,14 @@ public class AgentBuilder {
      * Terminal operation: snapshots the current builder state and returns a fresh [OmniAgent].
      *
      * Re-calling `build()` on the same builder produces two agents that **share** the same
-     * tool registry, persona, and host hook (they are handed over by reference), so a later
-     * `tool(...)` / `tools(registry)` or persona mutation on that state is visible to every agent
-     * already built. Plugin tool registrations go to the builder's own table instead of the
-     * injected registry, while plugin hook registrations go to the per-build overlay layer when the
-     * hook implements [AgentHook.Layerable]. Plugin instructions are written into the shared persona — use
-     * a dedicated persona instance per agent if their instructions must not mix.
-     * Plugins are installed on every `build()`, so a plugin registering a fresh tool instance
-     * fails the second build with [AgentPlugin.InstallException] (cause:
-     * [io.github.yeyi.agent.tool.ToolDuplicateException]) — one builder is meant to be built once;
-     * use a fresh builder for an independent agent.
+     * tool registry, persona, and hook (they are handed over by reference). Plugin tool and hook
+     * registrations therefore land on those shared instances and are visible to every agent using
+     * them; pass a dedicated registry / pipeline (or `copy()`) if isolation is required.
+     * Plugin instructions are written into the shared persona — use a dedicated persona instance
+     * per agent if their instructions must not mix. Plugins are installed on every `build()`, so a
+     * plugin registering a fresh tool instance fails the second build with
+     * [AgentPlugin.InstallException] (cause: [io.github.yeyi.agent.tool.ToolDuplicateException]) —
+     * one builder is meant to be built once; use a fresh builder for an independent agent.
      *
      * @throws IllegalArgumentException if [llmProvider] has not been set.
      */
@@ -193,13 +193,8 @@ public class AgentBuilder {
         val provider = requireNotNull(llmProvider) { "llmProvider must be set" }
         val modalityAdapter = modalityAdapter
             ?: DefaultModalityAdapter((memory as? MediaArchivable)?.mediaArchive)
-        val hook = (hook as? AgentHook.Layerable)?.layer() ?: hook
 
-        installPlugins(hook)
-
-        // 构建期合并一次：跨来源（本地表 / tools(registry) / 插件注册）的重名在此即失败，
-        // 而不是拖到运行后首次 buildRequest 才抛
-        toolRegistry.all()
+        installPlugins()
 
         return ReActAgent(
             id = id ?: UUID.randomUUID().toString(),
