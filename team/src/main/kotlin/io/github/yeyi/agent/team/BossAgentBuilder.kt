@@ -88,7 +88,7 @@ public class BossAgentBuilder internal constructor() {
     }
 
     /**
-     * 注册直接可用的工具 — 作为只读来源并入 innerAgent 的工具来源链.
+     * 注册 boss 可直接调用的工具池 — 由 innerAgent 接管，与 boss 同步链路的工具同表.
      * LLM 可见可调, 走 boss 同步路径, 无 beast 派发开销.
      *
      * 工具表按引用交给 innerAgent 接管：构建后向它注册的新工具在下一轮请求即可见；

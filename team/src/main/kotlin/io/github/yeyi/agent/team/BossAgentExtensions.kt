@@ -10,8 +10,9 @@ import io.github.yeyi.agent.memory.Memory
 /**
  * 快捷方法：解析出本定义的 [AgentScope] 并立即组装 BossAgent。
  *
- * 如需让插件/调用方的动态注册跨多次构建保留，请缓存
- * `runtime.resolve(...)` 得到的 scope，再调用 [AgentScope.spawnBoss]。
+ * 缓存 `runtime.resolve(...)` 得到的 scope，是为了在 boss 运行期间继续调整运行时组件
+ * （如向 `toolRegistry` 动态注册工具），改动下一轮请求即可见；需要另一个 boss 时重新
+ * resolve，不要复用同一 scope 再次 [AgentScope.spawnBoss]。
  *
  * @param agentId agent 身份标识，典型取值为会话唯一标识（session.uniqueKey），唯一性由调用方保证。
  * @param memory 会话记忆，本次 spawn 产出的 boss 独占
@@ -28,9 +29,11 @@ public fun AgentDefinition.spawnBoss(agentId: String, memory: Memory, runtime: A
  * BossAgent 的角色由框架收敛（[BossAgentBuilder] 保留 [AgentPersona.role]），因此 scope 的
  * [AgentScope.persona] 必须为空；外部增强请配置定义的 instructions。
  *
- * 可重复调用：scope 是单 agent 的完整快照，注册表容器为私有副本、元素按引用共享。
- * 先缓存 scope、再在需要时调用本方法，注册表上的私有修改（插件安装、调用方动态注册）
- * 即可在重建的 boss 上继续生效。
+ * 注册表按引用交给 boss（builder 接管，不复制），因此组装之后向注册表增删条目，
+ * 下一轮请求即可见 —— 这是缓存 scope 的用途：持有运行时组件以动态调整，而不是反复重建。
+ *
+ * 组装一次：boss 专属工具与插件安装都在本方法内完成，重复调用会因同名工具冲突失败；
+ * 需要新 boss 时请重新 resolve。
  */
 public fun AgentScope.spawnBoss(): BossAgent {
     // 显式契约：boss 角色由框架定义，外部 persona 无落点，配置即违约 fail-fast。

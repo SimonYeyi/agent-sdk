@@ -27,9 +27,12 @@ import io.github.yeyi.agent.toolset.toolsets
  *
  * 只读；同一 [AgentRuntime] 解析出的不同 scope 相互独立（注册表为各自副本，元素按引用共享）。
  *
- * **可缓存**：scope 是单 agent 的完整快照。按 session 缓存后，对注册表的私有修改
- * （插件安装、调用方动态注册）会通过 [spawn] 在后续重建的 agent 上继续生效；
+ * **可缓存**：缓存 scope 的目的在于**持有运行时组件以便动态调整**——按 session 留存后，
+ * 仍可向 [toolRegistry] 等注册表增删条目，改动在 agent 的下一轮请求即可见，无需重建 agent。
  * 定义后续变化不影响已解析的 scope。
+ *
+ * scope 只应 [spawn] 一次：插件安装与 agent 专属工具生成都在组装时完成，重复组装会因
+ * 同名工具冲突失败；需要另一个 agent 时重新 resolve 出新的 scope。
  *
  * **注意**：这里的 scope 指依赖注入的作用域，与协程
  * [kotlinx.coroutines.CoroutineScope] 无关。
@@ -71,9 +74,12 @@ public class AgentScope(
 /**
  * 用本 scope 的组件组装一个可运行的 agent。
  *
- * 可重复调用：scope 是单 agent 的完整快照，注册表容器为私有副本、元素按引用共享。
- * 先缓存 scope、再在需要时调用本方法，注册表上的私有修改（插件安装、调用方动态注册）
- * 即可在重建的 agent 上继续生效。
+ * 注册表按引用交给 agent（builder 接管，不复制），因此组装之后向 [toolRegistry] 等注册表
+ * 增删条目，下一轮请求即可见 —— 这是缓存 scope 的用途：持有运行时组件以动态调整，
+ * 而不是反复重建。
+ *
+ * 组装一次：插件安装与 agent 专属工具生成都在本方法内完成，重复调用会因同名工具冲突
+ * 失败；需要新 agent 时请重新 resolve。
  */
 public fun AgentScope.spawn(): SpawnedAgent {
     val scope = this
@@ -109,8 +115,9 @@ public fun AgentScope.spawn(): SpawnedAgent {
  * 幂等性由 delegate.shutdown()（scope.cancel 幂等）与 [McpRegistry.unregisterAll]
  * （一次性守卫）共同保证。
  *
- * 同一个缓存 scope 可反复 [spawn] 出多个实例；它们共享同一份 MCP 注册表，
- * 因此 [shutdown] 会回收整个 scope 的 MCP 资源，应按 scope（会话）维度调用。
+ * 一个 scope 只应 [spawn] 一次（重复组装会因同名工具冲突失败），多个 agent 各自 resolve。
+ * [shutdown] 回收本次组装持有的 MCP 资源（含 scope 内的 MCP 注册表），关闭后需重新解析
+ * 才能继续使用。
  *
  * [cancel] 是可恢复的中断：只打断当前回合，SpawnedAgent 本身仍可继续使用；
  * 在途回合以 [AgentEvent.Canceled] 收尾——收集方按事件分支判断，不再 catch 取消异常。
