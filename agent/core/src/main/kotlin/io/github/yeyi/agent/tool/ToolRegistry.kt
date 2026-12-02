@@ -41,10 +41,22 @@ public interface ToolRegistry {
     /**
      * 根据名称获取工具，找不到则抛出 [AgentException.ToolNotFound]。
      *
-     * 默认实现委托 [getOrNull]，失败时以 [all] 的名称作为候选。
+     * 默认实现委托 [getOrNull]，失败时以 [all] 的名称作为候选。候选只是诊断信息：
+     * [all] 由实现方提供，可能抛任何异常（如组合表的同名冲突），此时异常里不带候选
+     * 并记一条 warn —— 查找结论始终是 not found。仅 [CancellationException] 原样重抛。
      */
-    public fun get(name: String): Tool =
-        getOrNull(name) ?: throw AgentException.ToolNotFound(name, all().map { it.name })
+    public fun get(name: String): Tool {
+        getOrNull(name)?.let { return it }
+        val available = try {
+            all().map { it.name }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.warn("Failed to list tool names for ToolNotFound('$name')", e)
+            null
+        }
+        throw AgentException.ToolNotFound(name, available)
+    }
 
     /** 根据名称获取工具，找不到返回 null —— 供能力探测（如 `is FinalizableTool`）等非抛错场景使用。 */
     public fun getOrNull(name: String): Tool?
