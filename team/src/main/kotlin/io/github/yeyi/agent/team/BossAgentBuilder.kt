@@ -92,8 +92,13 @@ public class BossAgentBuilder internal constructor() {
      * LLM 可见可调, 走 boss 同步路径, 无 beast 派发开销.
      *
      * 工具表按引用交给 innerAgent 接管：构建后向它注册的新工具在下一轮请求即可见；
-     * boss 自身的工具（发布/取消任务）也会写入该表。跨多个 boss 共享同一实例时写入共享，
-     * 需要隔离时传入 `ToolRegistry.copy()` 出的副本。
+     * boss 自身的工具（发布/取消任务）也会写入该表。因此同一实例只能供一个 boss 使用 ——
+     * 再建第二个 boss 会因 publish_task / cancel_task 重名抛 ToolDuplicateException；
+     * 需要多个 boss 时各自传入 `ToolRegistry.copy()` 出的副本。
+     *
+     * 写入该表的 boss 专属编排工具会被标记为内部工具，boss 派生 beast 的组装会复制该表
+     * 并剔除它们，因此发布/取消任务不会渗透到 beast。该过滤只覆盖 BeastAssembler 这条路径，
+     * 其他直接使用该表的消费者仍能看到它们，需要时自行 copy 并排除。
      *
      * **注意**: 注册的工具由 boss LLM 直接控制 (同步阻塞当前 run), 必须确保
      * 工具执行耗时足够短, 否则会阻塞 boss 的 ReAct 循环.

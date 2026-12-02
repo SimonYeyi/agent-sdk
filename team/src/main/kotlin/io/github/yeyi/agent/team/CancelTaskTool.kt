@@ -11,7 +11,7 @@ import kotlinx.serialization.json.jsonPrimitive
 
 internal class CancelTaskTool(
     private val bulletinBoard: BulletinBoard,
-) : Tool, FinalizableTool {
+) : Tool, FinalizableTool, BossInternalTool {
     override val name: String = "cancel_task"
     override val description: String = """
         Cancels a running task. Cancellation propagates to all tasks that depends_on it

@@ -27,6 +27,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 // ===== Types =====
 
+/**
+ * boss 专属编排工具标记。
+ *
+ * 这类工具会随 boss 一起写进调用方传入的工具池，但只应供 boss LLM 使用；
+ * [BeastAssembler] 复制该池给 worker 时会剔除它们，避免 publish_task / cancel_task 渗透到 beast。
+ */
+internal interface BossInternalTool
+
 private enum class BossState { WAITING, RUNNING }
 
 /**

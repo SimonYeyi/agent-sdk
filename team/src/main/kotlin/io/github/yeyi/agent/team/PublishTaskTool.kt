@@ -21,7 +21,7 @@ internal class PublishTaskTool(
     private val bulletinBoard: BulletinBoard,
     // 能力清单的 supplier：每次读取 description 时现算，注册新能力后无需重建工具。
     private val capabilities: () -> Map<String, List<NamedCapability>>,
-) : Tool, FinalizableTool {
+) : Tool, FinalizableTool, BossInternalTool {
 
     override val name: String = "publish_task"
 

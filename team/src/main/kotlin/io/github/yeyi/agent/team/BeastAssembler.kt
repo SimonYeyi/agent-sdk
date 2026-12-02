@@ -6,7 +6,6 @@ import io.github.yeyi.agent.skill.SkillRegistry
 import io.github.yeyi.agent.subagent.SubagentRegistry
 import io.github.yeyi.agent.tool.Tool
 import io.github.yeyi.agent.tool.ToolRegistry
-import io.github.yeyi.agent.tool.copy
 import io.github.yeyi.agent.tool.lazy_loading.LazyToolRegistry
 import io.github.yeyi.agent.toolset.ToolsetRegistry
 
@@ -74,7 +73,7 @@ internal class BeastAssembler(
         val toolsetRegistry: ToolsetRegistry?
         // tools == null 表示无法预处理工具
         if (tools == null) {
-            toolRegistry = this.toolRegistry?.copy()
+            toolRegistry = this.toolRegistry?.beast()
             lazyToolRegistry = this.lazyToolRegistry
             toolsetRegistry = this.toolsetRegistry
         } else {
@@ -97,7 +96,7 @@ internal class BeastAssembler(
     private fun buildOx(): Ox = Ox(
         llmProvider = llmProvider,
         persona = basePersona,
-        toolRegistry = toolRegistry?.copy(),
+        toolRegistry = toolRegistry?.beast(),
         lazyToolRegistry = lazyToolRegistry,
         toolsetRegistry = toolsetRegistry,
         skillRegistry = skillRegistry,
@@ -105,4 +104,18 @@ internal class BeastAssembler(
         maxIterations = maxIterations,
         maxRounds = maxRounds,
     )
+
+    /**
+     * 复制共享工具池给 worker，并剔除 boss 专属编排工具（[BossInternalTool]）。
+     *
+     * boss 与 worker 共用调用方的工具池，boss 构建时会把 publish_task / cancel_task
+     * 写进该池；worker 只应看到普通工具。worker 几乎一次性，组装时快照即可 ——
+     * 之后共享池的增删对下一次组装生效，原池不受影响。
+     */
+    private fun ToolRegistry?.beast(): ToolRegistry? {
+        val pool = this ?: return null
+        return ToolRegistry().apply {
+            register(pool.all().filterNot { it is BossInternalTool })
+        }
+    }
 }
