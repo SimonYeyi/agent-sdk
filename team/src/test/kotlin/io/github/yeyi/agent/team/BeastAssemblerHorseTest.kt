@@ -285,13 +285,10 @@ class BeastAssemblerHorseTest {
     }
 
     @Test
-    fun bossInternalToolsAreFilteredFromBeastToolPool() {
-        // boss 与 worker 共用调用方工具池；boss 构建时会把编排工具写进池里
-        val pool = ToolRegistry().apply {
-            register(fakeTool("worker_tool"))
-            register(PublishTaskTool(BulletinBoard()) { emptyMap() })
-            register(CancelTaskTool(BulletinBoard()))
-        }
+    fun beastToolPoolIsASnapshotOfTheSharedRegistry() {
+        // worker 拿到的就是调用方交给 boss 的共享池副本：boss 编排工具在 boss 的本地层，
+        // 从不写进该池，因此这里不需要任何剔除逻辑
+        val pool = ToolRegistry().apply { register(fakeTool("worker_tool")) }
         val skillReg = SkillRegistry().apply {
             register(fakeSkill("analyzer", standalone = false, loadResult = "do it"))
         }
@@ -308,19 +305,15 @@ class BeastAssemblerHorseTest {
             val (nextHorseTools, _, _) = getHorseRegistries(assembler, Selection.Skill("analyzer"))
             assertTrue(nextHorseTools!!.all().any { it.name == "late_tool" })
 
-            // Ox：组装失败回退时同样过滤（skill 注册会额外注入框架工具，按标记断言即可）
+            // Ox：组装失败回退时同样拿到共享池快照
             val ox = assembler.assemble(Selection.Skill("missing")) as Ox
             val oxTools = Ox::class.java.getDeclaredField("toolRegistry")
                 .apply { isAccessible = true }
                 .get(ox) as ToolRegistry
             assertTrue(oxTools.all().any { it.name == "late_tool" })
-            assertTrue(oxTools.all().none { it is BossInternalTool })
 
-            // 共享池本身保留 boss 工具
-            assertEquals(
-                setOf("worker_tool", "publish_task", "cancel_task", "late_tool"),
-                pool.all().map { it.name }.toSet(),
-            )
+            // 共享池不被 beast 组装写入
+            assertEquals(setOf("worker_tool", "late_tool"), pool.all().map { it.name }.toSet())
         }
     }
 }
