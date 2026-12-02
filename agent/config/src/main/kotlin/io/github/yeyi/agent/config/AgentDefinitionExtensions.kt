@@ -18,9 +18,8 @@ import io.github.yeyi.agent.toolset.toolsets
  *
  * @param agentId agent 身份标识，典型取值为会话唯一标识（session.uniqueKey），唯一性由调用方保证。
  * @param memory 会话记忆，本次 spawn 产出的 agent 独占
- * @param runtime 运行时上下文，只含可复用的运行时组件；其注册表按引用交给 agent，
- * 插件与调用方的后续写入都作用于同一实例。跨 spawn 复用同一份 runtime 即共享写入，
- * 需要隔离时为每个 agent 传入注册表的 `copy()`。
+ * @param runtime 运行时上下文，只含可复用的运行时组件；解析时各注册表会复制给本 agent，
+ * runtime 的后续增删暂不影响已 spawn 的 agent
  * @return [SpawnedAgent]，可通过 [Shutdownable.shutdown] 永久关闭并回收资源
  */
 public fun AgentDefinition.spawn(agentId: String, memory: Memory, runtime: AgentRuntime): SpawnedAgent {

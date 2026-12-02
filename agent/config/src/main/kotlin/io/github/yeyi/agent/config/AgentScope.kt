@@ -15,7 +15,7 @@ import io.github.yeyi.agent.toolset.ToolsetRegistry
  * 单个 agent 的实例作用域：由 [AgentResolver] 解析出的运行时组件，加上本次 spawn 的
  * 身份（[agentId]）与会话记忆（[memory]）。
  *
- * 只读；同一 [AgentRuntime] 解析出的不同 scope 互不影响（各注册表按引用共享）。
+ * 只读；同一 [AgentRuntime] 解析出的不同 scope 相互独立（注册表为各自副本，元素按引用共享）。
  *
  * **注意**：这里的 scope 指依赖注入的作用域，与协程
  * [kotlinx.coroutines.CoroutineScope] 无关。

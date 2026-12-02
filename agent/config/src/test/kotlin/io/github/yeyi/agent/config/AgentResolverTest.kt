@@ -41,8 +41,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
-import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class AgentResolverTest {
@@ -138,7 +138,7 @@ class AgentResolverTest {
     }
 
     @Test
-    fun `resolve with null tools reuses scope registries so later registrations stay visible`() = runTest {
+    fun `resolve with null tools copies runtime registries for the agent scope`() = runTest {
         val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
             register(createTool("tool1"))
         }
@@ -152,12 +152,14 @@ class AgentResolverTest {
 
         val info = runtime.resolver().resolveForTest(createTestDefinition(tools = null))
 
-        // 全量分支必须复用 scope 的表，而不是拷贝：拷贝会让后续注册永远不可见
-        assertSame(toolRegistry, info.toolRegistry)
-        assertSame(lazyToolRegistry, info.lazyToolRegistry)
+        // 全量分支拷贝给 scope：插件与调用方的写入不落到 runtime 共享表
+        assertNotSame(toolRegistry, info.toolRegistry)
+        assertNotSame(lazyToolRegistry, info.lazyToolRegistry)
+        assertEquals(setOf("tool1"), info.toolRegistry!!.all().map { it.name }.toSet())
+        assertEquals(setOf("lazy1"), info.lazyToolRegistry!!.all().map { it.name }.toSet())
 
         toolRegistry.register(createTool("tool2"))
-        assertEquals(setOf("tool1", "tool2"), info.toolRegistry!!.all().map { it.name }.toSet())
+        assertEquals(setOf("tool1"), info.toolRegistry!!.all().map { it.name }.toSet())
     }
 
     @Test
@@ -219,7 +221,7 @@ class AgentResolverTest {
     }
 
     @Test
-    fun `resolve with null toolsets reuses scope registry so later registrations stay visible`() = runTest {
+    fun `resolve with null toolsets copies runtime registry for the agent scope`() = runTest {
         val toolsetRegistry = io.github.yeyi.agent.toolset.ToolsetRegistry().apply {
             register(io.github.yeyi.agent.toolset.Toolset("weather", "weather-desc"))
         }
@@ -227,9 +229,9 @@ class AgentResolverTest {
 
         val info = runtime.resolver().resolveForTest(createTestDefinition(toolsets = null))
 
-        assertSame(toolsetRegistry, info.toolsetRegistry)
+        assertNotSame(toolsetRegistry, info.toolsetRegistry)
         toolsetRegistry.register(io.github.yeyi.agent.toolset.Toolset("news", "news-desc"))
-        assertEquals(setOf("weather", "news"), info.toolsetRegistry!!.all().map { it.name }.toSet())
+        assertEquals(setOf("weather"), info.toolsetRegistry!!.all().map { it.name }.toSet())
     }
 
     @Test
@@ -291,7 +293,7 @@ class AgentResolverTest {
     }
 
     @Test
-    fun `resolve with null skills reuses scope registry so later registrations stay visible`() = runTest {
+    fun `resolve with null skills copies runtime registry for the agent scope`() = runTest {
         val skillRegistry = io.github.yeyi.agent.skill.SkillRegistry().apply {
             register(createSkill("skill1"))
         }
@@ -299,9 +301,9 @@ class AgentResolverTest {
 
         val info = runtime.resolver().resolveForTest(createTestDefinition(skills = null))
 
-        assertSame(skillRegistry, info.skillRegistry)
+        assertNotSame(skillRegistry, info.skillRegistry)
         skillRegistry.register(createSkill("skill2"))
-        assertEquals(setOf("skill1", "skill2"), info.skillRegistry!!.all().map { it.name }.toSet())
+        assertEquals(setOf("skill1"), info.skillRegistry!!.all().map { it.name }.toSet())
     }
 
     @Test
@@ -332,7 +334,7 @@ class AgentResolverTest {
     }
 
     @Test
-    fun `resolve with null subagents reuses scope registry so later registrations stay visible`() = runTest {
+    fun `resolve with null subagents copies runtime registry for the agent scope`() = runTest {
         val subagentRegistry = io.github.yeyi.agent.subagent.SubagentRegistry().apply {
             register(createSubagent("subagent1"))
         }
@@ -340,9 +342,9 @@ class AgentResolverTest {
 
         val info = runtime.resolver().resolveForTest(createTestDefinition(subagents = null))
 
-        assertSame(subagentRegistry, info.subagentRegistry)
+        assertNotSame(subagentRegistry, info.subagentRegistry)
         subagentRegistry.register(createSubagent("subagent2"))
-        assertEquals(setOf("subagent1", "subagent2"), info.subagentRegistry!!.all().map { it.name }.toSet())
+        assertEquals(setOf("subagent1"), info.subagentRegistry!!.all().map { it.name }.toSet())
     }
 
     @Test
