@@ -83,8 +83,9 @@ public data class AgentDefinition(
 /**
  * 快捷方法：解析出本定义的 [AgentScope] 并立即组装 agent。
  *
- * 如需让插件/调用方的动态注册跨多次构建保留，请缓存
- * `runtime.resolve(...)` 得到的 scope，再调用 [AgentScope.spawn]。
+ * 缓存 `runtime.resolve(...)` 得到的 scope，是为了在 agent 运行期间继续调整运行时组件
+ * （如向 `toolRegistry` 动态注册工具），改动下一轮请求即可见；需要另一个 agent 时重新
+ * resolve，不要复用同一 scope 再次 [AgentScope.spawn]。
  *
  * @param agentId agent 身份标识，典型取值为会话唯一标识（session.uniqueKey），唯一性由调用方保证。
  * @param memory 会话记忆，本次 spawn 产出的 agent 独占

@@ -62,7 +62,7 @@ class SessionRestoreIntegrationTest {
     )
 
     @Test
-    fun `session 恢复闭环：name 引用经 registry 与 scope 可重复重建 agent`() = runTest {
+    fun `session 恢复闭环：name 引用经 registry 可重复解析并组装 agent`() = runTest {
         val registry = AgentRegistry().apply { register(createDefinition(tools = listOf("greet"))) }
         val toolRegistry = ToolRegistry().apply { register(createTool("greet")) }
         val manager = SessionManager(tempDir)
