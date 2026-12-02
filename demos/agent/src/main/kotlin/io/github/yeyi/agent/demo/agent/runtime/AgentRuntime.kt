@@ -26,6 +26,7 @@ import io.github.yeyi.agent.genui.adapter.default.DefaultRenderAdapter
 import io.github.yeyi.agent.genui.adapter.default.registerDefaultComponents
 import io.github.yeyi.agent.genui.tool.GenUiTool
 import io.github.yeyi.agent.hook.HookPipeline
+import io.github.yeyi.agent.hook.copy
 import io.github.yeyi.agent.llm.LlmProvider
 import io.github.yeyi.agent.mcp.ClientInfo
 import io.github.yeyi.agent.mcp.McpRegistry
@@ -39,6 +40,7 @@ import io.github.yeyi.agent.skill.skills
 import io.github.yeyi.agent.subagent.SubagentRegistry
 import io.github.yeyi.agent.subagent.subagents
 import io.github.yeyi.agent.tool.ToolRegistry
+import io.github.yeyi.agent.tool.copy
 import io.github.yeyi.agent.tool.lazy_loading.LazyTool
 import io.github.yeyi.agent.tool.lazy_loading.LazyToolRegistry
 import io.github.yeyi.agent.tool.lazy_loading.lazyTools
@@ -154,13 +156,11 @@ object AgentRuntime {
             persona(AgentPersona(role = "你是一个全能助手。"))
             memory(memory)
             llmProvider(provider)
-            // 全局工具表作为只读来源并入:构建后新增的工具下一轮请求即可见,且 agent 的本地注册不会写回它
-            tools(toolRegistry)
+            tools(toolRegistry.copy())
             lazyTools(lazyToolRegistry)
             skills(skillRegistry)
             mcps(mcpRegistry)
-            // 直接传共享流水线：builder 自动派生叠加层，插件注册不跨 agent 串台
-            hook(hookPipeline)
+            hook(hookPipeline.copy())
             subagents(registry = subagentRegistry, dynamic = true)
             // 跨会话的 markdown 记忆：与上一行的 memory(...)（短期会话历史）正交
             sharedMemory(sharedMemoryDir)

@@ -11,10 +11,15 @@ import io.github.yeyi.agent.memory.Memory
 import io.github.yeyi.agent.providers.anthropic.AnthropicProvider
 import io.github.yeyi.agent.providers.openai.OpenAiProvider
 import io.github.yeyi.agent.skill.SkillRegistry
+import io.github.yeyi.agent.skill.copy
 import io.github.yeyi.agent.subagent.SubagentRegistry
+import io.github.yeyi.agent.subagent.copy
 import io.github.yeyi.agent.tool.ToolRegistry
+import io.github.yeyi.agent.tool.copy
 import io.github.yeyi.agent.tool.lazy_loading.LazyToolRegistry
+import io.github.yeyi.agent.tool.lazy_loading.copy
 import io.github.yeyi.agent.toolset.ToolsetRegistry
+import io.github.yeyi.agent.toolset.copy
 
 /**
  * 从 [AgentRuntime] 与 [AgentDefinition] 解析出单个 agent 的 [AgentScope]。
@@ -49,10 +54,10 @@ public class AgentResolver internal constructor(private val runtime: AgentRuntim
     }
 
     private fun resolveTools(definition: AgentDefinition): Pair<ToolRegistry?, LazyToolRegistry?> {
-        // 全量：直接复用 runtime 的表 —— 构建后向 runtime 注册的工具，下一轮请求即可见。
-        // 安全性来自 builder 侧：插件与 tool() 写各自本地表，tools(registry) 只追加只读，不会写回 runtime。
+        // 全量：拷贝一份给本 agent —— scope 是单 agent 私有的，插件与调用方的写入
+        // 不会落到 runtime 共享表上。runtime 后续增删暂不自动跟随。
         if (definition.tools == null) {
-            return runtime.toolRegistry to runtime.lazyToolRegistry
+            return runtime.toolRegistry?.copy() to runtime.lazyToolRegistry?.copy()
         }
 
         // 按名挑选：一次性快照，"此刻这些工具"就是语义本身。元素仍按引用共享，
@@ -72,9 +77,9 @@ public class AgentResolver internal constructor(private val runtime: AgentRuntim
 
     private fun resolveToolsets(definition: AgentDefinition): ToolsetRegistry? {
         val runtimeRegistry = runtime.toolsetRegistry ?: return null
-        // 全量：复用 runtime 的表，构建后向 runtime 注册的 Toolset 下一轮请求即可见。
-        // MCP 走「私有表追加」，不会再写回这张共享表。
-        if (definition.toolsets == null) return runtimeRegistry
+        // 全量：拷贝一份给本 agent —— scope 是单 agent 私有的，插件写入不落到 runtime 共享表。
+        // runtime 后续增删暂不自动跟随。
+        if (definition.toolsets == null) return runtimeRegistry.copy()
 
         val resolved = ToolsetRegistry()
         definition.toolsets.forEach { name ->
@@ -86,8 +91,9 @@ public class AgentResolver internal constructor(private val runtime: AgentRuntim
 
     private fun resolveSkills(definition: AgentDefinition): SkillRegistry? {
         val runtimeRegistry = runtime.skillRegistry ?: return null
-        // 全量：复用 runtime 的表 —— 构建后向 runtime 注册的 Skill 下一轮请求即可见。
-        if (definition.skills == null) return runtimeRegistry
+        // 全量：拷贝一份给本 agent —— scope 是单 agent 私有的。
+        // runtime 后续增删暂不自动跟随。
+        if (definition.skills == null) return runtimeRegistry.copy()
 
         val resolved = SkillRegistry()
         definition.skills.forEach { name ->
@@ -99,8 +105,9 @@ public class AgentResolver internal constructor(private val runtime: AgentRuntim
 
     private fun resolveSubagents(definition: AgentDefinition): SubagentRegistry? {
         val runtimeRegistry = runtime.subagentRegistry ?: return null
-        // 全量：复用 runtime 的表 —— 构建后向 runtime 注册的 Subagent 下一轮请求即可见。
-        if (definition.subagents == null) return runtimeRegistry
+        // 全量：拷贝一份给本 agent —— scope 是单 agent 私有的。
+        // runtime 后续增删暂不自动跟随。
+        if (definition.subagents == null) return runtimeRegistry.copy()
 
         val resolved = SubagentRegistry()
         definition.subagents.forEach { name ->

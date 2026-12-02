@@ -34,6 +34,16 @@ public interface ToolsetRegistry : CapabilityRegistry<Toolset, Unit, ToolsetCont
 public fun ToolsetRegistry(): ToolsetRegistry = DefaultToolsetRegistry()
 
 /**
+ * 复制成一张独立的默认可写表：容器独立、[Toolset] 实例按引用共享。
+ *
+ * 之后向任一表增删互不影响。把共享注册表交给某个 agent 时，先 [copy] 再传入即可隔离写入。
+ */
+public fun ToolsetRegistry.copy(): ToolsetRegistry {
+    val source = all()
+    return ToolsetRegistry().apply { register(source) }
+}
+
+/**
  * 构造只读组合视图：按 [registries] 顺序合并读取。
  *
  * 组合本身不可写 —— 写入请落到各自的来源表；它只负责把多张表的当前内容合并展示。
