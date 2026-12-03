@@ -119,27 +119,16 @@ internal class DynamicToolCaller(private val registry: LazyToolRegistry) : Tool,
 
 ```kotlin
 public fun AgentBuilder.lazyTools(registry: LazyToolRegistry) {
-    val lazyTools = registry.all()
-    val schemaLazyTools = lazyTools.filter { it.level == LazyTool.Level.SCHEMA }
-    val toolSearchTools = lazyTools.filter { it.level == LazyTool.Level.TOOL }
-
-    val toolCaller = DynamicToolCaller(registry)  // 全量 registry
-
-    // SCHEMA level → 过滤后的 registry
-    if (schemaLazyTools.isNotEmpty()) {
-        val schemaLazyRegistry = LazyToolRegistry()
-        schemaLazyTools.forEach { schemaLazyRegistry.register(it) }
-        plugin(SchemaLazyPlugin(schemaLazyRegistry, toolCaller))
-    }
-
-    // TOOL level → 过滤后的 registry
-    if (toolSearchTools.isNotEmpty()) {
-        val toolLevelRegistry = LazyToolRegistry()
-        toolSearchTools.forEach { toolLevelRegistry.register(it) }
-        plugin(ToolSearchPlugin(toolLevelRegistry, toolCaller))
-    }
+    plugin(LazyToolsPlugin(registry))   // 唯一登记点：安装时机推迟到 build / 运行期
 }
 ```
+
+入口安装由 `LazyToolsPlugin`（内部 `EntrypointWirer`）完成，不再按 `lazyTools()` 调用时的内容跳过登记：
+
+- build 时已有内容的 level 立即安装入口（等价旧行为）；
+- build 时为空、之后 `register` 的 lazy 工具，在注册时补装对应 level 的入口，下一轮可见；
+- 每个 level 的入口至多安装一次，两个入口共用同一个 `DynamicToolCaller`；
+- 一张 `LazyToolRegistry` 只服务一个 agent：补装钩子单值，重复装配抛 `IllegalStateException`，多 agent 请各自 `copy()`。
 
 ### SchemaLazyPlugin
 
@@ -226,13 +215,14 @@ internal class SearchTool(private val registry: LazyToolRegistry) : Tool {
 | 文件 | 职责 |
 |-----|------|
 | `LazyTool.kt` | 接口定义，包含 `Level` 枚举和工厂函数 |
-| `LazyToolRegistry.kt` | 注册中心，委托 `DefaultCapabilityRegistry` |
-| `SchemaLazyPlugin.kt` | SCHEMA level 的 Capability 插件 |
-| `DynamicToolCaller.kt` | 代理执行工具，两个 plugin 共用同一实例 |
+| `LazyToolRegistry.kt` | 注册中心，委托 `DefaultCapabilityRegistry`；带入口补装钩子 |
+| `LazyToolsPlugin.kt` | 装配插件 + `EntrypointWirer`：双视图、判空、运行期补装 |
+| `SchemaLazyPlugin.kt` | SCHEMA level 入口模板（由 `LazyToolsPlugin` 驱动安装） |
+| `DynamicToolCaller.kt` | 代理执行工具，两个入口共用同一实例 |
 | `LazyToolContext.kt` | 上下文，空标记类 |
-| `LazyToolExtensions.kt` | `lazyTools` DSL 入口 |
+| `LazyToolExtensions.kt` | `lazyTools` DSL 入口（只登记 `LazyToolsPlugin`） |
 | `SearchTool.kt` | TOOL level 的搜索工具，返回匹配的工具列表 |
-| `ToolSearchPlugin.kt` | TOOL level 的 AgentPlugin |
+| `ToolSearchPlugin.kt` | TOOL level 入口模板（由 `LazyToolsPlugin` 驱动安装） |
 
 ## 使用方式
 

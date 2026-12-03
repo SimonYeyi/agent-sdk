@@ -5,11 +5,14 @@ import io.github.yeyi.agent.AgentPluginContext
 import io.github.yeyi.agent.capability.CapabilityRegistry
 
 /**
- * TOOL level 的 LazyTool 接线模板。
+ * TOOL level 的 LazyTool 入口模板。
  *
  * 安装 [SearchTool] 和 [DynamicToolCaller]。
  *
- * @param registry TOOL level 视图（或完整 registry），由 [lazyTools] 传入
+ * 不再由 `plugin()` 登记：安装时机由 [LazyToolsPlugin] 的 [EntrypointWirer] 决定
+ * （build 期已有内容时立即安装，运行期注册时补装）。
+ *
+ * @param registry TOOL level 视图（或完整 registry），由 [EntrypointWirer] 传入
  */
 internal class ToolSearchPlugin(
     private val registry: CapabilityRegistry<LazyTool, Unit, SchemaLazyContext>,
