@@ -20,7 +20,12 @@ import java.util.WeakHashMap
  * runtime 上的后续增删可通过 [syncScopes] 按「只增不删」补进所有已解析的 scope：
  * 直接读取 runtime 注册表把 scope 缺少的条目补入。全量 scope 补入全部新增；名单 scope
  * 只补名单内新出现的条目（名单是权限边界）。scope 自己的条目（插件工具等）不会被覆盖或删除。
- * scope 以弱引用登记，调用方不再持有后自动脱离同步，无需显式解绑。
+ *
+ * scope 以弱引用登记：被动同步（[syncScopes]）只对仍被调用方持有的 scope 生效。
+ * 想让 agent 随环境变化被动获得新能力，必须与 spawn 出来的 agent 同等生命周期地持有
+ * resolve 返回的 scope（例如放进会话表）；`resolve(...).spawn()` 这类一行式写法没有
+ * 外部引用，scope 随时可能被回收，该 agent 此后不再接收同步（已装配的注册表本身仍可用）。
+ * 不再持有时自动脱离同步，无需显式解绑。
  *
  * 会话记忆与 agent 身份属于单个 agent 实例，不在此列——二者由
  * [io.github.yeyi.agent.config.spawn] 的 agentId / memory 参数传入，解析后落在 [AgentScope] 上。
@@ -61,6 +66,9 @@ public class AgentRuntime(
      * 全量 scope 补入全部新增；名单 scope 只补名单内新出现的条目——名单是权限边界，
      * 解析时被排除的存量与之后新增的名单外条目都不会补入。
      * 环境变化后调用一次即可；建议在回合之间调用，避免与进行中的 run 并发写注册表。
+     *
+     * 只覆盖仍被调用方持有的 scope（弱引用登记）：一行式 `resolve(...).spawn()` 未保留
+     * scope 的 agent 不会被同步，详见 [AgentRuntime] 的持有要求。
      */
     public fun syncScopes() {
         val snapshot = synchronized(scopes) { scopes.toList() }
