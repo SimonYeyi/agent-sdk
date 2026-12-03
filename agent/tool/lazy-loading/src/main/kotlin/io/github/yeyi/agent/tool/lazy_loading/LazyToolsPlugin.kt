@@ -32,8 +32,9 @@ internal class LazyToolsPlugin(
 /**
  * 入口安装器：持有两个 level 的活视图、两个入口模板与共享的 [DynamicToolCaller]。
  *
- * 安装是幂等的（每个 level 至多一次），并在 [install] 上同步 —— `register` 可能来自任意线程。
- * 入口注册进 agent 的工具表后，每轮读取即时可见，无需重建 agent。
+ * 安装是幂等的（每个 level 至多一次），并在 [install] 上同步：`register` 可能来自任意线程，
+ * 而 agent 会在每轮请求构建时读取工具表。补装建议安排在回合之间，避免与本轮请求快照交错；
+ * 工具表自身的并发安全由实现方负责（默认实现已同步且保持插入顺序）。
  */
 internal class EntrypointWirer(
     registry: LazyToolRegistry,

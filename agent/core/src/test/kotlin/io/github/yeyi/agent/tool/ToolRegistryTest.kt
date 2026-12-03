@@ -2,7 +2,9 @@ package io.github.yeyi.agent.tool
 
 import io.github.yeyi.agent.AgentException
 import kotlinx.serialization.json.JsonElement
+import java.util.concurrent.CountDownLatch
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -28,6 +30,42 @@ private fun readOnlyRegistry(load: () -> List<Tool>): ToolRegistry = object : To
 }
 
 class ToolRegistryTest {
+
+    @Test
+    fun `all preserves insertion order`() {
+        val registry = ToolRegistry().apply {
+            register(testTool("alpha"))
+            register(testTool("beta"))
+            register(testTool("gamma"))
+        }
+
+        assertEquals(listOf("alpha", "beta", "gamma"), registry.all().map { it.name })
+    }
+
+    @Test
+    fun `concurrent registration and reads do not lose tools`() {
+        val registry = ToolRegistry()
+        val writers = 8
+        val perWriter = 100
+        val gate = CountDownLatch(1)
+
+        val writerThreads = (0 until writers).map { w ->
+            Thread {
+                gate.await()
+                repeat(perWriter) { i -> registry.register(testTool("w${w}_$i")) }
+            }.apply { start() }
+        }
+        val readerThread = Thread {
+            gate.await()
+            repeat(2_000) { registry.all().size }
+        }.apply { start() }
+
+        gate.countDown()
+        writerThreads.forEach { it.join() }
+        readerThread.join()
+
+        assertEquals(writers * perWriter, registry.all().size)
+    }
 
     @Test
     fun `default get lists registered names when the tool is missing`() {

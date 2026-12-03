@@ -102,20 +102,26 @@ public fun ToolRegistry.copy(): ToolRegistry {
  * Insertion order is preserved (the underlying map is a [LinkedHashMap]) so the LLM
  * sees tools in the order the user declared them — useful for prompts that prime the
  * model toward earlier entries.
+ *
+ * 并发：运行期会在请求构建时读 [all] / [getOrNull]，而插件或上游可能在另一线程 [register]。
+ * 注册与读取在同一把锁上互斥，[all] 返回快照；[dispatch] 取到工具后释放锁再执行，长任务
+ * 不会阻塞注册。
  */
 private class DefaultToolRegistry : ToolRegistry {
     private val byName: MutableMap<String, Tool> = LinkedHashMap()
 
     override fun register(tool: Tool) {
-        val existing = byName[tool.name]
-        if (existing === tool) return
-        if (existing != null) throw ToolDuplicateException(tool.name, byName.keys)
-        byName[tool.name] = tool
+        synchronized(byName) {
+            val existing = byName[tool.name]
+            if (existing === tool) return
+            if (existing != null) throw ToolDuplicateException(tool.name, byName.keys.toList())
+            byName[tool.name] = tool
+        }
     }
 
-    override fun all(): List<Tool> = byName.values.toList()
+    override fun all(): List<Tool> = synchronized(byName) { byName.values.toList() }
 
-    override fun getOrNull(name: String): Tool? = byName[name]
+    override fun getOrNull(name: String): Tool? = synchronized(byName) { byName[name] }
 
     override suspend fun dispatch(
         name: String,
