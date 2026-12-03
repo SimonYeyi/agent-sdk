@@ -8,13 +8,19 @@ import io.github.yeyi.agent.subagent.SubagentRegistry
 import io.github.yeyi.agent.tool.ToolRegistry
 import io.github.yeyi.agent.tool.lazy_loading.LazyToolRegistry
 import io.github.yeyi.agent.toolset.ToolsetRegistry
+import java.util.Collections
+import java.util.WeakHashMap
 
 /**
  * Agent 运行时上下文：应用级组件注册表与运行时注入项。
  *
  * 只装「可复用的运行时组件」：[resolve] 把它与 [AgentDefinition] 解析成单个 agent 的
- * [AgentScope]；解析时各注册表会复制一份给该 scope，插件与调用方的写入都落在副本上，
- * 不会写回 runtime。runtime 上的后续增删暂不自动跟随已 spawn 的 agent。
+ * [AgentScope]；解析时各注册表会复制一份给该 scope，插件与调用方的写入都落在副本上，不会写回 runtime。
+ *
+ * runtime 上的后续增删可通过 [syncScopes] 按「只增不删」补进所有已解析的 scope：
+ * 直接读取 runtime 注册表把 scope 缺少的条目补入。全量 scope 补入全部新增；名单 scope
+ * 只补名单内新出现的条目（名单是权限边界）。scope 自己的条目（插件工具等）不会被覆盖或删除。
+ * scope 以弱引用登记，调用方不再持有后自动脱离同步，无需显式解绑。
  *
  * 会话记忆与 agent 身份属于单个 agent 实例，不在此列——二者由
  * [io.github.yeyi.agent.config.spawn] 的 agentId / memory 参数传入，解析后落在 [AgentScope] 上。
@@ -37,10 +43,80 @@ public class AgentRuntime(
     public val subagentRegistry: SubagentRegistry? = null,
     public val hook: AgentHook? = null,
     public val modalityAdapter: ModalityAdapter? = null
-)
+) {
+    /**
+     * 已解析的 scope，弱引用持有：不再被调用方引用后自动从集合里消失，无需显式解绑。
+     */
+    private val scopes: MutableSet<AgentScope> =
+        Collections.newSetFromMap(WeakHashMap())
 
+    internal fun attach(scope: AgentScope) {
+        synchronized(scopes) { scopes.add(scope) }
+    }
+
+    /**
+     * 把 runtime 当前的注册表内容按「只增不删」补进所有已解析的 scope。
+     *
+     * 逐个条目判断：scope 没有同名条目才注册，已有的（含插件写入）优先保留、不覆盖、不删除。
+     * 全量 scope 补入全部新增；名单 scope 只补名单内新出现的条目——名单是权限边界，
+     * 解析时被排除的存量与之后新增的名单外条目都不会补入。
+     * 环境变化后调用一次即可；建议在回合之间调用，避免与进行中的 run 并发写注册表。
+     */
+    public fun syncScopes() {
+        val snapshot = synchronized(scopes) { scopes.toList() }
+        snapshot.forEach { scope ->
+            val definition = scope.definition
+            scope.toolRegistry?.let { target ->
+                toolRegistry?.all().orEmpty().forEach { tool ->
+                    if (isEnabled(definition?.tools, tool.name) && target.getOrNull(tool.name) == null) {
+                        target.register(tool)
+                    }
+                }
+            }
+            scope.lazyToolRegistry?.let { target ->
+                lazyToolRegistry?.all().orEmpty().forEach { tool ->
+                    if (isEnabled(definition?.tools, tool.name) && target.getOrNull(tool.name) == null) {
+                        target.register(tool)
+                    }
+                }
+            }
+            scope.toolsetRegistry?.let { target ->
+                toolsetRegistry?.all().orEmpty().forEach { toolset ->
+                    if (isEnabled(definition?.toolsets, toolset.name) && target.getOrNull(toolset.name) == null) {
+                        target.register(toolset)
+                    }
+                }
+            }
+            scope.skillRegistry?.let { target ->
+                skillRegistry?.all().orEmpty().forEach { skill ->
+                    if (isEnabled(definition?.skills, skill.name) && target.getOrNull(skill.name) == null) {
+                        target.register(skill)
+                    }
+                }
+            }
+            scope.subagentRegistry?.let { target ->
+                subagentRegistry?.all().orEmpty().forEach { subagent ->
+                    if (isEnabled(definition?.subagents, subagent.name) && target.getOrNull(subagent.name) == null) {
+                        target.register(subagent)
+                    }
+                }
+            }
+        }
+    }
+
+    /** 名单为 null 表示全量模式；否则只有名单内的名字才允许补入。 */
+    private fun isEnabled(names: List<String>?, name: String): Boolean = names == null || name in names
+}
+
+/**
+ * 解析出单个 agent 的 [AgentScope] 并按弱引用登记：本次解析使用的定义名单成为该 scope
+ * 在后续 [AgentRuntime.syncScopes] 中的边界（名单为 null 时按全量跟随）。
+ */
 public fun AgentRuntime.resolve(
     definition: AgentDefinition,
     agentId: String,
     memory: Memory
-): AgentScope = AgentResolver.resolve(this, definition, agentId, memory)
+): AgentScope = AgentResolver.resolve(this, definition, agentId, memory).also { scope ->
+    scope.definition = definition
+    attach(scope)
+}

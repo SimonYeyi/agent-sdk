@@ -63,13 +63,12 @@ internal object AgentResolver {
         definition: AgentDefinition
     ): Pair<ToolRegistry?, LazyToolRegistry?> {
         // 全量：拷贝一份给本 agent —— scope 是单 agent 私有的，插件与调用方的写入
-        // 不会落到 runtime 共享表上。runtime 后续增删暂不自动跟随。
         if (definition.tools == null) {
             return runtime.toolRegistry?.copy() to runtime.lazyToolRegistry?.copy()
         }
 
         // 按名挑选：一次性快照，"此刻这些工具"就是语义本身。元素仍按引用共享，
-        // 其内部变化（如 toolset 成员增删）继续实时生效；集合成员不随 runtime 后续增删变化。
+        // 其内部变化（如 toolset 成员增删）继续实时生效。
         val resolvedToolRegistry = ToolRegistry()
         val resolvedLazyToolRegistry = LazyToolRegistry()
         definition.tools.forEach { name ->
@@ -86,7 +85,6 @@ internal object AgentResolver {
     private fun resolveToolsets(runtime: AgentRuntime, definition: AgentDefinition): ToolsetRegistry? {
         val runtimeRegistry = runtime.toolsetRegistry ?: return null
         // 全量：拷贝一份给本 agent —— scope 是单 agent 私有的，插件写入不落到 runtime 共享表。
-        // runtime 后续增删暂不自动跟随。
         if (definition.toolsets == null) return runtimeRegistry.copy()
 
         val resolved = ToolsetRegistry()
@@ -100,7 +98,6 @@ internal object AgentResolver {
     private fun resolveSkills(runtime: AgentRuntime, definition: AgentDefinition): SkillRegistry? {
         val runtimeRegistry = runtime.skillRegistry ?: return null
         // 全量：拷贝一份给本 agent —— scope 是单 agent 私有的。
-        // runtime 后续增删暂不自动跟随。
         if (definition.skills == null) return runtimeRegistry.copy()
 
         val resolved = SkillRegistry()
@@ -114,7 +111,6 @@ internal object AgentResolver {
     private fun resolveSubagents(runtime: AgentRuntime, definition: AgentDefinition): SubagentRegistry? {
         val runtimeRegistry = runtime.subagentRegistry ?: return null
         // 全量：拷贝一份给本 agent —— scope 是单 agent 私有的。
-        // runtime 后续增删暂不自动跟随。
         if (definition.subagents == null) return runtimeRegistry.copy()
 
         val resolved = SubagentRegistry()

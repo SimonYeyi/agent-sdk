@@ -25,11 +25,13 @@ import io.github.yeyi.agent.toolset.toolsets
  * 单个 agent 的实例作用域：由 [AgentRuntime.resolve] 解析出的运行时组件，加上本次 spawn 的
  * 身份（[agentId]）、会话记忆（[memory]）与定义中固化的行为配置。
  *
- * 只读；同一 [AgentRuntime] 解析出的不同 scope 相互独立（注册表为各自副本，元素按引用共享）。
+ * 同一 [AgentRuntime] 解析出的不同 scope 相互独立（注册表为各自副本，元素按引用共享）。
  *
  * **可缓存**：缓存 scope 的目的在于**持有运行时组件以便动态调整**——按 session 留存后，
  * 仍可向 [toolRegistry] 等注册表增删条目，改动在 agent 的下一轮请求即可见，无需重建 agent。
- * 定义后续变化不影响已解析的 scope。
+ * 定义后续变化不影响已解析的 scope；runtime 注册表的后续增删由 [AgentRuntime.syncScopes]
+ * 按「只增不删」补入（scope 自己的条目不受影响）。解析时记录的定义名单是边界：
+ * 名单 scope 只补名单内新出现的条目，名单为 null 的全量 scope 补入全部新增。
  *
  * scope 只应 [spawn] 一次：插件安装与 agent 专属工具生成都在组装时完成，重复组装会因
  * 同名工具冲突失败；需要另一个 agent 时重新 resolve 出新的 scope。
@@ -69,7 +71,13 @@ public class AgentScope(
     public val mcpRegistry: McpRegistry?,
     public val hook: AgentHook?,
     public val modalityAdapter: ModalityAdapter?
-)
+) {
+    /**
+     * 解析用的定义；由 [AgentRuntime.resolve] 写入，[AgentRuntime.syncScopes] 据此判断名单边界。
+     * null 表示未记录来源（正常解析不会出现），此时同步按全量处理。
+     */
+    internal var definition: AgentDefinition? = null
+}
 
 /**
  * 用本 scope 的组件组装一个可运行的 agent。

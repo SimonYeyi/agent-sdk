@@ -90,7 +90,7 @@ public data class AgentDefinition(
  * @param agentId agent 身份标识，典型取值为会话唯一标识（session.uniqueKey），唯一性由调用方保证。
  * @param memory 会话记忆，本次 spawn 产出的 agent 独占
  * @param runtime 运行时上下文，只含可复用的运行时组件；解析时各注册表会复制给本 agent，
- * runtime 的后续增删暂不影响已 spawn 的 agent
+ * 之后 runtime 的增删需调用 [AgentRuntime.syncScopes] 才会补入（名单是边界）
  * @return [SpawnedAgent]，可通过 [Shutdownable.shutdown] 永久关闭并回收资源
  */
 public fun AgentDefinition.spawn(agentId: String, memory: Memory, runtime: AgentRuntime): SpawnedAgent =
