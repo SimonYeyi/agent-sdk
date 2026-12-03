@@ -101,7 +101,7 @@ class PastureTest {
             subagentRegistry = null,
             toolsetRegistry = toolsetReg,
             maxIterations = 1,
-            maxRounds = 5,
+            maxMemoryRounds = 5,
         )
         val pasture = Pasture(assembler = assembler, scope = scope)
         runBlocking { pasture.observe(bb) }
@@ -244,7 +244,7 @@ class PastureCanceledTerminalTest {
             skillRegistry = null,
             subagentRegistry = null,
             maxIterations = 1,
-            maxRounds = 5,
+            maxMemoryRounds = 5,
         )
         runBlocking { Pasture(assembler = assembler, scope = scope).observe(bb) }
         return scope
@@ -298,7 +298,7 @@ class PastureCancellationTest {
             subagentRegistry = null,
             toolsetRegistry = null,
             maxIterations = 1,
-            maxRounds = 5,
+            maxMemoryRounds = 5,
         )
         val pasture = Pasture(assembler = assembler, scope = scope)
         runBlocking { pasture.observe(bb) }
@@ -361,7 +361,7 @@ class PastureCancellationTest {
             subagentRegistry = null,
             toolsetRegistry = null,
             maxIterations = 1,
-            maxRounds = 5,
+            maxMemoryRounds = 5,
         )
         val pasture = Pasture(assembler = assembler, scope = scope)
         runBlocking { pasture.observe(bb) }

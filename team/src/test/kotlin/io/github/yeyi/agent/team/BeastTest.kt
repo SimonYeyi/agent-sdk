@@ -52,7 +52,7 @@ class BeastTest {
             skillRegistry = null,
             subagentRegistry = null,
             toolsetRegistry = null,
-            maxIterations = 1, maxRounds = 5,
+            maxIterations = 1, maxMemoryRounds = 5,
         )
 
         val events = mutableListOf<AgentEvent>()
@@ -74,7 +74,7 @@ class BeastTest {
             subagentRegistry = SubagentRegistry(),
             toolsetRegistry = ToolsetRegistry(),
             maxIterations = 1,
-            maxRounds = 5,
+            maxMemoryRounds = 5,
         )
 
         repeat(2) { ox.run(AgentQuery.text("do it")).collect { } }
@@ -90,7 +90,7 @@ class BeastTest {
             persona = AgentPersona("specialist"),
             lazyToolRegistry = null,
             toolsetRegistry = null,
-            maxIterations = 1, maxRounds = 5,
+            maxIterations = 1, maxMemoryRounds = 5,
         )
 
         val events = mutableListOf<AgentEvent>()
@@ -120,7 +120,7 @@ class BeastTest {
             toolRegistry = toolReg,
             lazyToolRegistry = null,
             toolsetRegistry = null,
-            maxIterations = 5, maxRounds = 5,
+            maxIterations = 5, maxMemoryRounds = 5,
         )
 
         val events = mutableListOf<AgentEvent>()
@@ -141,7 +141,7 @@ class BeastTest {
             skillRegistry = null,
             subagentRegistry = null,
             toolsetRegistry = null,
-            maxIterations = 1, maxRounds = 5,
+            maxIterations = 1, maxMemoryRounds = 5,
         )
 
         val events = mutableListOf<AgentEvent>()
@@ -168,7 +168,7 @@ class BeastTest {
             skillRegistry = null,
             subagentRegistry = null,
             toolsetRegistry = null,
-            maxIterations = 1, maxRounds = 5,
+            maxIterations = 1, maxMemoryRounds = 5,
         )
 
         val events = mutableListOf<AgentEvent>()
@@ -190,7 +190,7 @@ class BeastTest {
             skillRegistry = null,
             subagentRegistry = null,
             toolsetRegistry = null,
-            maxIterations = 1, maxRounds = 5,
+            maxIterations = 1, maxMemoryRounds = 5,
         )
 
         // runTest 的 cancellation 会在 collect 完成后注入, 这里只验证不抛非预期异常.

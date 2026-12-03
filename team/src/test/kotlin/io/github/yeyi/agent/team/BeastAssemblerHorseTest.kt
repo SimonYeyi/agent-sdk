@@ -81,7 +81,7 @@ class BeastAssemblerHorseTest {
         skillRegistry = skillRegistry,
         subagentRegistry = subagentRegistry,
         maxIterations = 1,
-        maxRounds = 5,
+        maxMemoryRounds = 5,
     )
 
     private fun getHorseRegistries(assembler: BeastAssembler, selection: Selection): Triple<ToolRegistry?, LazyToolRegistry?, ToolsetRegistry?> {

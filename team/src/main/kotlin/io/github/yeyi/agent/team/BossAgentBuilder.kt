@@ -22,7 +22,7 @@ public class BossAgentBuilder internal constructor() {
     private var bossPersona0: AgentPersona? = null
     private var llmProvider0: LlmProvider? = null
     private var memory0: Memory? = null
-    private var maxRounds0: Int = 20
+    private var maxMemoryRounds0: Int = 20
     private var maxIterations0: Int = 20
     private var modalityAdapter0: ModalityAdapter? = null
     private var hook0: AgentHook? = null
@@ -72,7 +72,7 @@ public class BossAgentBuilder internal constructor() {
     }
 
     public fun memory(memory: Memory, maxRounds: Int) {
-        memory0 = memory; maxRounds0 = maxRounds
+        memory0 = memory; maxMemoryRounds0 = maxRounds
     }
 
     public fun maxIterations(value: Int) {
@@ -153,13 +153,13 @@ public class BossAgentBuilder internal constructor() {
         // Beast 直接使用调用方的共享池：boss 的编排工具在本地层，从不写入这里。
         val assembler = BeastAssembler(
             llmProvider = llm,
+            maxMemoryRounds = maxMemoryRounds0,
+            maxIterations = maxIterations0,
             toolRegistry = toolRegistry0,
             lazyToolRegistry = lazyToolRegistry0,
             toolsetRegistry = toolsetRegistry0,
             skillRegistry = skillRegistry0,
             subagentRegistry = subagentRegistry0,
-            maxIterations = maxIterations0,
-            maxRounds = maxRounds0,
         )
         val pasture = Pasture(
             assembler = assembler,
@@ -223,7 +223,7 @@ public class BossAgentBuilder internal constructor() {
             id0?.let { id(it) }
             persona(persona)
             llmProvider(llmProvider)
-            memory(memory, maxRounds0)
+            memory(memory, maxMemoryRounds0)
             maxIterations(maxIterations0)
             modalityAdapter0?.let { modalityAdapter(it) }
             hook0?.let { hook(it) }

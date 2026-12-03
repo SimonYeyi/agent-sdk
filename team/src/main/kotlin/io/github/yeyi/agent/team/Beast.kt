@@ -34,24 +34,24 @@ internal interface Beast : Agent, Agent.Shutdownable
 internal class Ox internal constructor(
     private val llmProvider: LlmProvider,
     private val persona: AgentPersona,
+    private val maxMemoryRounds: Int,
+    private val maxIterations: Int,
     private val toolRegistry: ToolRegistry?,
     private val lazyToolRegistry: LazyToolRegistry?,
     private val toolsetRegistry: ToolsetRegistry?,
     private val skillRegistry: SkillRegistry?,
     private val subagentRegistry: SubagentRegistry?,
-    private val maxIterations: Int,
-    private val maxRounds: Int,
 ) : Beast {
     private val inner: Agent = agent {
         persona(this@Ox.persona)
         llmProvider(llmProvider)
-        memory(InMemoryMemory(), maxRounds)
+        memory(InMemoryMemory(), maxMemoryRounds)
+        maxIterations(maxIterations)
         toolRegistry?.let { tools(it) }
         lazyToolRegistry?.let { lazyTools(it) }
         toolsetRegistry?.let { toolsets(it) }
         skillRegistry?.let { skills(it) }
         subagentRegistry?.let { subagents(it) }
-        maxIterations(maxIterations)
     }
 
     override fun run(query: AgentQuery): Flow<AgentEvent> = inner.run(query)
@@ -62,20 +62,20 @@ internal class Ox internal constructor(
 internal class Horse internal constructor(
     private val llmProvider: LlmProvider,
     private val persona: AgentPersona,
+    private val maxMemoryRounds: Int,
+    private val maxIterations: Int,
     private val toolRegistry: ToolRegistry? = null,
     private val lazyToolRegistry: LazyToolRegistry? = null,
     private val toolsetRegistry: ToolsetRegistry? = null,
-    private val maxIterations: Int,
-    private val maxRounds: Int,
 ) : Beast {
     private val inner: Agent = agent {
         persona(this@Horse.persona)
         llmProvider(llmProvider)
-        memory(InMemoryMemory(), maxRounds)
+        memory(InMemoryMemory(), maxMemoryRounds)
+        maxIterations(maxIterations)
         toolRegistry?.let { tools(it) }
         lazyToolRegistry?.let { lazyTools(it) }
         toolsetRegistry?.let { toolsets(it) }
-        maxIterations(maxIterations)
     }
 
     override fun run(query: AgentQuery): Flow<AgentEvent> = inner.run(query)

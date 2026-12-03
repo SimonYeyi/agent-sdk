@@ -73,7 +73,7 @@ class PastureFinalContentTest {
             skillRegistry = null,
             subagentRegistry = null,
             maxIterations = 2,
-            maxRounds = 5,
+            maxMemoryRounds = 5,
         )
         Pasture(assembler = assembler, scope = scope).observe(bb)
 
@@ -157,7 +157,7 @@ class PastureFinalContentTest {
             skillRegistry = null,
             subagentRegistry = null,
             maxIterations = 5,
-            maxRounds = 5,
+            maxMemoryRounds = 5,
         )
         Pasture(assembler = assembler, scope = scope).observe(bb)
 
@@ -198,7 +198,7 @@ class PastureFinalContentTest {
             skillRegistry = null,
             subagentRegistry = null,
             maxIterations = 2,
-            maxRounds = 5,
+            maxMemoryRounds = 5,
         )
         Pasture(assembler = assembler, scope = scope).observe(bb)
 
