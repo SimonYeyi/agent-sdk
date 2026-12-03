@@ -184,8 +184,10 @@ public class AgentBuilder {
      * Plugin instructions are written into the shared persona — use a dedicated persona instance
      * per agent if their instructions must not mix. Plugins are installed on every `build()`, so a
      * plugin registering a fresh tool instance fails the second build with
-     * [AgentPlugin.InstallException] (cause: [io.github.yeyi.agent.tool.ToolDuplicateException]) —
-     * one builder is meant to be built once; use a fresh builder for an independent agent.
+     * [AgentPlugin.InstallException]. The cause is whatever the plugin hit — typically
+     * [io.github.yeyi.agent.tool.ToolDuplicateException], but also plugin assembly conflicts
+     * (e.g. binding an already-used registry). One builder is meant to be built once; use a fresh
+     * builder for an independent agent.
      *
      * @throws IllegalArgumentException if [llmProvider] has not been set.
      */
