@@ -8,6 +8,9 @@ import io.github.yeyi.agent.tool.ToolExecutionContext
 import io.github.yeyi.agent.tool.ToolExecutionResult
 import io.github.yeyi.agent.tool.ToolParameters
 import kotlinx.serialization.json.JsonElement
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -23,7 +26,8 @@ class LazyToolsPluginTest {
 
     private class RecordingContext : AgentPluginContext {
         override val hookPipeline: AgentHook = FakeAgentHook
-        private val tools = mutableListOf<Tool>()
+        // 并发注册测试会从多线程写：用线程安全容器，避免测试自身产生竞态
+        private val tools = CopyOnWriteArrayList<Tool>()
         override fun registerTool(tool: Tool) {
             tools.add(tool)
         }
@@ -108,5 +112,38 @@ class LazyToolsPluginTest {
         wire(registry)
 
         assertFailsWith<IllegalStateException> { wire(registry) }
+    }
+
+    @Test
+    fun `concurrent registration installs each entrypoint exactly once`() {
+        // 补装钩子可能从任意线程进入：@Synchronized + installed 集合必须保证每个 level 只装一次
+        val registry = LazyToolRegistry()
+        val context = wire(registry)
+
+        val threads = 8
+        val perThread = 50
+        val gate = CountDownLatch(1)
+        val failure = AtomicReference<Throwable?>(null)
+        val workers = (0 until threads).map { t ->
+            Thread {
+                try {
+                    gate.await()
+                    repeat(perThread) { i ->
+                        val level = if (i % 2 == 0) LazyTool.Level.SCHEMA else LazyTool.Level.TOOL
+                        registry.register(LazyTool(FixedTool("t${t}_$i"), level))
+                    }
+                } catch (e: Throwable) {
+                    failure.compareAndSet(null, e)
+                }
+            }.apply { start() }
+        }
+
+        gate.countDown()
+        workers.forEach { it.join() }
+        failure.get()?.let { throw it }
+
+        val names = context.names()
+        assertEquals(1, names.count { it == "load_lazy_tool" }, "SCHEMA entrypoint must be installed once: $names")
+        assertEquals(1, names.count { it == "search_tool" }, "TOOL entrypoint must be installed once: $names")
     }
 }
