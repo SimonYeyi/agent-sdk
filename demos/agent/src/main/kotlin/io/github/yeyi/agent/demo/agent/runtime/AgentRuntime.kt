@@ -43,6 +43,7 @@ import io.github.yeyi.agent.tool.ToolRegistry
 import io.github.yeyi.agent.tool.copy
 import io.github.yeyi.agent.tool.lazy_loading.LazyTool
 import io.github.yeyi.agent.tool.lazy_loading.LazyToolRegistry
+import io.github.yeyi.agent.tool.lazy_loading.copy
 import io.github.yeyi.agent.tool.lazy_loading.lazyTools
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.plugins.logging.LogLevel
@@ -157,7 +158,9 @@ object AgentRuntime {
             memory(memory)
             llmProvider(provider)
             tools(toolRegistry.copy())
-            lazyTools(lazyToolRegistry)
+            // lazy 表一表一 agent：每次装配快照一张，切会话 / New 重建 agent 不会争同一个
+            // 补装钩子（共享池本身不绑定任何 agent）
+            lazyTools(lazyToolRegistry.copy())
             skills(skillRegistry)
             mcps(mcpRegistry)
             hook(hookPipeline.copy())
