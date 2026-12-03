@@ -8,6 +8,7 @@ import io.github.yeyi.agent.tool.Tool
 import io.github.yeyi.agent.tool.ToolRegistry
 import io.github.yeyi.agent.tool.copy
 import io.github.yeyi.agent.tool.lazy_loading.LazyToolRegistry
+import io.github.yeyi.agent.tool.lazy_loading.copy
 import io.github.yeyi.agent.toolset.ToolsetRegistry
 
 internal class BeastAssembler(
@@ -26,40 +27,49 @@ internal class BeastAssembler(
     suspend fun assemble(selection: Selection): Beast {
         return try {
             assembleHorse(selection)
-        } catch (_: IllegalStateException) {
+        } catch (_: SelectionUnavailable) {
             buildOx()
         }
     }
+
+    /**
+     * selection 指向的能力在注册表里不存在 —— 唯一允许降级为 Ox 的故障。
+     *
+     * 不能用笼统的 [IllegalStateException] 做判据：Horse 装配中的工具重名、插件安装失败、
+     * lazy 表误绑定等都会抛它，被当成「找不到」吞掉后只会表现为 worker 静默变成 Ox。
+     */
+    private class SelectionUnavailable(message: String) : IllegalStateException(message)
 
     private suspend fun assembleHorse(selection: Selection): Horse {
         var instructions: String? = null
         var tools: List<Tool>? = null
 
-        val notFoundError =
-            { error("assembleHorse: ${selection.type} not found: ${selection.name}") }
+        fun unavailable(): Nothing = throw SelectionUnavailable(
+            "assembleHorse: ${selection.type} not found: ${selection.name}"
+        )
         when (selection) {
             is Selection.Tool -> {
                 val tool = lazyToolRegistry?.all()?.firstOrNull { it.name == selection.name }?.tool
-                    ?: notFoundError.invoke()
+                    ?: unavailable()
                 tools = listOf(tool)
             }
 
             is Selection.Toolset -> {
                 val toolset = toolsetRegistry?.all()?.firstOrNull { it.name == selection.name }
-                    ?: notFoundError.invoke()
+                    ?: unavailable()
                 tools = toolset.all()
             }
 
             is Selection.Skill -> {
                 val skill = skillRegistry?.all()?.firstOrNull { it.name == selection.name }
-                    ?: notFoundError.invoke()
+                    ?: unavailable()
                 instructions = skill.load()
                 if (skill.standalone) tools = emptyList()
             }
 
             is Selection.Subagent -> {
                 val subagent = subagentRegistry?.all()?.firstOrNull { it.name == selection.name }
-                    ?: notFoundError.invoke()
+                    ?: unavailable()
                 instructions = subagent.load()
                 tools = subagent.tools
             }
@@ -75,7 +85,9 @@ internal class BeastAssembler(
         // tools == null 表示无法预处理工具
         if (tools == null) {
             toolRegistry = this.toolRegistry?.copy()
-            lazyToolRegistry = this.lazyToolRegistry
+            // lazy 表一表一 agent：共享池本身不能交给 worker，否则第二个 beast 装配时
+            // 与第一个争同一个补装钩子。这里快照一张副本，dispatch 时刻之前的注册都可见。
+            lazyToolRegistry = this.lazyToolRegistry?.copy()
             toolsetRegistry = this.toolsetRegistry
         } else {
             toolRegistry = ToolRegistry().apply { register(tools) }
@@ -98,7 +110,7 @@ internal class BeastAssembler(
         llmProvider = llmProvider,
         persona = basePersona,
         toolRegistry = toolRegistry?.copy(),
-        lazyToolRegistry = lazyToolRegistry,
+        lazyToolRegistry = lazyToolRegistry?.copy(),
         toolsetRegistry = toolsetRegistry,
         skillRegistry = skillRegistry,
         subagentRegistry = subagentRegistry,
