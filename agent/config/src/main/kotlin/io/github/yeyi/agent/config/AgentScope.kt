@@ -30,8 +30,9 @@ import io.github.yeyi.agent.toolset.toolsets
  * **可缓存**：缓存 scope 的目的在于**持有运行时组件以便动态调整**——按 session 留存后，
  * 仍可向 [toolRegistry] 等注册表增删条目，改动在 agent 的下一轮请求即可见，无需重建 agent。
  * 定义后续变化不影响已解析的 scope；runtime 注册表的后续增删由 [AgentRuntime.syncScopes]
- * 按「只增不删」补入（scope 自己的条目不受影响）。解析时记录的定义名单是边界：
- * 名单 scope 只补名单内新出现的条目，名单为 null 的全量 scope 补入全部新增。
+ * 按「只增不删」补入（scope 自己的条目不受影响）。定义名单同时是权限边界：
+ * null 表示该类能力全量跟随；空名单表示显式禁用（不安装该类通道）；非空名单只补名单内
+ * 条目——解析时未命中的名字不会让该类能力缺失，注册表仍保留（可能为空），待后续同步补入。
  *
  * scope 只应 [spawn] 一次：插件安装与 agent 专属工具生成都在组装时完成，重复组装会因
  * 同名工具冲突失败；需要另一个 agent 时重新 resolve 出新的 scope。

@@ -203,7 +203,7 @@ class AgentResolverTest {
 
         val info = runtime.resolveForTest(definition)
 
-        assertTrue(info.toolRegistry == null || info.toolRegistry.all().isEmpty())
+        assertNull(info.toolRegistry)
         assertNull(info.lazyToolRegistry)
     }
 
@@ -725,20 +725,142 @@ class AgentResolverTest {
     }
 
     @Test
-    fun `syncScopes only adds names listed in the definition`() = runTest {
+    fun `syncScopes ignores entries outside the definition list`() = runTest {
         val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
             register(createTool("weather"))
+            register(createTool("news"))
             register(createTool("search"))
         }
         val runtime = AgentRuntime(toolRegistry = toolRegistry)
         val scope = runtime.resolveForTest(createTestDefinition(tools = listOf("weather", "news")))
 
-        // 解析时已存在但被名单排除的 search 不应补入；名单内的 news 之后出现应补入
-        toolRegistry.register(createTool("news"))
+        // 名单外的存量（search）与后续新增（other）都不补入
         toolRegistry.register(createTool("other"))
         runtime.syncScopes()
 
         assertEquals(setOf("weather", "news"), scope.toolRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `resolve keeps the registry and syncScopes fills a missing listed tool`() = runTest {
+        val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
+            register(createTool("weather"))
+        }
+        val runtime = AgentRuntime(toolRegistry = toolRegistry)
+        val scope = runtime.resolveForTest(createTestDefinition(tools = listOf("weather", "later")))
+
+        // 未命中只告警：名单已声明该能力，命中的条目照常装
+        assertEquals(setOf("weather"), scope.toolRegistry!!.all().map { it.name }.toSet())
+
+        toolRegistry.register(createTool("later"))
+        runtime.syncScopes()
+
+        assertEquals(setOf("weather", "later"), scope.toolRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `resolve keeps an empty toolset registry when a listed name is missing`() = runTest {
+        val toolsetRegistry = io.github.yeyi.agent.toolset.ToolsetRegistry()
+        val runtime = AgentRuntime(toolsetRegistry = toolsetRegistry)
+        val scope = runtime.resolveForTest(createTestDefinition(toolsets = listOf("k8s")))
+
+        // 零命中：表存在但为空（不是 null）—— null 只表示未配置或显式禁用
+        assertTrue(scope.toolsetRegistry!!.all().isEmpty())
+
+        toolsetRegistry.register(Toolset("k8s", "K8s"))
+        runtime.syncScopes()
+
+        assertEquals(setOf("k8s"), scope.toolsetRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `resolve keeps an empty skill registry when a listed name is missing`() = runTest {
+        val skillRegistry = io.github.yeyi.agent.skill.SkillRegistry()
+        val runtime = AgentRuntime(skillRegistry = skillRegistry)
+        val scope = runtime.resolveForTest(createTestDefinition(skills = listOf("k8sSkill")))
+
+        assertTrue(scope.skillRegistry!!.all().isEmpty())
+
+        skillRegistry.register(createSkill("k8sSkill"))
+        runtime.syncScopes()
+
+        assertEquals(setOf("k8sSkill"), scope.skillRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `resolve keeps an empty subagent registry when a listed name is missing`() = runTest {
+        val subagentRegistry = io.github.yeyi.agent.subagent.SubagentRegistry()
+        val runtime = AgentRuntime(subagentRegistry = subagentRegistry)
+        val scope = runtime.resolveForTest(createTestDefinition(subagents = listOf("k8sSubagent")))
+
+        assertTrue(scope.subagentRegistry!!.all().isEmpty())
+
+        subagentRegistry.register(createSubagent("k8sSubagent"))
+        runtime.syncScopes()
+
+        assertEquals(setOf("k8sSubagent"), scope.subagentRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `resolve keeps an empty lazy registry when the list has no lazy tools`() = runTest {
+        val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
+            register(createTool("weather"))
+        }
+        val lazyToolRegistry = LazyToolRegistry().apply {
+            register(LazyTool(createTool("lazyWeather")))
+        }
+        val runtime = AgentRuntime(toolRegistry = toolRegistry, lazyToolRegistry = lazyToolRegistry)
+        val scope = runtime.resolveForTest(createTestDefinition(tools = listOf("weather")))
+
+        // 名单里没有 lazy 条目 ≠ 禁用 lazy：表保留但为空，通道由 spawn 侧 lazyTools 按内容决定
+        assertTrue(scope.lazyToolRegistry!!.all().isEmpty())
+
+        lazyToolRegistry.register(LazyTool(createTool("lazyLater")))
+        runtime.syncScopes() // 名单不含 lazyLater：表存在也不补
+
+        assertTrue(scope.lazyToolRegistry!!.all().isEmpty())
+    }
+
+    @Test
+    fun `syncScopes fills a missing listed lazy tool`() = runTest {
+        val lazyToolRegistry = LazyToolRegistry()
+        val runtime = AgentRuntime(lazyToolRegistry = lazyToolRegistry)
+        val scope = runtime.resolveForTest(createTestDefinition(tools = listOf("lazyLater")))
+
+        assertTrue(scope.lazyToolRegistry!!.all().isEmpty())
+
+        lazyToolRegistry.register(LazyTool(createTool("lazyLater")))
+        runtime.syncScopes()
+
+        assertEquals(setOf("lazyLater"), scope.lazyToolRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `resolve does not project a lazy registry when runtime has none`() = runTest {
+        val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
+            register(createTool("weather"))
+        }
+        // runtime 未提供 lazy 表 = 全局无 lazy 能力
+        val runtime = AgentRuntime(toolRegistry = toolRegistry)
+        val scope = runtime.resolveForTest(createTestDefinition(tools = listOf("weather")))
+
+        assertNull(scope.lazyToolRegistry)
+
+        runtime.syncScopes()
+        assertNull(scope.lazyToolRegistry)
+    }
+
+    @Test
+    fun `resolve with only a lazy runtime keeps an empty tool registry`() = runTest {
+        val lazyToolRegistry = LazyToolRegistry().apply {
+            register(LazyTool(createTool("lazyWeather")))
+        }
+        // runtime 无普通工具表：普通通道投影为空表（对 agent 与 null 等价），lazy 不受影响
+        val runtime = AgentRuntime(lazyToolRegistry = lazyToolRegistry)
+        val scope = runtime.resolveForTest(createTestDefinition(tools = listOf("lazyWeather")))
+
+        assertTrue(scope.toolRegistry!!.all().isEmpty())
+        assertEquals(setOf("lazyWeather"), scope.lazyToolRegistry!!.all().map { it.name }.toSet())
     }
 
     // ===== SpawnedAgent 测试桩 =====

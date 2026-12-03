@@ -67,7 +67,11 @@ internal object AgentResolver {
             return runtime.toolRegistry?.copy() to runtime.lazyToolRegistry?.copy()
         }
 
-        // 按名挑选：一次性快照，"此刻这些工具"就是语义本身。元素仍按引用共享，
+        // 空名单 = 显式禁用：不安装工具通道
+        if (definition.tools.isEmpty()) return null to null
+
+        // 按名挑选：未命中只告警，表仍保留（可能为空）—— 名单已声明该能力，
+        // 后续 runtime 出现同名条目时由 syncScopes 补入。元素按引用共享，
         // 其内部变化（如 toolset 成员增删）继续实时生效。
         val resolvedToolRegistry = ToolRegistry()
         val resolvedLazyToolRegistry = LazyToolRegistry()
@@ -79,20 +83,30 @@ internal object AgentResolver {
             } ?: log.warn("Runtime Tool not found: $name")
         }
 
-        return resolvedToolRegistry to resolvedLazyToolRegistry.takeUnless { it.isEmpty() }
+        // lazy 表是 runtime 能力的投影：runtime 未提供 lazy 表 = 全局无此能力，返回 null；
+        // 提供但未命中（或名单里没有 lazy 条目）才保留空表，可被 syncScopes 补入，
+        // 是否安装 lazy 通道仍由 spawn 侧 lazyTools() 按表内容决定。
+        // 普通工具表不区分：没有工具时空表与 null 对 agent 等价（都不产生工具）。
+        return resolvedToolRegistry to resolvedLazyToolRegistry.takeIf { runtime.lazyToolRegistry != null }
     }
 
-    private fun resolveToolsets(runtime: AgentRuntime, definition: AgentDefinition): ToolsetRegistry? {
+    private fun resolveToolsets(
+        runtime: AgentRuntime,
+        definition: AgentDefinition
+    ): ToolsetRegistry? {
         val runtimeRegistry = runtime.toolsetRegistry ?: return null
         // 全量：拷贝一份给本 agent —— scope 是单 agent 私有的，插件写入不落到 runtime 共享表。
         if (definition.toolsets == null) return runtimeRegistry.copy()
+
+        // 空名单 = 显式禁用：不安装该类通道
+        if (definition.toolsets.isEmpty()) return null
 
         val resolved = ToolsetRegistry()
         definition.toolsets.forEach { name ->
             runtimeRegistry.getOrNull(name)?.let { resolved.register(it) }
                 ?: log.warn("Runtime Toolset not found: $name")
         }
-        return if (resolved.isEmpty()) null else resolved
+        return resolved
     }
 
     private fun resolveSkills(runtime: AgentRuntime, definition: AgentDefinition): SkillRegistry? {
@@ -100,25 +114,34 @@ internal object AgentResolver {
         // 全量：拷贝一份给本 agent —— scope 是单 agent 私有的。
         if (definition.skills == null) return runtimeRegistry.copy()
 
+        // 空名单 = 显式禁用：不安装该类通道
+        if (definition.skills.isEmpty()) return null
+
         val resolved = SkillRegistry()
         definition.skills.forEach { name ->
             runtimeRegistry.getOrNull(name)?.let { resolved.register(it) }
                 ?: log.warn("Runtime Skill not found: $name")
         }
-        return if (resolved.isEmpty()) null else resolved
+        return resolved
     }
 
-    private fun resolveSubagents(runtime: AgentRuntime, definition: AgentDefinition): SubagentRegistry? {
+    private fun resolveSubagents(
+        runtime: AgentRuntime,
+        definition: AgentDefinition
+    ): SubagentRegistry? {
         val runtimeRegistry = runtime.subagentRegistry ?: return null
         // 全量：拷贝一份给本 agent —— scope 是单 agent 私有的。
         if (definition.subagents == null) return runtimeRegistry.copy()
+
+        // 空名单 = 显式禁用：不安装该类通道
+        if (definition.subagents.isEmpty()) return null
 
         val resolved = SubagentRegistry()
         definition.subagents.forEach { name ->
             runtimeRegistry.getOrNull(name)?.let { resolved.register(it) }
                 ?: log.warn("Runtime Subagent not found: $name")
         }
-        return if (resolved.isEmpty()) null else resolved
+        return resolved
     }
 
     private fun resolveProvider(definition: AgentDefinition): LlmProvider {
