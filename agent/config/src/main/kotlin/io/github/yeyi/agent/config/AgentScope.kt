@@ -34,6 +34,11 @@ import io.github.yeyi.agent.toolset.toolsets
  * null 表示该类能力全量跟随；空名单表示显式禁用（不安装该类通道）；非空名单只补名单内
  * 条目——解析时未命中的名字不会让该类能力缺失，注册表仍保留（可能为空），待后续同步补入。
  *
+ * **生命周期与持有**：本 scope 是拥有运行时组件、可被动态调整的句柄，runtime 只以弱引用
+ * 登记它。被动同步（[AgentRuntime.syncScopes]）只对仍被调用方持有的 scope 生效：若需要
+ * agent 随环境变化被动获得新增能力，必须让 scope 与 spawn 产物同生命周期持有；仅调用
+ * [spawn] 而不保留 scope 时，agent 停留在装配时的能力集（已装配的注册表仍可被外部写入）。
+ *
  * scope 只应 [spawn] 一次：插件安装与 agent 专属工具生成都在组装时完成，重复组装会因
  * 同名工具冲突失败；需要另一个 agent 时重新 resolve 出新的 scope。
  *
@@ -89,6 +94,9 @@ public class AgentScope(
  *
  * 组装一次：插件安装与 agent 专属工具生成都在本方法内完成，重复调用会因同名工具冲突
  * 失败；需要新 agent 时请重新 resolve。
+ *
+ * scope 被回收后 agent 仍可运行，但不会再接收 [AgentRuntime.syncScopes] 的被动同步；
+ * 需要被动同步时请保持 scope 与产物同生命周期。
  */
 public fun AgentScope.spawn(): SpawnedAgent {
     val scope = this
