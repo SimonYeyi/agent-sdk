@@ -699,6 +699,48 @@ class AgentResolverTest {
         gate.complete(Unit)
     }
 
+    @Test
+    fun `syncScopes merges new runtime entries into a full scope`() = runTest {
+        val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
+            register(createTool("tool1"))
+        }
+        val toolsetRegistry = io.github.yeyi.agent.toolset.ToolsetRegistry().apply {
+            register(Toolset("ts1", "Toolset 1"))
+        }
+        val runtime = AgentRuntime(toolRegistry = toolRegistry, toolsetRegistry = toolsetRegistry)
+        val scope = runtime.resolveForTest(createTestDefinition(tools = null, toolsets = null))
+
+        // scope 私有条目应保留
+        scope.toolRegistry!!.register(createTool("local"))
+
+        toolRegistry.register(createTool("tool2"))
+        toolsetRegistry.register(Toolset("ts2", "Toolset 2"))
+        runtime.syncScopes()
+
+        assertEquals(
+            setOf("tool1", "local", "tool2"),
+            scope.toolRegistry!!.all().map { it.name }.toSet()
+        )
+        assertEquals(setOf("ts1", "ts2"), scope.toolsetRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `syncScopes only adds names listed in the definition`() = runTest {
+        val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
+            register(createTool("weather"))
+            register(createTool("search"))
+        }
+        val runtime = AgentRuntime(toolRegistry = toolRegistry)
+        val scope = runtime.resolveForTest(createTestDefinition(tools = listOf("weather", "news")))
+
+        // 解析时已存在但被名单排除的 search 不应补入；名单内的 news 之后出现应补入
+        toolRegistry.register(createTool("news"))
+        toolRegistry.register(createTool("other"))
+        runtime.syncScopes()
+
+        assertEquals(setOf("weather", "news"), scope.toolRegistry!!.all().map { it.name }.toSet())
+    }
+
     // ===== SpawnedAgent 测试桩 =====
 
     /** 立即返回固定回复的 LLM。 */
