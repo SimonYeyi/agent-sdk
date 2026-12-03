@@ -35,8 +35,8 @@ internal class BeastAssembler(
     /**
      * selection 指向的能力在注册表里不存在 —— 唯一允许降级为 Ox 的故障。
      *
-     * 不能用笼统的 [IllegalStateException] 做判据：Horse 装配中的工具重名、插件安装失败、
-     * lazy 表误绑定等都会抛它，被当成「找不到」吞掉后只会表现为 worker 静默变成 Ox。
+     * 其它装配异常（工具重名、插件安装失败、lazy 表误绑定等）都是真 bug，必须暴露；
+     * 用 [IllegalStateException] 做笼统判据会把它们静默降级成 Ox，只剩行为异常可观察。
      */
     private class SelectionUnavailable(message: String) : IllegalStateException(message)
 
