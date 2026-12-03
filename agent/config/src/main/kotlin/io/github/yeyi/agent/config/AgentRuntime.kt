@@ -110,7 +110,9 @@ public class AgentRuntime(
 
 /**
  * 解析出单个 agent 的 [AgentScope] 并按弱引用登记：本次解析使用的定义名单成为该 scope
- * 在后续 [AgentRuntime.syncScopes] 中的边界（名单为 null 时按全量跟随）。
+ * 在后续 [AgentRuntime.syncScopes] 中的边界（名单为 null 时按全量跟随）。名单为空表示
+ * 显式禁用该类能力；非空名单中当前未命中的名字只告警，注册表仍保留（可能为空），
+ * 待 runtime 后续注册后由 [AgentRuntime.syncScopes] 补入。
  */
 public fun AgentRuntime.resolve(
     definition: AgentDefinition,
