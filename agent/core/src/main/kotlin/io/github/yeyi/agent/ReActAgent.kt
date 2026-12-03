@@ -48,15 +48,15 @@ public class ReActAgent internal constructor(
     private val id: String,
     private val persona: AgentPersona,
     private val llmProvider: LlmProvider,
-    private val toolRegistry: ToolRegistry,
     memory: Memory,
-    private val modalityAdapter: ModalityAdapter,
-    private val maxRounds: Int,
+    private val maxMemoryRounds: Int,
     private val maxIterations: Int,
+    private val modalityAdapter: ModalityAdapter,
     private val hook: AgentHook = NoOpAgentHook,
+    private val toolRegistry: ToolRegistry,
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : OmniAgent {
-    private val memory = RoundsBoundedMemory(RepairedMemory(memory), maxRounds, llmProvider)
+    private val memory = RoundsBoundedMemory(RepairedMemory(memory), maxMemoryRounds, llmProvider)
 
     /**
      * agent 私有执行 scope —— 回合生命周期归 agent，订阅只是观察。
@@ -309,7 +309,7 @@ public class ReActAgent internal constructor(
     private suspend fun loop(turn: AgentTurn) {
         // 本轮上下文：循环外的第 0 次 —— 第一次迭代之前就得有一个可读的。
         // 记忆压缩钩子挂在轮次开头，紧随其后的 query 归档写入就可能触发压缩
-        // （老对话已超 maxRounds 时是常事），钩子要拿 context；
+        // （老对话已超 maxMemoryRounds 时是常事），钩子要拿 context；
         // 失败路径同理 —— 迭代之前就失败时 onRunFailed 也要有。
         // 循环内每轮迭代由 loopOnce 刷新成当轮的上下文。
         turn.iterationContext = buildContext(turn.iterations)
@@ -532,7 +532,7 @@ public class ReActAgent internal constructor(
         maxIterations = maxIterations,
         currentIteration = currentIteration,
         memory = ReadOnlyMemory(memory),
-        maxMemoryRounds = maxRounds,
+        maxMemoryRounds = maxMemoryRounds,
         llmProvider = llmProvider,
         tools = toolRegistry.all(),
     )

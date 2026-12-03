@@ -13,13 +13,13 @@ import io.github.yeyi.agent.toolset.ToolsetRegistry
 
 internal class BeastAssembler(
     private val llmProvider: LlmProvider,
+    private val maxMemoryRounds: Int,
+    private val maxIterations: Int,
     private val toolRegistry: ToolRegistry?,
     private val lazyToolRegistry: LazyToolRegistry?,
     private val toolsetRegistry: ToolsetRegistry?,
     private val skillRegistry: SkillRegistry?,
     private val subagentRegistry: SubagentRegistry?,
-    private val maxIterations: Int,
-    private val maxRounds: Int,
 ) {
     private val basePersona: AgentPersona
         get() = AgentPersona("你是一个牛马，需努力完成任务，不可弄虚作假").personality("寡言少语")
@@ -98,23 +98,23 @@ internal class BeastAssembler(
         return Horse(
             llmProvider,
             persona,
+            maxMemoryRounds,
+            maxIterations,
             toolRegistry,
             lazyToolRegistry,
-            toolsetRegistry,
-            maxIterations,
-            maxRounds
+            toolsetRegistry
         )
     }
 
     private fun buildOx(): Ox = Ox(
         llmProvider = llmProvider,
         persona = basePersona,
+        maxMemoryRounds = maxMemoryRounds,
+        maxIterations = maxIterations,
         toolRegistry = toolRegistry?.copy(),
         lazyToolRegistry = lazyToolRegistry?.copy(),
         toolsetRegistry = toolsetRegistry,
         skillRegistry = skillRegistry,
         subagentRegistry = subagentRegistry,
-        maxIterations = maxIterations,
-        maxRounds = maxRounds,
     )
 }

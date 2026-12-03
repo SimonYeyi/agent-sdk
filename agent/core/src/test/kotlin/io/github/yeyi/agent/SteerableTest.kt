@@ -138,7 +138,7 @@ class SteerableTest {
             toolRegistry = registryOf(),
             memory = mem,
             modalityAdapter = DefaultModalityAdapter(null),
-            maxRounds = 20,
+            maxMemoryRounds = 20,
             maxIterations = 5,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
@@ -160,7 +160,7 @@ class SteerableTest {
             toolRegistry = registryOf(),
             memory = mem,
             modalityAdapter = DefaultModalityAdapter(null),
-            maxRounds = 20,
+            maxMemoryRounds = 20,
             maxIterations = 5,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
@@ -194,7 +194,7 @@ class SteerableTest {
             toolRegistry = registryOf(echo),
             memory = mem,
             modalityAdapter = DefaultModalityAdapter(null),
-            maxRounds = 20,
+            maxMemoryRounds = 20,
             maxIterations = 5,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
@@ -245,7 +245,7 @@ class SteerableTest {
             toolRegistry = registryOf(),
             memory = mem,
             modalityAdapter = DefaultModalityAdapter(null),
-            maxRounds = 20,
+            maxMemoryRounds = 20,
             maxIterations = 5,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
@@ -296,7 +296,7 @@ class SteerableTest {
             toolRegistry = registryOf(),
             memory = mem,
             modalityAdapter = DefaultModalityAdapter(null),
-            maxRounds = 20,
+            maxMemoryRounds = 20,
             maxIterations = 5,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
@@ -341,7 +341,7 @@ class SteerableTest {
             toolRegistry = registryOf(echo),
             memory = mem,
             modalityAdapter = DefaultModalityAdapter(null),
-            maxRounds = 20,
+            maxMemoryRounds = 20,
             maxIterations = 5,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
@@ -396,7 +396,7 @@ class SteerableTest {
             toolRegistry = registryOf(),
             memory = mem,
             modalityAdapter = DefaultModalityAdapter(null),
-            maxRounds = 20,
+            maxMemoryRounds = 20,
             maxIterations = 5,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
@@ -438,7 +438,7 @@ class SteerableTest {
             toolRegistry = registryOf(),
             memory = mem,
             modalityAdapter = DefaultModalityAdapter(null),
-            maxRounds = 20,
+            maxMemoryRounds = 20,
             maxIterations = 5,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
@@ -476,7 +476,7 @@ class SteerableTest {
             toolRegistry = registryOf(),
             memory = mem,
             modalityAdapter = DefaultModalityAdapter(null),
-            maxRounds = 20,
+            maxMemoryRounds = 20,
             maxIterations = 5,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
@@ -533,7 +533,7 @@ class SteerableTest {
             toolRegistry = registryOf(),
             memory = mem,
             modalityAdapter = DefaultModalityAdapter(null),
-            maxRounds = 20,
+            maxMemoryRounds = 20,
             maxIterations = 5,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
@@ -594,7 +594,7 @@ class SteerableTest {
             toolRegistry = registryOf(),
             memory = mem,
             modalityAdapter = DefaultModalityAdapter(null),
-            maxRounds = 20,
+            maxMemoryRounds = 20,
             maxIterations = 5,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
@@ -634,7 +634,7 @@ class SteerableTest {
                     toolRegistry = registryOf(),
                     memory = InMemoryMemory(),
                     modalityAdapter = DefaultModalityAdapter(null),
-                    maxRounds = 20,
+                    maxMemoryRounds = 20,
                     maxIterations = 5
                 )
                 val events = Collections.synchronizedList(mutableListOf<AgentEvent>())
@@ -680,7 +680,7 @@ class SteerableTest {
             toolRegistry = registryOf(),
             memory = mem,
             modalityAdapter = DefaultModalityAdapter(null),
-            maxRounds = 20,
+            maxMemoryRounds = 20,
             maxIterations = 5,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
@@ -731,7 +731,7 @@ class SteerableTest {
             toolRegistry = registryOf(),
             memory = InMemoryMemory(),
             modalityAdapter = DefaultModalityAdapter(null),
-            maxRounds = 20,
+            maxMemoryRounds = 20,
             maxIterations = 5
         )
 
@@ -779,7 +779,7 @@ class SteerableTest {
                 toolRegistry = registryOf(),
                 memory = mem,
                 modalityAdapter = DefaultModalityAdapter(null),
-                maxRounds = 20,
+                maxMemoryRounds = 20,
                 maxIterations = 5,
                 dispatcher = StandardTestDispatcher(testScheduler)
             )

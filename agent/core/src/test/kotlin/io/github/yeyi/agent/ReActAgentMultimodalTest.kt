@@ -25,7 +25,7 @@ class ReActAgentMultimodalTest {
             toolRegistry = ToolRegistry(),
             memory = memory,
             modalityAdapter = DefaultModalityAdapter(null),
-            maxRounds = 20,
+            maxMemoryRounds = 20,
             maxIterations = 5,
             dispatcher = StandardTestDispatcher(testScheduler)
         )

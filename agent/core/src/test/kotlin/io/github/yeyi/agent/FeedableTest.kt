@@ -39,7 +39,7 @@ class FeedableTest {
         toolRegistry = registryOf(),
         memory = mem,
         modalityAdapter = DefaultModalityAdapter(null),
-        maxRounds = 20,
+        maxMemoryRounds = 20,
         maxIterations = 5,
         dispatcher = dispatcher,
     )

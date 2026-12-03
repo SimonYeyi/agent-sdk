@@ -98,7 +98,7 @@ class BossAgentIntegrationTest {
             subagentRegistry = null,
             toolsetRegistry = null,
             maxIterations = 1,
-            maxRounds = 5,
+            maxMemoryRounds = 5,
         )
         val pasture = Pasture(assembler = assembler, scope = scope)
         runBlocking { pasture.observe(bb) }
@@ -165,7 +165,7 @@ class BossAgentIntegrationTest {
             subagentRegistry = null,
             toolsetRegistry = null,
             maxIterations = 1,
-            maxRounds = 5,
+            maxMemoryRounds = 5,
         )
         val pasture = Pasture(assembler = assembler, scope = scope)
         runBlocking { pasture.observe(bb) }

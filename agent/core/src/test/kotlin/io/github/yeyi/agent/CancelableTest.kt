@@ -110,7 +110,7 @@ class CancelableTest {
         toolRegistry = registryOf(),
         memory = InMemoryMemory(),
         modalityAdapter = DefaultModalityAdapter(null),
-        maxRounds = 20,
+        maxMemoryRounds = 20,
         maxIterations = 5,
         dispatcher = StandardTestDispatcher(testScheduler),
     )
@@ -481,7 +481,7 @@ class CancelableTest {
                 toolRegistry = registryOf(),
                 memory = InMemoryMemory(),
                 modalityAdapter = DefaultModalityAdapter(null),
-                maxRounds = 20,
+                maxMemoryRounds = 20,
                 maxIterations = 5,
                 dispatcher = Dispatchers.Default,
             )

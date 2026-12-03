@@ -83,7 +83,7 @@ class AgentHookTest {
         )
         val agent = ReActAgent(
             id = "test",
-            persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(EchoTool()), memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxRounds = 20, maxIterations = 5, hook = hook,
+            persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(EchoTool()), memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxMemoryRounds = 20, maxIterations = 5, hook = hook,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
         agent.run(AgentQuery.text("hi")).awaitResult()
@@ -119,7 +119,7 @@ class AgentHookTest {
         )
         val agent = ReActAgent(
             id = "test",
-            persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(EchoTool()), memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxRounds = 20, maxIterations = 5, hook = hook,
+            persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(EchoTool()), memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxMemoryRounds = 20, maxIterations = 5, hook = hook,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
         agent.runStream(AgentQuery.text("hi")).awaitResult()
@@ -153,7 +153,7 @@ class AgentHookTest {
         val agent = ReActAgent(
             id = "test",
             persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(),
-            memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxRounds = 20, maxIterations = 5, hook = hook,
+            memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxMemoryRounds = 20, maxIterations = 5, hook = hook,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
 
@@ -194,7 +194,7 @@ class AgentHookTest {
         val agent = ReActAgent(
             id = "test",
             persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(),
-            memory = memory, modalityAdapter = DefaultModalityAdapter(null), maxRounds = 20, maxIterations = 5, hook = hook,
+            memory = memory, modalityAdapter = DefaultModalityAdapter(null), maxMemoryRounds = 20, maxIterations = 5, hook = hook,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
         agent.run(AgentQuery.text("hi")).awaitResult()
@@ -225,7 +225,7 @@ class AgentHookTest {
         )
         val agent = ReActAgent(
             id = "test",
-            persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(), memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxRounds = 20, maxIterations = 5, hook = throwingHook,
+            persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(), memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxMemoryRounds = 20, maxIterations = 5, hook = throwingHook,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
         val result = agent.run(AgentQuery.text("hi")).awaitResult()
@@ -253,7 +253,7 @@ class AgentHookTest {
         // maxIterations=1,浼氱珛鍒?emit Failed(MaxIterations)
         val agent = ReActAgent(
             id = "test",
-            persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(EchoTool()), memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxRounds = 20, maxIterations = 1, hook = errorHook,
+            persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(EchoTool()), memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxMemoryRounds = 20, maxIterations = 1, hook = errorHook,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
         agent.run(AgentQuery.text("hi")).toList()
@@ -274,7 +274,7 @@ class AgentHookTest {
         )
         val agent = ReActAgent(
             id = "test",
-            persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(), memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxRounds = 20, maxIterations = 5, hook = throwingHook,
+            persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(), memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxMemoryRounds = 20, maxIterations = 5, hook = throwingHook,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
         val result = agent.run(AgentQuery.text("hi")).awaitResult()
@@ -307,7 +307,7 @@ class AgentHookTest {
         )
         val agent = ReActAgent(
             id = "test",
-            persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(EchoTool()), memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxRounds = 20, maxIterations = 5, hook = throwingHook,
+            persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(EchoTool()), memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxMemoryRounds = 20, maxIterations = 5, hook = throwingHook,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
         val result = agent.run(AgentQuery.text("hi")).awaitResult()
@@ -332,7 +332,7 @@ class AgentHookTest {
         }
         val agent = ReActAgent(
             id = "test",
-            persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(), memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxRounds = 20, maxIterations = 5, hook = errorHook,
+            persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(), memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxMemoryRounds = 20, maxIterations = 5, hook = errorHook,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
         val events = agent.run(AgentQuery.text("hi")).toList()
@@ -358,7 +358,7 @@ class AgentHookTest {
         }
         val agent = ReActAgent(
             id = "test",
-            persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(), memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxRounds = 20, maxIterations = 5, hook = errorHook,
+            persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(), memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxMemoryRounds = 20, maxIterations = 5, hook = errorHook,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
         val events = agent.run(AgentQuery.text("hi")).toList()
@@ -389,7 +389,7 @@ class AgentHookTest {
         }
         val agent = ReActAgent(
             id = "test", persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(),
-            memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxRounds = 20, maxIterations = 5, hook = hook,
+            memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxMemoryRounds = 20, maxIterations = 5, hook = hook,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
         val events = agent.run(AgentQuery.text("hi")).toList()
@@ -419,7 +419,7 @@ class AgentHookTest {
         val agent = ReActAgent(
             id = "test",
             persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(EchoTool()),
-            memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxRounds = 20, maxIterations = 5, hook = hook,
+            memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxMemoryRounds = 20, maxIterations = 5, hook = hook,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
         val events2 = agent.run(AgentQuery.text("hi")).toList()
@@ -448,7 +448,7 @@ class AgentHookTest {
         val agent = ReActAgent(
             id = "test",
             persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(EchoTool()),
-            memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxRounds = 20, maxIterations = 5, hook = hook,
+            memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxMemoryRounds = 20, maxIterations = 5, hook = hook,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
         val result = agent.run(AgentQuery.text("hi")).awaitResult()
@@ -477,7 +477,7 @@ class AgentHookTest {
         val agent = ReActAgent(
             id = "test",
             persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(EchoTool()),
-            memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxRounds = 20, maxIterations = 5, hook = hook,
+            memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxMemoryRounds = 20, maxIterations = 5, hook = hook,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
         val result = agent.run(AgentQuery.text("hi")).awaitResult()
@@ -514,7 +514,7 @@ class AgentHookTest {
         val agent = ReActAgent(
             id = "test",
             persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(EchoTool()),
-            memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxRounds = 20, maxIterations = 5, hook = hook,
+            memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxMemoryRounds = 20, maxIterations = 5, hook = hook,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
         val result = agent.run(AgentQuery.text("hi")).awaitResult()
@@ -543,7 +543,7 @@ class AgentHookTest {
         val agent = ReActAgent(
             id = "test",
             persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(EchoTool()),
-            memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxRounds = 20, maxIterations = 5, hook = hook,
+            memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxMemoryRounds = 20, maxIterations = 5, hook = hook,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
         val result = agent.run(AgentQuery.text("hi")).awaitResult()
@@ -575,7 +575,7 @@ class AgentHookTest {
         val agent = ReActAgent(
             id = "test",
             persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(),
-            memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxRounds = 20, maxIterations = 5, hook = hook,
+            memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxMemoryRounds = 20, maxIterations = 5, hook = hook,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
         agent.run(AgentQuery.text("hi")).awaitResult()
@@ -637,7 +637,7 @@ class AgentHookTest {
         val agent = ReActAgent(
             id = "test",
             persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(EchoTool()),
-            memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxRounds = 20, maxIterations = 5, hook = hook,
+            memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxMemoryRounds = 20, maxIterations = 5, hook = hook,
             dispatcher = StandardTestDispatcher(testScheduler)
         )
         agent.run(AgentQuery.text("hi")).awaitResult()

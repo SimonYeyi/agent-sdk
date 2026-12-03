@@ -39,7 +39,7 @@ public class AgentBuilder {
     private var persona: AgentPersona = AgentPersona("You are a helpful assistant.")
     private var llmProvider: LlmProvider? = null
     private var memory: Memory = InMemoryMemory()
-    private var maxRounds: Int = 20
+    private var maxMemoryRounds: Int = 20
     private var maxIterations: Int = 20
     private var modalityAdapter: ModalityAdapter? = null
     private var hook: AgentHook = NoOpAgentHook
@@ -76,7 +76,7 @@ public class AgentBuilder {
      */
     public fun memory(memory: Memory, maxRounds: Int = 20) {
         this.memory = memory
-        this.maxRounds = maxRounds
+        this.maxMemoryRounds = maxRounds
     }
 
     /** 设置最大迭代次数（LLM 调用次数），默认 20。 */
@@ -203,7 +203,7 @@ public class AgentBuilder {
             persona = persona,
             llmProvider = provider,
             memory = memory,
-            maxRounds = maxRounds,
+            maxMemoryRounds = maxMemoryRounds,
             maxIterations = maxIterations,
             modalityAdapter = modalityAdapter,
             hook = hook,
