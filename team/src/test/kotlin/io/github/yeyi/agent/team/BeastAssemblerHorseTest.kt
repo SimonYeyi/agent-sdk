@@ -336,8 +336,8 @@ class BeastAssemblerHorseTest {
     }
 
     @Test
-    fun assemblyFailureOtherThanNotFoundIsNotSwallowed() {
-        // 只有 selection 找不到才允许降级 Ox；其它 IllegalStateException 必须冒泡
+    fun assemblyFailureOtherThanSelectionUnavailableIsNotSwallowed() {
+        // 只有 selection 找不到才降级 Ox；其它装配异常是真 bug，必须冒泡
         val skillReg = SkillRegistry().apply {
             register(object : Skill {
                 override val name: String = "broken"
