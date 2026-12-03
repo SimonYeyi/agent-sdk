@@ -64,7 +64,7 @@ class McpTest {
         toolCallId = "test",
         agentContext = testAgentContext(
             llmProvider = StubLlm(),
-            maxRounds = 1,
+            maxMemoryRounds = 1,
         ),
     )
 
