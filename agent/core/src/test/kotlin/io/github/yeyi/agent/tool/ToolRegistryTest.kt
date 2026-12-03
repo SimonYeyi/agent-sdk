@@ -2,6 +2,7 @@ package io.github.yeyi.agent.tool
 
 import io.github.yeyi.agent.AgentException
 import kotlinx.serialization.json.JsonElement
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -48,22 +49,33 @@ class ToolRegistryTest {
         val writers = 8
         val perWriter = 100
         val gate = CountDownLatch(1)
+        // 子线程里的异常不会自动让测试失败，统一收集后断言
+        val failures = CopyOnWriteArrayList<Throwable>()
 
         val writerThreads = (0 until writers).map { w ->
             Thread {
-                gate.await()
-                repeat(perWriter) { i -> registry.register(testTool("w${w}_$i")) }
+                try {
+                    gate.await()
+                    repeat(perWriter) { i -> registry.register(testTool("w${w}_$i")) }
+                } catch (t: Throwable) {
+                    failures += t
+                }
             }.apply { start() }
         }
         val readerThread = Thread {
-            gate.await()
-            repeat(2_000) { registry.all().size }
+            try {
+                gate.await()
+                repeat(2_000) { registry.all().size }
+            } catch (t: Throwable) {
+                failures += t
+            }
         }.apply { start() }
 
         gate.countDown()
         writerThreads.forEach { it.join() }
         readerThread.join()
 
+        assertTrue(failures.isEmpty(), "worker threads failed: $failures")
         assertEquals(writers * perWriter, registry.all().size)
     }
 
