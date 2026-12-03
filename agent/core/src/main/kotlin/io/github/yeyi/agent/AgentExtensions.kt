@@ -4,7 +4,6 @@ import io.github.yeyi.agent.llm.ToolDefinition
 import io.github.yeyi.agent.tool.Tool
 import io.github.yeyi.agent.tool.ToolParameters
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -41,7 +40,7 @@ public fun Tool.toDefinition(): ToolDefinition {
  * Flow 自身异常按 Flow 协议传播。
  */
 public suspend fun Flow<AgentEvent>.awaitResult(): AgentResult {
-    val terminated = filter { it.isTerminal }.first()
+    val terminated = first { it.isTerminal }
     return when (terminated) {
         is AgentEvent.Final -> terminated.result
         is AgentEvent.Failed -> throw terminated.cause
