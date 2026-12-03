@@ -33,8 +33,12 @@ public class LazyToolRegistry(
     }
 
     /**
-     * 挂上入口补装钩子。只允许一次：钩子与 agent 的工具表绑定，多个 agent 共用一张表
-     * 会互相覆盖且入口重复注册，故直接失败。
+     * 挂上入口补装钩子。只允许一次：钩子与 agent 的工具表绑定。
+     *
+     * 钩子被表强引用，生命周期与表相同。回调通常闭包了装配期的 [io.github.yeyi.agent.AgentPluginContext]
+     * （入口安装器要借它往工具表写入口），而后者持有 persona / 工具表等构件——表比 agent 活得
+     * 久时，这些构件会被反向滞留。因此表必须与 agent 同生命周期：不要挂到全局表或跨 agent
+     * 共享表上，为每个 agent `copy()` 一张。
      */
     internal fun attachOnRegister(listener: (LazyTool) -> Unit) {
         synchronized(this) {

@@ -24,9 +24,11 @@ import io.github.yeyi.agent.AgentBuilder
  * （不会掀翻本轮）。[ToolRegistry][io.github.yeyi.agent.tool.ToolRegistry] 本身没有卸载通道，
  * 需要彻底移除入口只能重建 agent（新建 builder + 空表）。
  *
- * [registry] 应与装配出的 agent 同生命周期（每个 agent 准备一张独立表）：入口安装器会在表上挂补装钩子。
- * 若把跨 agent 共享的表直接交给本方法，agent 的 persona/工具表会被反向滞留，且为第二个 agent 装配时
- * 会因钩子已存在而抛 [IllegalStateException] —— 多 agent 请各自 `copy()`。
+ * [registry] 必须与装配出的 agent 同生命周期：补装钩子挂在表上，钩子里的入口安装器持有
+ * [io.github.yeyi.agent.AgentPluginContext]，后者含着装配期的 persona / 工具表等构件——表若比
+ * agent 活得久（全局单例表、跨 agent 共享的表），agent 被回收后这些构件仍被表反向滞留。
+ * 组装时不要传全局表：每个 agent 准备一张，跨 agent 复用的池请先 `copy()` 派生再传入
+ * （直接传共享表还会在第二个 agent 装配时因钩子已存在而抛 [IllegalStateException]）。
  *
  * @param registry LazyTool 注册中心，含所有待注册的 LazyTool 实例
  */

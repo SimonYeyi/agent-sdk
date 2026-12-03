@@ -35,6 +35,10 @@ internal class LazyToolsPlugin(
  * 安装是幂等的（每个 level 至多一次），并在 [install] 上同步：`register` 可能来自任意线程，
  * 而 agent 会在每轮请求构建时读取工具表。补装建议安排在回合之间，避免与本轮请求快照交错；
  * 工具表自身的并发安全由实现方负责（默认实现已同步且保持插入顺序）。
+ *
+ * 生命周期：本实例经 [LazyToolRegistry.attachOnRegister] 被表强引用，而它持有
+ * [AgentPluginContext]（含 persona / 工具表等装配期对象）——表的寿命就是这些对象的滞留时长。
+ * 因此表必须与 agent 同生命周期，组装时不可传全局表或跨 agent 共享表。
  */
 internal class EntrypointWirer(
     registry: LazyToolRegistry,
