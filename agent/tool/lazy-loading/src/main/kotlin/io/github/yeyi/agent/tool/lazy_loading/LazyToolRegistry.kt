@@ -39,8 +39,8 @@ public class LazyToolRegistry(
     internal fun attachOnRegister(listener: (LazyTool) -> Unit) {
         synchronized(this) {
             check(onRegister == null) {
-                "LazyToolRegistry is already attached to an agent; " +
-                    "use one dedicated registry per agent (copy() to isolate)"
+                "LazyToolRegistry is already attached to an agent; a registry serves exactly one agent " +
+                    "— derive one via copy() for each additional agent"
             }
             onRegister = listener
         }
@@ -48,9 +48,14 @@ public class LazyToolRegistry(
 }
 
 /**
- * 复制成一张独立注册表：容器独立、[LazyTool] 实例按引用共享。
+ * 派生一张「一表一 agent」的表：容器独立、[LazyTool] 实例按引用共享。
  *
- * 之后向任一表增删互不影响。把共享注册表交给某个 agent 时，先 [copy] 再传入即可隔离写入。
+ * 这是**装配约束**，不是可选的隔离优化：入口补装钩子是单值的，一张表只能交给一个 agent
+ * 装配（见 [attachOnRegister]）。跨 agent 共享的池本身不绑定任何 agent，把它交给某个 agent 前
+ * 必须先用本方法派生一张——直接传池会在第二个 agent 装配时因钩子已被占用而失败。
+ *
+ * 派生是一份快照：之后向源表增删不会反映到已派生的表；需要跟随后续变化时，由源表持有方
+ * 重新派生或主动向各派生表补注册。
  * 副本不继承补装钩子：它需要由自己的 [lazyTools] 装配。
  */
 public fun LazyToolRegistry.copy(): LazyToolRegistry {

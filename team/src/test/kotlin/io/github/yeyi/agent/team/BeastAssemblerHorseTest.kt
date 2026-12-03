@@ -21,7 +21,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonElement
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -316,4 +318,45 @@ class BeastAssemblerHorseTest {
             assertEquals(setOf("worker_tool", "late_tool"), pool.all().map { it.name }.toSet())
         }
     }
+
+    @Test
+    fun sharedLazyPoolAssemblesRepeatedBeastsWithoutConflict() = runBlocking {
+        // 一表一 agent：共享池每装配一次快照一张，多个 worker 不会争同一个补装钩子
+        val shared = LazyToolRegistry().apply { register(LazyTool(fakeTool("lazy_tool"))) }
+        val skillReg = SkillRegistry().apply {
+            register(fakeSkill("analyzer", standalone = false, loadResult = "do it"))
+        }
+        val assembler = makeAssembler(lazyToolRegistry = shared, skillRegistry = skillReg)
+
+        val first = assembler.assemble(Selection.Skill("analyzer"))
+        val second = assembler.assemble(Selection.Skill("analyzer"))
+
+        assertTrue(first is Horse && second is Horse, "both beasts should be Horse")
+        assertNotSame(lazyTableOf(first), lazyTableOf(second))
+    }
+
+    @Test
+    fun assemblyFailureOtherThanNotFoundIsNotSwallowed() {
+        // 只有 selection 找不到才允许降级 Ox；其它 IllegalStateException 必须冒泡
+        val skillReg = SkillRegistry().apply {
+            register(object : Skill {
+                override val name: String = "broken"
+                override val description: String = "broken skill"
+                override val standalone: Boolean = false
+                override suspend fun load(): String = throw IllegalStateException("load boom")
+            })
+        }
+        val assembler = makeAssembler(skillRegistry = skillReg)
+
+        val error = assertFailsWith<IllegalStateException> {
+            runBlocking { assembler.assemble(Selection.Skill("broken")) }
+        }
+
+        assertEquals("load boom", error.message)
+    }
+
+    private fun lazyTableOf(beast: Beast): LazyToolRegistry? =
+        Horse::class.java.getDeclaredField("lazyToolRegistry")
+            .apply { isAccessible = true }
+            .get(beast) as? LazyToolRegistry
 }
