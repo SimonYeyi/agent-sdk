@@ -532,9 +532,9 @@ public class ReActAgent internal constructor(
         maxIterations = maxIterations,
         currentIteration = currentIteration,
         memory = ReadOnlyMemory(memory),
+        maxMemoryRounds = maxRounds,
         llmProvider = llmProvider,
         tools = toolRegistry.all(),
-        maxRounds = maxRounds,
     )
 
     private class MemoryCompressProxyHook(

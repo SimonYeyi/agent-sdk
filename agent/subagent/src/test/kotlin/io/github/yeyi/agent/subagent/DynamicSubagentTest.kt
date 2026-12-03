@@ -81,7 +81,7 @@ class DynamicSubagentTest {
     private fun stubAgentContext(
         llm: LlmProvider,
         maxIterations: Int = 100,
-        maxRounds: Int = 20,
+        maxMemoryRounds: Int = 20,
         tools: List<Tool> = emptyList(),
         memory: Memory = InMemoryMemory(),
     ): AgentContext = testAgentContext(
@@ -90,7 +90,7 @@ class DynamicSubagentTest {
         memory = memory,
         llmProvider = llm,
         tools = tools,
-        maxRounds = maxRounds,
+        maxMemoryRounds = maxMemoryRounds,
     )
 
     private class StubTool(private val toolName: String) : Tool {

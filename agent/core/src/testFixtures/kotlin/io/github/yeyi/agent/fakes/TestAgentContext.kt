@@ -18,9 +18,9 @@ fun testAgentContext(
     maxIterations: Int = 1,
     currentIteration: Int = 1,
     memory: Memory = InMemoryMemory(),
+    maxMemoryRounds: Int = 20,
     llmProvider: LlmProvider = FakeLlmProvider(),
     tools: List<Tool> = emptyList(),
-    maxRounds: Int = 20,
     metadata: MutableMap<String, String> = mutableMapOf(),
 ): AgentContext = AgentContext(
     agentId = agentId,
@@ -28,8 +28,8 @@ fun testAgentContext(
     maxIterations = maxIterations,
     currentIteration = currentIteration,
     memory = memory,
+    maxMemoryRounds = maxMemoryRounds,
     llmProvider = llmProvider,
     tools = tools,
-    maxRounds = maxRounds,
     metadata = metadata,
 )

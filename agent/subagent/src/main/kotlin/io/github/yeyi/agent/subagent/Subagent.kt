@@ -51,7 +51,7 @@ public interface Subagent : Capability<SubagentTask, SubagentContext> {
         val sub = agent {
             persona(AgentPersona(instruction).personality("寡言少语"))
             llmProvider(context.agentContext.llmProvider)
-            memory(memory, context.agentContext.maxRounds)
+            memory(memory, context.agentContext.maxMemoryRounds)
             maxIterations(maxIterations ?: context.agentContext.maxIterations)
             tools(resolvedTools)
         }

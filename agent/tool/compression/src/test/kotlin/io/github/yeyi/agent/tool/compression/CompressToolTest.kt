@@ -135,7 +135,7 @@ private fun createToolExecutionContext(): ToolExecutionContext = ToolExecutionCo
             override suspend fun chat(request: ChatRequest): ChatResponse = throw UnsupportedOperationException()
             override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> = flowOf()
         },
-        maxRounds = 10
+        maxMemoryRounds = 10
     )
 )
 

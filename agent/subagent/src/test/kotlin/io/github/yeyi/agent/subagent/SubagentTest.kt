@@ -84,7 +84,7 @@ class SubagentTest {
     private fun stubAgentContext(
         llm: LlmProvider,
         tools: List<Tool> = emptyList(),
-        maxRounds: Int = 20,
+        maxMemoryRounds: Int = 20,
         maxIterations: Int = 100,
         memory: Memory = InMemoryMemory(),
     ): AgentContext = testAgentContext(
@@ -93,7 +93,7 @@ class SubagentTest {
         memory = memory,
         llmProvider = llm,
         tools = tools,
-        maxRounds = maxRounds,
+        maxMemoryRounds = maxMemoryRounds,
     )
 
     // ---------- SubagentRegistry ----------
