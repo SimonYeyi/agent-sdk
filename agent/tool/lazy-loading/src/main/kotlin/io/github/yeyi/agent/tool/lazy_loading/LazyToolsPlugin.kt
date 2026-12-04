@@ -9,7 +9,7 @@ import io.github.yeyi.agent.capability.CapabilityRegistry
  *
  * 把入口的安装时机从「`lazyTools()` 调用时」推迟到「build 期」与「运行期注册时」：
  * - 登记不再按 level 视图是否为空决定，install 一定执行；
- * - install 时创建 [EntrypointWirer]，已有内容的 level 立即安装入口；
+ * - install 时创建 [EntrypointInstaller]，已有内容的 level 立即安装入口；
  * - 同时把补装钩子挂到 [LazyToolRegistry.attachOnRegister]，此后 `register` 的 lazy 工具按 level 补装入口。
  *
  * 因此 `lazyTools()` 之后、`build()` 之前注册，以及 agent 运行期注册，都能拿到入口。
@@ -23,9 +23,9 @@ internal class LazyToolsPlugin(
     override fun configure(block: Unit.() -> Unit) = Unit
 
     override fun install(context: AgentPluginContext) {
-        val wirer = EntrypointWirer(registry, context)
-        registry.attachOnRegister(wirer::onRegistered)
-        wirer.installReady()
+        val installer = EntrypointInstaller(registry, context)
+        registry.attachOnRegister(installer::onRegistered)
+        installer.installReady()
     }
 }
 
@@ -40,7 +40,7 @@ internal class LazyToolsPlugin(
  * [AgentPluginContext]（含 persona / 工具表等装配期对象）——表的寿命就是这些对象的滞留时长。
  * 因此表必须与 agent 同生命周期，组装时不可传全局表或跨 agent 共享表。
  */
-internal class EntrypointWirer(
+internal class EntrypointInstaller(
     registry: LazyToolRegistry,
     private val context: AgentPluginContext
 ) {
