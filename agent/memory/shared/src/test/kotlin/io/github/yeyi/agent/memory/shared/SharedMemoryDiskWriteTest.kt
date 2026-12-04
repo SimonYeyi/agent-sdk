@@ -121,13 +121,16 @@ class SharedMemoryDiskWriteTest {
         Files.writeString(fileOf(SharedMemory.USER_PROFILE_NAME), md(SharedMemory.USER_PROFILE_NAME, "- 偏好中文"))
         freeze(SharedMemory.USER_PROFILE_NAME)
 
-        // 短路发生在 store 写盘层,不能顺手把注入也跳过:正文照旧要多给 persona 一份
+        // 短路发生在 store 写盘层,不能顺手把注入也跳过:正文照旧要多给 persona 一份。
+        // 插件同时注入静态的行为指引段落,这里只关心 user-profile 那一段。
         val context = RecordingContext()
         install(loader, context)
 
         assertEquals(
             listOf<Pair<String, String?>>("- 偏好中文" to "user-profile"),
-            context.instructions.map { it.first() to it.second },
+            context.instructions
+                .filter { it.second == "user-profile" }
+                .map { it.first() to it.second },
         )
         assertUntouched(SharedMemory.USER_PROFILE_NAME)   // 但这一次没有写
     }

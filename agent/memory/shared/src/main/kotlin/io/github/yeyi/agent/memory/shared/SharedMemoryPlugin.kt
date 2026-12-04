@@ -15,10 +15,11 @@ import java.time.Instant
  *
  * 直接实现 [AgentPlugin],install 阶段完成:
  * 1. 经 loader.modify(USER_PROFILE_NAME) 确保 `user.md` 存在(不存在则写空正文模板)
- * 2. addInstruction("user-profile") { loader.userProfile() } 注册**动态段落**:
+ * 2. addInstruction("memory-guidance") 注册**静态段落**:提醒模型主动保存长期信息
+ * 3. addInstruction("user-profile") { loader.userProfile() } 注册**动态段落**:
  *    每次渲染 system prompt 时读一次 user.md(正文为空则不注入)
- * 3. registerTool(SharedMemoryLoadTool(loader))  → load_shared_memory
- * 4. registerTool(SharedMemorySaveTool(loader, maxFileCharSize, llmProvider)) → save_shared_memory
+ * 4. registerTool(SharedMemoryLoadTool(loader))  → load_shared_memory
+ * 5. registerTool(SharedMemorySaveTool(loader, maxFileCharSize, llmProvider)) → save_shared_memory
  *
  * **user 永远等于磁盘当前值**:段落是 supplier,[io.github.yeyi.agent.ReActAgent] 每轮都重新
  * `persona.toString()`,所以本会话写、其他会话写,都在下一次构建请求时生效——
@@ -44,6 +45,10 @@ internal class SharedMemoryPlugin(
 
     override fun install(context: AgentPluginContext) {
         runBlocking { ensureUserMemory() }   // 只保证文件存在;正文由动态段落每轮读取
+
+        // 主动保存的策略只能放在 system prompt:工具描述只说明"怎么用",不构成每轮的行为约束,
+        // 模型容易只在用户明确说"记住"时才调用 save。
+        context.addInstruction("memory-guidance") { MEMORY_GUIDANCE }
 
         // 每轮渲染时读一次 user.md:本会话与其他会话的写入都在下一轮生效。
         // 不存在/正文空白/读取失败时 supplier 返回 null,段落整段省略。
@@ -77,3 +82,15 @@ internal class SharedMemoryPlugin(
         }
     }
 }
+
+/**
+ * 主动保存的触发条件。
+ *
+ * 只写"什么时候该动手":具体归属、模式、格式等细则都在两个工具的 description 里，
+ * 模型决定调用工具后自然能看到。保持简短是因为它是每轮固定开销。
+ */
+private val MEMORY_GUIDANCE: String = """
+    共享记忆用于跨会话保留长期信息。遇到以下内容,不要等用户要求,主动调用 save_shared_memory 保存:
+    - 用户的个人信息:姓名、电话、住址、职业、公司、家人与社交关系、偏好(口味、风格、品牌)、习惯与作息等——记录前如果你还不知道用户姓名，需询问用户，以便锚定信息主体;
+    - 用户确认过、以后仍然成立的事实与结论:如敲定的方案、约定好的规则、长期有效的设置、确认过的客观信息(车牌号、手机型号)等。
+""".trimIndent()

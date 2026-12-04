@@ -86,7 +86,7 @@ internal class SharedMemorySaveTool(
         参数:
         - name: 记忆文件名(英文短词,如 "travel-preferences")。
         - description: 记忆描述(≤200 字,超长会报错)。新建记忆文件时必填,选中合适的记忆文件时忽略。例:"用户旅行偏好与历史行程"
-        - content: 记忆内容。正文按行组织,一行一条,所以 content 必须是单行(含换行会报错);两种模式都必须给出:
+        - content: 记忆内容，必须单行，一条信息一行，一次调用只写一条（一行）。两种模式都必须给出:
                    append 模式下必填(不能是空白),作为新条目追加到正文末尾;
                    update 模式下作为该条目的新版本;只有显式传空串 "" 才是删除该条目,省略本字段会报错。
         - mode: "append" 或 "update",默认 "append"。

@@ -123,6 +123,14 @@ class SharedMemoryPluginTest {
     }
 
     @Test
+    fun `install always injects the proactive save guidance`() {
+        val (context, _) = install(FakeSharedMemoryStore())
+
+        // 不依赖用户画像是否有内容:主动保存的行为约束是静态段落
+        assertTrue("<memory-guidance>" in context.persona.toString())
+    }
+
+    @Test
     fun `install creates an empty user template when user md is missing`() {
         val store = FakeSharedMemoryStore()
 
