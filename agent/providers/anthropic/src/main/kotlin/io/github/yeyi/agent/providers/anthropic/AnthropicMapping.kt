@@ -42,6 +42,10 @@ internal fun mapToAnthropic(
                 msg.toolCalls.forEach { call ->
                     blocks.add(AnthropicContentBlock.ToolUse(call.id, call.name, call.arguments))
                 }
+                // 两者都为空，则补一个空文本（兼容 deepseek）
+                if (blocks.isEmpty()) {
+                    blocks.add(AnthropicContentBlock.Text(""))
+                }
                 messages.add(AnthropicMessage(role = "assistant", content = blocks))
             }
 
