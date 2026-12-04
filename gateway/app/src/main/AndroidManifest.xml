@@ -3,6 +3,10 @@
     xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 常驻网关靠前台服务实现;缺这条会在 startForeground 时直接抛 SecurityException -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- targetSdk ≥ 34 起 foregroundServiceType 必须有同名权限,否则 startForeground 同样抛 SecurityException -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <application
         android:label="Gateway Bot">
@@ -21,7 +25,13 @@
         <service
             android:name=".GatewayService"
             android:exported="true"
+            android:foregroundServiceType="specialUse"
             tools:ignore="ExportedService">
+            <!-- 用 specialUse 而不是 dataSync:网关要长期保持与消息平台的长连接并随时处理消息,
+                 dataSync 在 Android 15 上每个自然日只有 6 小时额度,撑不住常驻 -->
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps a long-lived connection to the messaging platform so incoming bot messages are handled while the app is in the background" />
             <intent-filter>
                 <action android:name="io.github.yeyi.agent.gateway.app.START" />
             </intent-filter>
