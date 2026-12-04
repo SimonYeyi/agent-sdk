@@ -12,10 +12,10 @@ import io.github.yeyi.agent.tool.ToolExecutionContext
  *
  * 内部使用 [CapabilityPlugin] 架构，安装 `load_lazy_tool` 工具。
  *
- * 不再由 `plugin()` 登记：安装时机由 [LazyToolsPlugin] 的 [EntrypointWirer] 决定
+ * 不再由 `plugin()` 登记：安装时机由 [LazyToolsPlugin] 的 [EntrypointInstaller] 决定
  * （build 期已有内容时立即安装，运行期注册时补装）。
  *
- * @param registry SCHEMA level 视图（或完整 registry），由 [EntrypointWirer] 传入
+ * @param registry SCHEMA level 视图（或完整 registry），由 [EntrypointInstaller] 传入
  */
 internal class SchemaLazyPlugin(
     registry: CapabilityRegistry<LazyTool, Unit, SchemaLazyContext>,
