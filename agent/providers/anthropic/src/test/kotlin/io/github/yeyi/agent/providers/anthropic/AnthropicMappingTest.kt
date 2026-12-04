@@ -97,6 +97,23 @@ class AnthropicMappingTest {
     }
 
     @Test
+    fun `Assistant without content or tool calls gets a single empty text block`() {
+        // 可终结短路会把 content=null 且无 toolCalls 的 Assistant 写进记忆;
+        // 这类消息映射出的 content 数组若为空, 下一轮请求会被 API 以空 content 拒绝。
+        val req = ChatRequest(
+            messages = listOf(
+                ChatMessage.User(listOf(ContentPart.Text("hi"))),
+                ChatMessage.Assistant(),
+            ),
+        )
+        val mapped = mapToAnthropic("claude-sonnet-4-6", req)
+        assertEquals(
+            AnthropicMessage("assistant", listOf(AnthropicContentBlock.Text(""))),
+            mapped.messages[1],
+        )
+    }
+
+    @Test
     fun `ToolResult is mapped to user message with tool_result block`() {
         val req = ChatRequest(
             messages = listOf(
