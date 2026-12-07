@@ -109,6 +109,7 @@ public data class TasksState(
 public class BossAgent internal constructor(
     private val innerAgent: OmniAgent,
     private val scope: CoroutineScope,
+    private val onShutdown: (() -> Unit)? = null,
 ) : Agent, Agent.Steerable by innerAgent, Agent.Feedable by innerAgent, Agent.Shutdownable {
     public companion object {
         /** 系统报告标签 — 任务完成汇报以 `AgentQuery.text(result, label = REPORT_LABEL)` 注入 innerAgent，
@@ -211,7 +212,8 @@ public class BossAgent internal constructor(
      * 关闭 BossAgent — 取消 [scope], 停止所有 boss/pasture 的后台任务,
      * 并对所有未结束 round 补发 [AgentEvent.Canceled] 终局事件终止进行中的 run flow.
      * 之后 boss LLM 不会再被新事件触发; pasture 的 running jobs 也会被取消.
-     * 外部资源（如 MCP 连接）不在此关闭 —— 其生命周期归创建者.
+     * 外部传入的共享资源（如 [BossAgentBuilder.mcps] 的注册表）不在此关闭 —— 其生命周期
+     * 归创建者；[onShutdown] 钩子负责回收 spawn 注入的私有资源（如内联 MCP 连接）.
      * 调用方负责在不再使用 boss 时调用本方法 (e.g., 在应用关闭时).
      *
      * 终止协议: 进行中及尚未被收集的 run flow 均以 [AgentEvent.Canceled] 领域事件收尾 ——
@@ -227,6 +229,7 @@ public class BossAgent internal constructor(
         // 该级联失效 —— 不显式 shutdown，boss 关闭后 inner 仍会烧 token 到自然终局。
         innerAgent.shutdown()
         scope.cancel(cause)
+        onShutdown?.invoke()
     }
 
     // ========== 内部: 任务事件处理 ==========

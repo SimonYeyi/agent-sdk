@@ -84,6 +84,16 @@ public class AgentScope(
      * null 表示未记录来源（正常解析不会出现），此时同步按全量处理。
      */
     internal var definition: AgentDefinition? = null
+
+    /**
+     * 内联（完整形态）MCP 的名字：这些 MCP 由本 scope 从定义创建、连接归本 scope，
+     * spawn 产物关闭时需回收；引用全局的 MCP 不在此列。
+     */
+    public val ownedMcpNames: List<String>
+        get() = definition?.mcps
+            ?.filterIsInstance<AgentDefinition.Mcp.Defined>()
+            ?.map { it.name }
+            ?: emptyList()
 }
 
 /**
@@ -118,18 +128,11 @@ public fun AgentScope.spawn(): SpawnedAgent {
         scope.subagentRegistry?.let { subagents(it) }
         scope.mcpRegistry?.let { mcps(it) }
     }
-    // 内联（完整形态）MCP 的名字：shutdown 时只回收这些私有连接，引用全局的共享实例不关闭
-    val ownedMcpNames = scope.definition?.mcps
-        ?.filterIsInstance<AgentDefinition.Mcp.Defined>()
-        ?.map { it.name }.orEmpty()
-    val mcpRegistry = scope.mcpRegistry
     // onShutdown 在 delegate.shutdown() 之后执行：delegate.shutdown() 的 scope.cancel() 是
     // 投递语义（立即返回、回合异步收尾），紧随的 unregister 因此安全——只同步删名，在途
     // 调用已持有 client 引用、连接关闭异步完成（runCatching 吞异常、子进程被 destroy），
     // 无资源泄漏。若将来 MCP 客户端改成「拆卸时同步中断在途请求」，此顺序需重新审视。
-    return SpawnedAgent(delegate) {
-        mcpRegistry?.unregister(ownedMcpNames)
-    }
+    return SpawnedAgent(delegate) { scope.mcpRegistry?.unregister(scope.ownedMcpNames) }
 }
 
 /**
