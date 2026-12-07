@@ -500,9 +500,57 @@ class AgentResolverTest {
         val resolvedMcps = scope.mcpRegistry!!
         assertTrue(resolvedMcps.all().isEmpty())
 
-        // 快照语义：后续注册不自动进已解析 scope
+        // 未调用 syncScopes 前不自动跟随：后续注册不进已解析 scope
         mcpRegistry.register(createMcp("later"))
         assertTrue(resolvedMcps.all().isEmpty())
+    }
+
+    @Test
+    fun `syncScopes fills a missing listed mcp ref`() = runTest {
+        val mcpRegistry = McpRegistry(ClientInfo("runtime", "1.0"))
+        val runtime = AgentRuntime(mcpRegistry = mcpRegistry)
+        // 名单先声明、全局后注册：解析时未命中，syncScopes 补入
+        val scope = runtime.resolveForTest(
+            createTestDefinition(mcps = listOf(AgentDefinition.Mcp.Ref("later")))
+        )
+        assertTrue(scope.mcpRegistry!!.all().isEmpty())
+
+        mcpRegistry.register(createMcp("later"))
+        runtime.syncScopes()
+
+        assertEquals(setOf("later"), scope.mcpRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `syncScopes fills new global mcps into a full mcp scope`() = runTest {
+        val mcpRegistry = McpRegistry(ClientInfo("runtime", "1.0")).apply {
+            register(createMcp("weather"))
+        }
+        val runtime = AgentRuntime(mcpRegistry = mcpRegistry)
+        val scope = runtime.resolveForTest(createTestDefinition(mcps = null))
+
+        assertEquals(setOf("weather"), scope.mcpRegistry!!.all().map { it.name }.toSet())
+
+        mcpRegistry.register(createMcp("news"))
+        runtime.syncScopes()
+
+        assertEquals(setOf("weather", "news"), scope.mcpRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `syncScopes ignores global mcps outside the mcp list`() = runTest {
+        val mcpRegistry = McpRegistry(ClientInfo("runtime", "1.0")).apply {
+            register(createMcp("weather"))
+        }
+        val runtime = AgentRuntime(mcpRegistry = mcpRegistry)
+        val scope = runtime.resolveForTest(
+            createTestDefinition(mcps = listOf(AgentDefinition.Mcp.Ref("weather")))
+        )
+
+        mcpRegistry.register(createMcp("other"))
+        runtime.syncScopes()
+
+        assertEquals(setOf("weather"), scope.mcpRegistry!!.all().map { it.name }.toSet())
     }
 
     @Test
