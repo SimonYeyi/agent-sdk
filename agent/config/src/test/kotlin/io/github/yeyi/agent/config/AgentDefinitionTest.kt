@@ -50,7 +50,7 @@ class AgentDefinitionTest {
             skills = listOf("weatherSkill"),
             subagents = listOf("helpSubagent"),
             mcps = listOf(
-                AgentDefinition.Mcp(
+                AgentDefinition.Mcp.Defined(
                     name = "filesystem",
                     description = "文件系统操作",
                     transport = AgentDefinition.Mcp.Transport.Stdio(
@@ -92,7 +92,7 @@ class AgentDefinitionTest {
                 apiKey = "sk-test"
             ),
             mcps = listOf(
-                AgentDefinition.Mcp(
+                AgentDefinition.Mcp.Defined(
                     name = "remoteMcp",
                     description = "Remote MCP",
                     transport = AgentDefinition.Mcp.Transport.Http(
@@ -134,7 +134,7 @@ class AgentDefinitionTest {
             skills = listOf("skill1"),
             subagents = listOf("subagent1"),
             mcps = listOf(
-                AgentDefinition.Mcp(
+                AgentDefinition.Mcp.Defined(
                     name = "stdioMcp",
                     description = "Stdio MCP",
                     transport = AgentDefinition.Mcp.Transport.Stdio(
@@ -143,7 +143,7 @@ class AgentDefinitionTest {
                         env = mapOf("KEY" to "value")
                     )
                 ),
-                AgentDefinition.Mcp(
+                AgentDefinition.Mcp.Defined(
                     name = "httpMcp",
                     description = "HTTP MCP",
                     transport = AgentDefinition.Mcp.Transport.Http(
@@ -245,7 +245,7 @@ class AgentDefinitionTest {
 
     @Test
     fun `Mcp transport Stdio serialization`() {
-        val mcp = AgentDefinition.Mcp(
+        val mcp: AgentDefinition.Mcp = AgentDefinition.Mcp.Defined(
             name = "stdioMcp",
             description = "Stdio MCP",
             transport = AgentDefinition.Mcp.Transport.Stdio(
@@ -260,7 +260,7 @@ class AgentDefinitionTest {
 
         assertEquals("stdioMcp", decoded.name)
         assertTrue(jsonStr.contains("\"type\": \"stdio\""), "Expected 'stdio' discriminator, got: $jsonStr")
-        val transport = decoded.transport as AgentDefinition.Mcp.Transport.Stdio
+        val transport = (decoded as AgentDefinition.Mcp.Defined).transport as AgentDefinition.Mcp.Transport.Stdio
         assertEquals("node", transport.command)
         assertEquals(listOf("--version"), transport.args)
         assertEquals(mapOf("NODE_ENV" to "test"), transport.env)
@@ -268,7 +268,7 @@ class AgentDefinitionTest {
 
     @Test
     fun `Mcp transport Http serialization`() {
-        val mcp = AgentDefinition.Mcp(
+        val mcp: AgentDefinition.Mcp = AgentDefinition.Mcp.Defined(
             name = "httpMcp",
             description = "HTTP MCP",
             transport = AgentDefinition.Mcp.Transport.Http(
@@ -282,9 +282,21 @@ class AgentDefinitionTest {
 
         assertEquals("httpMcp", decoded.name)
         assertTrue(jsonStr.contains("\"type\": \"http\""), "Expected 'http' discriminator, got: $jsonStr")
-        val transport = decoded.transport as AgentDefinition.Mcp.Transport.Http
+        val transport = (decoded as AgentDefinition.Mcp.Defined).transport as AgentDefinition.Mcp.Transport.Http
         assertEquals("https://mcp.example.com", transport.url)
         assertEquals(mapOf("Authorization" to "Bearer token"), transport.headers)
+    }
+
+    @Test
+    fun `Mcp Ref serialization as plain string`() {
+        val mcp: AgentDefinition.Mcp = AgentDefinition.Mcp.Ref("weather")
+
+        val jsonStr = json.encodeToString(mcp)
+        val decoded = json.decodeFromString<AgentDefinition.Mcp>(jsonStr)
+
+        // 引用形态在 JSON 里就是字符串，不带 type 判别
+        assertEquals("\"weather\"", jsonStr)
+        assertEquals(AgentDefinition.Mcp.Ref("weather"), decoded)
     }
 
     @Test

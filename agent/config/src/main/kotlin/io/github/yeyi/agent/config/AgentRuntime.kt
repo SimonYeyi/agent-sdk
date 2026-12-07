@@ -1,6 +1,7 @@
 package io.github.yeyi.agent.config
 
 import io.github.yeyi.agent.AgentHook
+import io.github.yeyi.agent.mcp.McpRegistry
 import io.github.yeyi.agent.memory.Memory
 import io.github.yeyi.agent.modality.ModalityAdapter
 import io.github.yeyi.agent.skill.SkillRegistry
@@ -32,11 +33,17 @@ import java.util.WeakHashMap
  *
  * [hook] / [modalityAdapter] 仍按引用接入（无法在 config 层复制），共享实例上的插件写入对所有 agent 可见。
  *
+ * **全局 MCP**：[mcpRegistry] 不复制——MCP 连接是有状态资源，复制语义与
+ * 「关闭连接」的拥有者动作冲突。名单引用与全量跟随均按引用共享全局实例（关联进各 scope
+ * 的私有表），连接归本 runtime 的创建方（关闭由应用负责），spawn/shutdown 不代为关闭。
+ *
  * @param toolRegistry 工具注册表
  * @param lazyToolRegistry 延迟加载工具注册表
  * @param toolsetRegistry 工具集注册表
  * @param skillRegistry 技能注册表
  * @param subagentRegistry 子代理注册表
+ * @param mcpRegistry 全局 MCP 注册表；[AgentDefinition.mcps] 为 null 时全量跟随，
+ *   名单引用条目从中按 name 选取
  * @param hook 运行时观察/介入 hook，null 表示不挂（AgentBuilder 默认空操作）
  * @param modalityAdapter 历史消息 media 可见性适配器，null 表示默认策略（取 memory 归档）
  */
@@ -46,6 +53,7 @@ public class AgentRuntime(
     public val toolsetRegistry: ToolsetRegistry? = null,
     public val skillRegistry: SkillRegistry? = null,
     public val subagentRegistry: SubagentRegistry? = null,
+    public val mcpRegistry: McpRegistry? = null,
     public val hook: AgentHook? = null,
     public val modalityAdapter: ModalityAdapter? = null
 ) {
@@ -66,6 +74,9 @@ public class AgentRuntime(
      * 全量 scope 补入全部新增；名单 scope 只补名单内新出现的条目——名单是权限边界，
      * 解析时被排除的存量与之后新增的名单外条目都不会补入。
      * 环境变化后调用一次即可；建议在回合之间调用，避免与进行中的 run 并发写注册表。
+     *
+     * 全局 MCP 不在此列：引用条目在解析时按引用关联进 scope 私有表，之后 [mcpRegistry]
+     * 的增删需重新 resolve 才反映到既有 scope。
      *
      * 只覆盖仍被调用方持有的 scope（弱引用登记）：一行式 `resolve(...).spawn()` 未保留
      * scope 的 agent 不会被同步，详见 [AgentRuntime] 的持有要求。

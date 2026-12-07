@@ -2,11 +2,8 @@ package io.github.yeyi.agent.config
 
 import io.github.yeyi.agent.llm.LlmProvider
 import io.github.yeyi.agent.mcp.ClientInfo
-import io.github.yeyi.agent.mcp.HttpTransport
-import io.github.yeyi.agent.mcp.Mcp
-import io.github.yeyi.agent.mcp.McpClient
 import io.github.yeyi.agent.mcp.McpRegistry
-import io.github.yeyi.agent.mcp.StdioTransport
+import io.github.yeyi.agent.mcp.copy
 import io.github.yeyi.agent.memory.Memory
 import io.github.yeyi.agent.providers.anthropic.AnthropicProvider
 import io.github.yeyi.agent.providers.openai.OpenAiProvider
@@ -38,7 +35,7 @@ internal object AgentResolver {
         val skillRegistry = resolveSkills(runtime, definition)
         val subagentRegistry = resolveSubagents(runtime, definition)
         val llmProvider = resolveProvider(definition)
-        val mcpRegistry = resolveMcps(definition)
+        val mcpRegistry = resolveMcps(runtime, definition)
         return AgentScope(
             agentId = agentId,
             memory = memory,
@@ -160,30 +157,36 @@ internal object AgentResolver {
         }
     }
 
-    private fun resolveMcps(definition: AgentDefinition): McpRegistry? {
-        if (definition.mcps.isNullOrEmpty()) return null
-        val registry = McpRegistry(ClientInfo(definition.name, definition.version.toString()))
-        definition.mcps.forEach { config ->
-            val mcp = object : Mcp() {
-                override val name: String = config.name
-                override val description: String = config.description
-                override val client: McpClient = McpClient(
-                    when (val t = config.transport) {
-                        is AgentDefinition.Mcp.Transport.Stdio -> StdioTransport(
-                            command = listOf(t.command) + t.args,
-                            env = t.env,
-                            workingDirectory = t.workingDirectory
-                        )
+    /**
+     * 解析 MCP 通道：内联（完整形态）与引用（名字形态）都放进本 agent 私有的 [McpRegistry]。
+     *
+     * - [AgentDefinition.Mcp.Defined] → 转为运行时 [io.github.yeyi.agent.mcp.Mcp]，连接由 spawn 创建并负责关闭；
+     * - [AgentDefinition.Mcp.Ref] → 从 runtime 全局注册表按 name 关联同名实例（按引用共享，
+     *   连接归 runtime）。
+     *
+     * [AgentDefinition.mcps] 为 null 表示全量跟随全局注册表；空名单显式禁用。引用未命中的
+     * 名字只告警（名单先声明、全局后注册是合法场景）。
+     */
+    private fun resolveMcps(runtime: AgentRuntime, definition: AgentDefinition): McpRegistry? {
+        // 全量跟随：必须有全局注册表，否则无此能力
+        if (definition.mcps == null) return runtime.mcpRegistry?.copy()
 
-                        is AgentDefinition.Mcp.Transport.Http -> HttpTransport(
-                            endpoint = t.url,
-                            httpHeaders = t.headers
-                        )
-                    }
-                )
+        // 空名单 = 显式禁用
+        if (definition.mcps.isEmpty()) return null
+
+        // 名单：完整条目 → 内联实例；引用条目 → 从全局关联同名实例（按引用共享）
+        val resolved = McpRegistry(ClientInfo(definition.name, definition.version.toString()))
+        definition.mcps.forEach {
+            when (it) {
+                is AgentDefinition.Mcp.Ref -> {
+                    val mcp = runtime.mcpRegistry?.getOrNull(it.name)
+                    if (mcp != null) resolved.register(mcp)
+                    else log.warn("Runtime Mcp not found: ${it.name}")
+                }
+
+                is AgentDefinition.Mcp.Defined -> resolved.register(it.toMcp())
             }
-            registry.register(mcp)
         }
-        return registry
+        return resolved
     }
 }
