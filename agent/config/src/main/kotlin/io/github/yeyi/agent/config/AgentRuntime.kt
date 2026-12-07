@@ -75,8 +75,9 @@ public class AgentRuntime(
      * 解析时被排除的存量与之后新增的名单外条目都不会补入。
      * 环境变化后调用一次即可；建议在回合之间调用，避免与进行中的 run 并发写注册表。
      *
-     * 全局 MCP 不在此列：引用条目在解析时按引用关联进 scope 私有表，之后 [mcpRegistry]
-     * 的增删需重新 resolve 才反映到既有 scope。
+     * MCP 与其他能力名单一致：null 全量跟随，runtime 新增的全局 MCP 全部补入 scope 快照；
+     * 非 null 名单只补名单内的名字——Ref 引用条目「先声明、全局后注册」时由本同步补入，
+     * Defined 完整条目 resolve 时已内联注册、同名不覆盖；空名单显式禁用不补入。
      *
      * 只覆盖仍被调用方持有的 scope（弱引用登记）：一行式 `resolve(...).spawn()` 未保留
      * scope 的 agent 不会被同步，详见 [AgentRuntime] 的持有要求。
@@ -117,6 +118,16 @@ public class AgentRuntime(
                 subagentRegistry?.all().orEmpty().forEach { subagent ->
                     if (isEnabled(definition?.subagents, subagent.name) && target.getOrNull(subagent.name) == null) {
                         target.register(subagent)
+                    }
+                }
+            }
+            // MCP 与其他能力一致：null 全量跟随补入全部新增；名单只补名单内名字——
+            // Ref 引用「先声明、全局后注册」时由此补入，Defined 已内联注册、同名不覆盖。
+            scope.mcpRegistry?.let { target ->
+                val mcpNames = definition?.mcps?.map { it.name }
+                mcpRegistry?.all().orEmpty().forEach { mcp ->
+                    if (isEnabled(mcpNames, mcp.name) && target.getOrNull(mcp.name) == null) {
+                        target.register(mcp)
                     }
                 }
             }
