@@ -33,6 +33,7 @@ public class BossAgentBuilder internal constructor() {
     private var skillRegistry0: SkillRegistry? = null
     private var subagentRegistry0: SubagentRegistry? = null
     private var mcpRegistry0: McpRegistry? = null
+    private var onShutdown0: (() -> Unit)? = null
 
     private val baseRole: String = """
         You are the boss of a team. You can:
@@ -132,6 +133,14 @@ public class BossAgentBuilder internal constructor() {
         mcpRegistry0 = registry
     }
 
+    /**
+     * 注入 shutdown 钩子（internal，仅供框架组装使用）：在 [BossAgent.shutdown] 收尾阶段执行，
+     * 负责回收本次 spawn 注入的私有资源（如内联 MCP 连接）。
+     */
+    internal fun onShutdown(value: () -> Unit) {
+        onShutdown0 = value
+    }
+
     public fun build(): BossAgent {
         val llm = requireNotNull(llmProvider0) { "llmProvider must be set" }
         val mem = requireNotNull(memory0) { "memory must be set" }
@@ -165,7 +174,7 @@ public class BossAgentBuilder internal constructor() {
             assembler = assembler,
             scope = bossScope,
         )
-        val boss = buildBoss(mem, llm, bulletinBoard, bossScope)
+        val boss = buildBoss(mem, llm, bulletinBoard, bossScope, onShutdown0)
 
         // 短阻塞当前线程, 等订阅 collector 就位 (attach/observe 内部用 onSubscription +
         // CompletableDeferred 同步等到自己的 collector 注册, 几 ms 完成).
@@ -183,6 +192,7 @@ public class BossAgentBuilder internal constructor() {
         llmProvider: LlmProvider,
         bulletinBoard: BulletinBoard,
         scope: CoroutineScope,
+        onShutdown: (() -> Unit)?,
     ): BossAgent {
         // 能力清单在每次读取 publish_task.description 时现算：外部后续注册的
         // tool / toolset / skill / subagent（含 MCP）下一轮请求即可被发现，无需重建 boss。
@@ -234,7 +244,7 @@ public class BossAgentBuilder internal constructor() {
             tools(BossToolRegistry(shared = toolRegistry0))
         }
 
-        return BossAgent(innerAgent, scope)
+        return BossAgent(innerAgent, scope, onShutdown)
     }
 }
 

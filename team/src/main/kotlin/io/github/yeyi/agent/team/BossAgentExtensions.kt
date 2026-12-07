@@ -57,5 +57,8 @@ public fun AgentScope.spawnBoss(): BossAgent {
         scope.skillRegistry?.let { skills(it) }
         scope.subagentRegistry?.let { subagents(it) }
         scope.mcpRegistry?.let { mcps(it) }
+        // 与 spawn() 对齐：BossAgent.shutdown 只回收内联（完整形态）MCP 的连接，
+        // 引用全局的 MCP 实例按引用共享、连接归 runtime，不受本次 shutdown 影响。
+        onShutdown { scope.mcpRegistry?.unregister(scope.ownedMcpNames) }
     }
 }
