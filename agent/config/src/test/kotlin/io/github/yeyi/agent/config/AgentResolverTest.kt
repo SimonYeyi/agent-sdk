@@ -16,6 +16,11 @@ import io.github.yeyi.agent.llm.ChatResponseEvent
 import io.github.yeyi.agent.llm.FinishReason
 import io.github.yeyi.agent.llm.LlmProvider
 import io.github.yeyi.agent.llm.ToolCall
+import io.github.yeyi.agent.mcp.ClientInfo
+import io.github.yeyi.agent.mcp.HttpTransport
+import io.github.yeyi.agent.mcp.Mcp
+import io.github.yeyi.agent.mcp.McpClient
+import io.github.yeyi.agent.mcp.McpRegistry
 import io.github.yeyi.agent.memory.InMemoryMemory
 import io.github.yeyi.agent.memory.Summary
 import io.github.yeyi.agent.modality.ModalityAdapter
@@ -114,6 +119,13 @@ class AgentResolverTest {
         override val memory: io.github.yeyi.agent.memory.Memory? = null
         override val tools: List<Tool>? = null
         override suspend fun load(): String = "Subagent $name content"
+    }
+
+    /** 运行时 Mcp 桩：仅注册表级断言用，client 指向不会被调用的本地端点。 */
+    private fun createMcp(name: String) = object : Mcp() {
+        override val name: String = name
+        override val description: String = "Mcp $name"
+        override val client: McpClient = McpClient(HttpTransport("http://localhost:1/mcp"))
     }
 
     @Test
@@ -379,6 +391,7 @@ class AgentResolverTest {
 
         val info = runtime.resolveForTest(definition)
 
+        // runtime 未提供全局注册表 = 全局无此能力，全量跟随也解析为空
         assertNull(info.mcpRegistry)
     }
 
@@ -389,6 +402,7 @@ class AgentResolverTest {
 
         val info = runtime.resolveForTest(definition)
 
+        // 空名单 = 显式禁用
         assertNull(info.mcpRegistry)
     }
 
@@ -397,7 +411,7 @@ class AgentResolverTest {
         val runtime = AgentRuntime()
         val definition = createTestDefinition(
             mcps = listOf(
-                AgentDefinition.Mcp(
+                AgentDefinition.Mcp.Defined(
                     name = "httpMcp",
                     description = "HTTP MCP",
                     transport = AgentDefinition.Mcp.Transport.Http(
@@ -418,7 +432,7 @@ class AgentResolverTest {
         val runtime = AgentRuntime()
         val definition = createTestDefinition(
             mcps = listOf(
-                AgentDefinition.Mcp(
+                AgentDefinition.Mcp.Defined(
                     name = "stdioMcp",
                     description = "Stdio MCP",
                     transport = AgentDefinition.Mcp.Transport.Stdio(
@@ -435,6 +449,125 @@ class AgentResolverTest {
     }
 
     @Test
+    fun `resolve with null mcps follows all global mcps`() = runTest {
+        val mcpRegistry = McpRegistry(ClientInfo("runtime", "1.0")).apply {
+            register(createMcp("weather"))
+            register(createMcp("calc"))
+        }
+        val runtime = AgentRuntime(mcpRegistry = mcpRegistry)
+        val scope = runtime.resolveForTest(createTestDefinition(mcps = null))
+
+        // 全量跟随：全局所有实例按引用关联进 scope 私有表
+        val resolvedMcps = scope.mcpRegistry!!
+        assertEquals(setOf("weather", "calc"), resolvedMcps.all().map { it.name }.toSet())
+
+        // 快照语义：runtime 后续新增不自动进已解析 scope，需重新 resolve
+        mcpRegistry.register(createMcp("news"))
+        assertEquals(setOf("weather", "calc"), resolvedMcps.all().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `resolve with mcp name refs selects only listed global mcps`() = runTest {
+        val mcpRegistry = McpRegistry(ClientInfo("runtime", "1.0")).apply {
+            register(createMcp("weather"))
+            register(createMcp("search"))
+            register(createMcp("calc"))
+        }
+        val runtime = AgentRuntime(mcpRegistry = mcpRegistry)
+        val definition = createTestDefinition(
+            mcps = listOf(
+                AgentDefinition.Mcp.Ref("weather"),
+                AgentDefinition.Mcp.Ref("search")
+            )
+        )
+
+        val scope = runtime.resolveForTest(definition)
+
+        // 名单引用：只选取名单内名字，实例按引用共享
+        assertEquals(setOf("weather", "search"), scope.mcpRegistry!!.all().map { it.name }.toSet())
+        assertNull(scope.mcpRegistry.getOrNull("calc"))
+        assertNotNull(scope.mcpRegistry.getOrNull("weather"))
+    }
+
+    @Test
+    fun `resolve keeps empty mcp registry when listed name is missing`() = runTest {
+        val mcpRegistry = McpRegistry(ClientInfo("runtime", "1.0"))
+        val runtime = AgentRuntime(mcpRegistry = mcpRegistry)
+        // 名单先声明、全局后注册：解析时未命中，表保留但为空
+        val definition = createTestDefinition(mcps = listOf(AgentDefinition.Mcp.Ref("later")))
+        val scope = runtime.resolveForTest(definition)
+
+        val resolvedMcps = scope.mcpRegistry!!
+        assertTrue(resolvedMcps.all().isEmpty())
+
+        // 快照语义：后续注册不自动进已解析 scope
+        mcpRegistry.register(createMcp("later"))
+        assertTrue(resolvedMcps.all().isEmpty())
+    }
+
+    @Test
+    fun `resolve with mixed defined and ref mcps merges into one registry`() = runTest {
+        val mcpRegistry = McpRegistry(ClientInfo("runtime", "1.0")).apply {
+            register(createMcp("shared"))
+        }
+        val runtime = AgentRuntime(mcpRegistry = mcpRegistry)
+        val definition = createTestDefinition(
+            mcps = listOf(
+                AgentDefinition.Mcp.Defined(
+                    name = "own",
+                    description = "Own MCP",
+                    transport = AgentDefinition.Mcp.Transport.Stdio(command = "echo")
+                ),
+                AgentDefinition.Mcp.Ref("shared")
+            )
+        )
+
+        val scope = runtime.resolveForTest(definition)
+
+        // 内联与引用都进 scope 私有表
+        assertEquals(setOf("own", "shared"), scope.mcpRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `spawnedAgent shutdown keeps runtime global mcps registered`() = runTest {
+        val mcpRegistry = McpRegistry(ClientInfo("runtime", "1.0")).apply {
+            register(createMcp("weather"))
+        }
+        val runtime = AgentRuntime(mcpRegistry = mcpRegistry)
+        val definition = createTestDefinition(mcps = listOf(AgentDefinition.Mcp.Ref("weather")))
+        val scope = runtime.resolveForTest(definition)
+
+        scope.spawn().shutdown()
+
+        // 全局注册表生命周期归 runtime：shutdown 不注销、不关闭其条目
+        assertEquals(setOf("weather"), mcpRegistry.all().map { it.name }.toSet())
+        assertEquals(setOf("weather"), scope.mcpRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `resolve fails fast when defined and ref mcp names clash`() = runTest {
+        val mcpRegistry = McpRegistry(ClientInfo("runtime", "1.0")).apply {
+            register(createMcp("dup"))
+        }
+        val runtime = AgentRuntime(mcpRegistry = mcpRegistry)
+        val definition = createTestDefinition(
+            mcps = listOf(
+                AgentDefinition.Mcp.Defined(
+                    name = "dup",
+                    description = "Inline MCP",
+                    transport = AgentDefinition.Mcp.Transport.Stdio(command = "echo")
+                ),
+                AgentDefinition.Mcp.Ref("dup")
+            )
+        )
+
+        // 内联与引用重名：解析时注册进同一私有表，按名去重 fail-fast
+        assertFailsWith<IllegalArgumentException> {
+            definition.spawn("agent_dup", InMemoryMemory(), runtime)
+        }
+    }
+
+    @Test
     fun `toolsets with mcps both resolve and spawn merges without conflict`() = runTest {
         val toolsetRegistry = io.github.yeyi.agent.toolset.ToolsetRegistry().apply {
             register(Toolset("ts1", "Toolset 1"))
@@ -443,7 +576,7 @@ class AgentResolverTest {
         val definition = createTestDefinition(
             toolsets = listOf("ts1"),
             mcps = listOf(
-                AgentDefinition.Mcp(
+                AgentDefinition.Mcp.Defined(
                     name = "stdioMcp",
                     description = "Stdio MCP",
                     transport = AgentDefinition.Mcp.Transport.Stdio(command = "echo")
@@ -489,7 +622,7 @@ class AgentResolverTest {
     fun `spawnedAgent shutdown releases mcp registry`() = runTest {
         val definition = createTestDefinition(
             mcps = listOf(
-                AgentDefinition.Mcp(
+                AgentDefinition.Mcp.Defined(
                     name = "stdioMcp",
                     description = "Stdio MCP",
                     transport = AgentDefinition.Mcp.Transport.Stdio(command = "echo")

@@ -2,10 +2,22 @@ package io.github.yeyi.agent.config
 
 import io.github.yeyi.agent.Agent.Shutdownable
 import io.github.yeyi.agent.memory.Memory
+import io.github.yeyi.agent.mcp.HttpTransport
+import io.github.yeyi.agent.mcp.Mcp
+import io.github.yeyi.agent.mcp.McpClient
+import io.github.yeyi.agent.mcp.StdioTransport
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.descriptors.buildClassSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonClassDiscriminator
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonEncoder
+import kotlinx.serialization.json.JsonPrimitive
 
 @Serializable
 public data class AgentDefinition(
@@ -26,6 +38,14 @@ public data class AgentDefinition(
     val toolsets: List<String>? = null,
     val skills: List<String>? = null,
     val subagents: List<String>? = null,
+    /**
+     * MCP 清单，两种条目可混排（见 [Mcp]）：
+     * - [Mcp.Ref]：引用形态，只含名字，从 [AgentRuntime.mcpRegistry] 关联同名全局配置，
+     *   实例按引用共享，连接归 runtime；
+     * - [Mcp.Defined]：完整形态，本 agent 独享，连接由 spawn 创建并负责关闭。
+     *
+     * null 表示全量跟随全局注册表；空名单显式禁用 MCP 通道。与其他能力名单一致。
+     */
     val mcps: List<Mcp>? = null,
 ) {
     @OptIn(ExperimentalSerializationApi::class)
@@ -53,12 +73,33 @@ public data class AgentDefinition(
         ) : Provider
     }
 
-    @Serializable
-    public data class Mcp(
-        val name: String,
-        val description: String,
-        val transport: Transport
-    ) {
+    /**
+     * MCP 条目 —— 3 态：引用（仅名字）或完整（名字 + 传输）。
+     *
+     * JSON 里引用形态是字符串 `"weather"`；完整形态是对象
+     * `{"name": ..., "transport": {...}}`。引用条目从 [AgentRuntime.mcpRegistry]
+     * 关联同名全局配置。
+     *
+     * @see Ref 引用形态
+     * @see Defined 完整形态
+     */
+    @Serializable(with = Mcp.Serializer::class)
+    public sealed interface Mcp {
+        /** 条目名字；引用形态即全局注册表里的名字。 */
+        public val name: String
+
+        /** 引用形态：仅名字，关联全局同名配置。JSON 里是字符串。 */
+        @Serializable
+        public data class Ref(override val name: String) : Mcp
+
+        /** 完整形态：名字 + 传输配置，本 agent 独享连接。JSON 里是对象。 */
+        @Serializable
+        public data class Defined(
+            override val name: String,
+            val description: String,
+            val transport: Transport
+        ) : Mcp
+
         @Serializable
         public sealed interface Transport {
             @Serializable
@@ -77,6 +118,61 @@ public data class AgentDefinition(
                 val headers: Map<String, String> = emptyMap()
             ) : Transport
         }
+
+        /**
+         * 把「引用字符串 / 完整对象」映射为 3 态条目的序列化器。
+         * [Ref] 序列化为 JSON 字符串，[Defined] 序列化为 JSON 对象。
+         */
+        public object Serializer : KSerializer<Mcp> {
+            override val descriptor: SerialDescriptor = buildClassSerialDescriptor("Mcp")
+
+            override fun serialize(encoder: Encoder, value: Mcp) {
+                require(encoder is JsonEncoder) { "Mcp only supports JSON serialization" }
+                val element = when (value) {
+                    is Ref -> JsonPrimitive(value.name)
+                    is Defined -> encoder.json.encodeToJsonElement(Defined.serializer(), value)
+                }
+                encoder.encodeJsonElement(element)
+            }
+
+            override fun deserialize(decoder: Decoder): Mcp {
+                require(decoder is JsonDecoder) { "Mcp only supports JSON deserialization" }
+                val element = decoder.decodeJsonElement()
+                return if (element is JsonPrimitive && element.isString) {
+                    Ref(element.content)
+                } else {
+                    decoder.json.decodeFromJsonElement(Defined.serializer(), element)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 把完整形态的 MCP 条目转换为可注册的运行时 [Mcp] 实例。
+ *
+ * 组装全局 [io.github.yeyi.agent.mcp.McpRegistry]（如解析全局 MCP 配置文件）与解析 definition 完整条目共用本转换。
+ * 引用形态（[AgentDefinition.Mcp.Ref]）只有名字，不是可实例化的配置，无本转换。
+ */
+public fun AgentDefinition.Mcp.Defined.toMcp(): Mcp {
+    val t = transport
+    return object : Mcp() {
+        override val name: String = this@toMcp.name
+        override val description: String = this@toMcp.description
+        override val client: McpClient = McpClient(
+            when (t) {
+                is AgentDefinition.Mcp.Transport.Stdio -> StdioTransport(
+                    command = listOf(t.command) + t.args,
+                    env = t.env,
+                    workingDirectory = t.workingDirectory
+                )
+
+                is AgentDefinition.Mcp.Transport.Http -> HttpTransport(
+                    endpoint = t.url,
+                    httpHeaders = t.headers
+                )
+            }
+        )
     }
 }
 
@@ -93,6 +189,8 @@ public data class AgentDefinition(
  * 之后 runtime 的增删需调用 [AgentRuntime.syncScopes] 才会补入（名单是边界）。名单为空
  * 表示禁用该类能力；名单中当前缺失的名字只告警，待后续同步补入。该便捷方法不保留 scope，
  * 因此不具备被动同步；需要时请持有 `runtime.resolve(...)` 的结果。
+ * 完整形态的 MCP 连接由本次 spawn 创建并负责关闭；引用形态关联全局注册表，实例按引用
+ * 共享、连接归 runtime，spawn/shutdown 不关闭。
  * @return [SpawnedAgent]，可通过 [Shutdownable.shutdown] 永久关闭并回收资源
  */
 public fun AgentDefinition.spawn(agentId: String, memory: Memory, runtime: AgentRuntime): SpawnedAgent =

@@ -57,7 +57,8 @@ import io.github.yeyi.agent.toolset.toolsets
  * @param toolsetRegistry 工具集注册表
  * @param skillRegistry 技能注册表
  * @param subagentRegistry 子代理注册表
- * @param mcpRegistry MCP 注册表；由本 spawn 从 definition 创建时，其关闭也由 spawn 负责
+ * @param mcpRegistry 本 agent 的 MCP 注册表：内联（完整形态）条目由 spawn 创建连接并负责关闭，
+ *   引用（名字形态）条目关联全局同名配置、实例按引用共享，连接归 runtime
  * @param hook 运行时观察/介入 hook
  * @param modalityAdapter 历史消息 media 可见性适配器
  */
@@ -117,43 +118,48 @@ public fun AgentScope.spawn(): SpawnedAgent {
         scope.subagentRegistry?.let { subagents(it) }
         scope.mcpRegistry?.let { mcps(it) }
     }
-    return SpawnedAgent(delegate, this.mcpRegistry)
+    // 内联（完整形态）MCP 的名字：shutdown 时只回收这些私有连接，引用全局的共享实例不关闭
+    val ownedMcpNames = scope.definition?.mcps
+        ?.filterIsInstance<AgentDefinition.Mcp.Defined>()
+        ?.map { it.name }.orEmpty()
+    val mcpRegistry = scope.mcpRegistry
+    // onShutdown 在 delegate.shutdown() 之后执行：delegate.shutdown() 的 scope.cancel() 是
+    // 投递语义（立即返回、回合异步收尾），紧随的 unregister 因此安全——只同步删名，在途
+    // 调用已持有 client 引用、连接关闭异步完成（runCatching 吞异常、子进程被 destroy），
+    // 无资源泄漏。若将来 MCP 客户端改成「拆卸时同步中断在途请求」，此顺序需重新审视。
+    return SpawnedAgent(delegate) {
+        mcpRegistry?.unregister(ownedMcpNames)
+    }
 }
 
 /**
  * spawn 产物：以 `by` 委托整体转发底层 [OmniAgent]，仅对 [Shutdownable.shutdown]
- * 追加 MCP 资源回收职责，其余能力（run / runStream / steer / feed / cancel）与
+ * 追加 [onShutdown] 资源回收钩子（由 [spawn] 组装时注入，负责回收本次挂载的额外
+ * 资源，如内联 MCP 连接），其余能力（run / runStream / steer / feed / cancel）与
  * delegate 原生语义完全一致：
  * shutdown 后 [run] / [runStream] 因 delegate 的 runTurn 守卫抛 [IllegalStateException]，
  * [steer] 返回 false、[cancel] 返回 null。
  *
- * [shutdown] 是终态操作：回收底层资源（MCP 子进程等）、进行中回合以 [AgentEvent.Canceled]
- * 收尾并标记已关闭，之后调用 [run] 抛出 [IllegalStateException]；如需继续使用必须重新 spawn。
- * 幂等性由 delegate.shutdown()（scope.cancel 幂等）与 [McpRegistry.unregisterAll]
- * （一次性守卫）共同保证。
+ * [shutdown] 是终态操作：先 delegate.shutdown()（进行中回合以 [AgentEvent.Canceled]
+ * 收尾并标记已关闭，之后调用 [run] 抛出 [IllegalStateException]），再执行 [onShutdown]
+ * 回收资源；如需继续使用必须重新 spawn。幂等性由 delegate.shutdown()（scope.cancel 幂等）
+ * 与 [onShutdown] 钩子自身的幂等共同保证。
  *
  * 一个 scope 只应 [spawn] 一次（重复组装会因同名工具冲突失败），多个 agent 各自 resolve。
- * [shutdown] 回收本次组装持有的 MCP 资源（含 scope 内的 MCP 注册表），关闭后需重新解析
- * 才能继续使用。
+ * [shutdown] 只回收内联（完整形态）MCP 的连接；引用全局的 MCP 实例按引用共享、连接归
+ * runtime，不受本次 shutdown 影响，关闭后需重新解析才能继续使用。
  *
  * [cancel] 是可恢复的中断：只打断当前回合，SpawnedAgent 本身仍可继续使用；
  * 在途回合以 [AgentEvent.Canceled] 收尾——收集方按事件分支判断，不再 catch 取消异常。
  */
 public class SpawnedAgent internal constructor(
     private val delegate: OmniAgent,
-    private val mcpRegistry: McpRegistry? = null
+    private val onShutdown: (() -> Unit)? = null
 ) : OmniAgent by delegate {
 
-    /** 永久关闭 Agent 并回收资源（MCP 子进程等）。幂等，可重复调用。 */
+    /** 永久关闭 Agent 并回收资源。先 delegate.shutdown()，再执行 [onShutdown] 钩子。幂等。 */
     override fun shutdown() {
-        // delegate.shutdown()：scope.cancel() 是投递语义 —— 立即返回，活跃回合在 agent
-        // scope 里异步收尾（NonCancellable 发完 Canceled）。这里不等它，紧跟的
-        // unregisterAll() 是安全的：它只同步从 registry 删名（纯 Map 操作），在途工具
-        // 调用手里已持有 client 引用，不受影响；真正的连接关闭在后台协程里执行且会跑完
-        // （runCatching 吞异常、子进程被 destroy），无资源泄漏。且 scope.cancel 之后
-        // 下游挂起点立即抛取消，在途调用基本走不到「检查连接已关」那一步。
-        // 若将来 MCP 客户端改成「拆卸时同步中断在途请求」，此处的先后顺序需要重新审视。
         delegate.shutdown()
-        mcpRegistry?.unregisterAll()
+        onShutdown?.invoke()
     }
 }

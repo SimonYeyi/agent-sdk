@@ -25,7 +25,7 @@ import kotlinx.coroutines.launch
  *
  * @param clientInfo 注入到每个 MCP 客户端的 [ClientInfo]。
  */
-public class McpRegistry(private val clientInfo: ClientInfo) {
+public class McpRegistry(internal val clientInfo: ClientInfo) {
     /** MCP 服务的私有存储 —— 永不被他方接管, 增删请走 [register] / [unregisterAll]。 */
     internal val toolsetRegistry: ToolsetRegistry = ToolsetRegistry()
 
@@ -41,9 +41,14 @@ public class McpRegistry(private val clientInfo: ClientInfo) {
     public fun combineWith(registry: ToolsetRegistry?): ToolsetRegistry =
         ToolsetRegistry(listOfNotNull(registry, toolsetRegistry))
 
-    /** 注册单个 [Mcp] 服务,自动注入 [clientInfo];名称重复抛 [IllegalArgumentException]。 */
+    /**
+     * 注册单个 [Mcp] 服务；名称重复抛 [IllegalArgumentException]。
+     *
+     * [clientInfo] 仅在实例尚未设置时注入：同一 [Mcp] 实例可被多个注册表共享注册
+     * （如全局注册表与各 agent 私有表），首次注册注入的 clientInfo 不会被后续注册覆盖。
+     */
     public fun register(mcp: Mcp) {
-        mcp.client.clientInfo = clientInfo
+        mcp.client.clientInfo = mcp.client.clientInfo ?: clientInfo
         toolsetRegistry.register(mcp)
     }
 
@@ -52,10 +57,12 @@ public class McpRegistry(private val clientInfo: ClientInfo) {
         mcps.forEach(::register)
     }
 
+    /** 按名称查找已注册的 [Mcp];未命中或类型不符返回 null。 */
+    public fun getOrNull(name: String): Mcp? = toolsetRegistry.getOrNull(name) as? Mcp
+
     /** 按名称查找已注册的 [Mcp];存储混有普通 Toolset 时,类型不符视为未注册。 */
     public fun get(name: String): Mcp =
-        toolsetRegistry.getOrNull(name) as? Mcp
-            ?: throw NoSuchElementException("Mcp with name '$name' not found")
+        getOrNull(name) ?: throw NoSuchElementException("Mcp with name '$name' not found")
 
     /** 返回已注册的所有 [Mcp] 服务（注册顺序快照）。 */
     public fun all(): List<Mcp> = toolsetRegistry.all().filterIsInstance<Mcp>()
@@ -69,12 +76,30 @@ public class McpRegistry(private val clientInfo: ClientInfo) {
      * no-op [Job],不重复启动关闭协程。
      */
     @OptIn(DelicateCoroutinesApi::class)
-    public fun unregisterAll(): Job {
-        val snapshot = all()
-        if (snapshot.isEmpty()) return Job().also { it.complete() }
-        snapshot.forEach { toolsetRegistry.unregister(it.name) }
+    public fun unregisterAll(): Job = unregister(all().map { it.name })
+
+    /**
+     * 移除并关闭指定名字的 Mcp 条目（只作用于私有表）；未命中的名字忽略,其余条目不动。
+     * 返回关闭协程的 [Job],调用方可 `join()` 等待。
+     *
+     * 用于回收「私有连接」：共享实例（如引用全局的 Mcp）不传入本方法,其连接归拥有者关闭。
+     */
+    @OptIn(DelicateCoroutinesApi::class)
+    public fun unregister(names: Iterable<String>): Job {
+        val targets = names.mapNotNull { toolsetRegistry.getOrNull(it) as? Mcp }
+        if (targets.isEmpty()) return Job().also { it.complete() }
+        targets.forEach { toolsetRegistry.unregister(it.name) }
         return GlobalScope.launch {
-            snapshot.forEach { runCatching { it.client.close() } }
+            targets.forEach { runCatching { it.client.close() } }
         }
     }
+}
+
+/**
+ * 复制出一个私有表：条目按引用共享（MCP 连接是有状态资源，不复制连接），
+ * 之后向任一表增删互不影响；[clientInfo] 沿用源表。
+ */
+public fun McpRegistry.copy(): McpRegistry {
+    val source = all()
+    return McpRegistry(clientInfo).apply { register(source) }
 }
