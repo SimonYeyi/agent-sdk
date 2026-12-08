@@ -54,7 +54,7 @@ class McpClientSelfHealTest {
     /** Transport that delegates every send to [onSuccess] — tests build the
      *  desired failure pattern by having onSuccess throw. */
     private class ScriptedTransport(
-        private val onSuccess: (JsonRpcRequest<JsonElement>) -> JsonRpcResponse<JsonElement>,
+        private val onSuccess: suspend (JsonRpcRequest<JsonElement>) -> JsonRpcResponse<JsonElement>,
     ) : McpTransport {
         val sentRequests: MutableList<JsonRpcRequest<JsonElement>> = mutableListOf()
         val sentNotifications: MutableList<JsonRpcNotification<JsonElement>> = mutableListOf()
@@ -175,32 +175,63 @@ class McpClientSelfHealTest {
     }
 
     @Test
-    fun `close sets closed flag so a late cancel notification is suppressed`() = runTest {
+    fun `requests after close fail fast without reaching the transport`() = runTest {
         val transport = ScriptedTransport { req ->
             when (req.method) {
                 McpMethods.INITIALIZE -> initializeResponse(req.id)
-                McpMethods.TOOLS_LIST -> throw CancellationException("caller cancelled")
-                else -> error("unexpected method: ${req.method}")
+                else -> error("no request should reach a closed transport, got ${req.method}")
             }
         }
         val client = McpClient(transport)
         client.initialize(testInitParams)
-
-        // Close BEFORE the cancelled request — the cancelled notification should
-        // be suppressed by the closed flag in notifyCancelledIfOpen.
         client.close()
 
-        assertFailsWith<CancellationException> {
-            client.listTools(null)
-        }
+        // Terminal state: late calls fail fast with McpException instead of
+        // hitting the transport — on a lazy stdio transport a late send would
+        // transparently respawn the subprocess and leak it with no owner.
+        assertFailsWith<McpException> { client.listTools(null) }
+        assertFailsWith<McpException> { client.callTool(CallToolParams(name = "x")) }
+        assertFailsWith<McpException> { client.initialize(testInitParams) }
 
-        // Allow the IO dispatcher a window to run any launched coroutines.
-        // With the closed flag set, none should fire.
+        // Only the original handshake ever reached the wire.
+        assertEquals(1, transport.sentRequests.size)
+
+        // And no cancelled notification fired for any of the failed calls.
         kotlinx.coroutines.runBlocking { delay(50) }
-
         val cancelled = transport.sentNotifications.filter {
             it.method == McpMethods.NOTIFICATIONS_CANCELLED
         }
         assertEquals(0, cancelled.size, "no cancelled notification expected after close()")
+    }
+
+    @Test
+    fun `IllegalStateException from a close mid-request does not re-handshake`() = runTest {
+        lateinit var client: McpClient
+        val transport = ScriptedTransport { req ->
+            when (req.method) {
+                McpMethods.INITIALIZE -> initializeResponse(req.id)
+                McpMethods.TOOLS_LIST -> {
+                    // close() lands while the request is in flight; the teardown
+                    // fails the pending request with IllegalStateException.
+                    client.close()
+                    throw IllegalStateException("MCP transport closed")
+                }
+                else -> error("unexpected method: ${req.method}")
+            }
+        }
+        client = McpClient(transport)
+        client.initialize(testInitParams)
+
+        val ex = assertFailsWith<McpException> { client.listTools(null) }
+        assertTrue("closed" in (ex.message ?: ""))
+
+        // Resurrection guard: the IllegalStateException retry path must stop at
+        // the closed check in initialize — a re-handshake send would lazily
+        // restart the transport resource that close() just tore down.
+        assertEquals(
+            2,
+            transport.sentRequests.size,
+            "expected init + failed listTools only, no re-handshake",
+        )
     }
 }

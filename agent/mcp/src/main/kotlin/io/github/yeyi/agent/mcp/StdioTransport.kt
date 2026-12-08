@@ -25,6 +25,7 @@ import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Transport implementation using stdio (subprocess).
@@ -39,8 +40,9 @@ import java.util.concurrent.TimeUnit
  *   is flushed atomically. Multiple [send] calls may be in flight concurrently
  *   since responses are matched by id.
  *
- * The process is started lazily on first use. [close] performs a graceful
- * three-stage shutdown (close stdin → wait/SIGTERM → SIGKILL) per the spec.
+ * The process is started lazily on first use. [close] is terminal: it performs
+ * a graceful three-stage shutdown (close stdin → wait/SIGTERM → SIGKILL) per
+ * the spec, and a send after close fails instead of respawning the process.
  *
  * Resource ownership: the caller is responsible for invoking [close] when the
  * transport is no longer needed. Parent coroutine cancellation does NOT
@@ -68,6 +70,13 @@ public class StdioTransport(
 
     private val startMutex = Mutex()
     private val writeMutex = Mutex()
+
+    // Terminal state set at the head of [close]. Hard gate for the lazy start:
+    // a send arriving after close must fail instead of respawning the
+    // subprocess — a respawned process would have no owner left to close it
+    // (the registries have already dropped their references), i.e. a leak.
+    @Volatile
+    private var closed = false
 
     private var process: Process? = null
     private var stdinWriter: BufferedWriter? = null
@@ -110,9 +119,7 @@ public class StdioTransport(
                 }
             }
 
-            return withTimeout(requestTimeoutMillis) {
-                deferred.await()
-            }
+            return withTimeout(requestTimeoutMillis.milliseconds) { deferred.await() }
         } finally {
             pendingRequests.remove(id)
         }
@@ -121,7 +128,8 @@ public class StdioTransport(
     override suspend fun sendNotification(notification: JsonRpcNotification<JsonElement>) {
         withContext(Dispatchers.IO) {
             writeMutex.withLock {
-                val writer = stdinWriter!!
+                // close 后 stdinWriter 置 null，直接跳过，避免对已关闭的传输强断言。
+                val writer = stdinWriter ?: return@withLock
                 writer.write(json.encodeToString(notification))
                 writer.newLine()
                 writer.flush()
@@ -132,6 +140,9 @@ public class StdioTransport(
     private suspend fun ensureStarted() = startMutex.withLock {
         val proc = process
         when {
+            // Terminal-state gate: even if a caller races past the client-level
+            // closed guard, the lazy start must not respawn after close().
+            closed -> throw IllegalStateException("MCP stdio transport is closed")
             proc == null -> startProcess()
             !proc.isAlive -> {
                 disposeCurrentProcess()
@@ -238,13 +249,23 @@ public class StdioTransport(
     }
 
     override suspend fun close() {
+        // Terminal flag first: once set, no later send may lazily respawn the
+        // process (see [ensureStarted]). A send that already passed this point
+        // will have its process torn down by the close below.
+        closed = true
         withContext(Dispatchers.IO) {
-            // Stage 1: close stdin so the server can detect EOF and exit gracefully.
-            runCatching { stdinWriter?.close() }
-            stdinWriter = null
+            // 与 ensureStarted/startProcess 互斥地摘出 process 并关闭 stdin：杜绝 close 与
+            // 首次懒启动并发时读到 stale null 而漏杀子进程的数据竞争窗口。耗时的 waitFor/
+            // destroy 留在锁外，避免长时间持锁阻塞并发的 send。
+            val proc = startMutex.withLock {
+                runCatching { stdinWriter?.close() }
+                stdinWriter = null
+                val p = process
+                process = null
+                p
+            }
 
             // Stage 2: wait briefly; if still alive, send SIGTERM and wait again.
-            val proc = process
             if (proc != null && proc.isAlive) {
                 if (!proc.waitFor(5, TimeUnit.SECONDS)) {
                     runCatching { proc.destroy() }
@@ -254,7 +275,6 @@ public class StdioTransport(
                     }
                 }
             }
-            process = null
 
             // Stop background reader and stderr drain; release IO resources.
             readerJob?.cancel()

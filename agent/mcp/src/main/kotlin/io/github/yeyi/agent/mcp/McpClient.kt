@@ -36,10 +36,14 @@ public class McpClient(override val transport: McpTransport) : McpServer {
     private var initResult: InitializeResult? = null
     private val nextId = java.util.concurrent.atomic.AtomicInteger(1)
 
-    // Set by [close] before tearing down the transport. Used by
-    // [notifyCancelledIfOpen] to suppress notifications/cancelled once the
-    // client has stopped using the wire — the server will discover the
-    // disconnection anyway, and firing one more notification would either
+    // Set by [close] before tearing down the transport. Terminal state: once
+    // closed, every request path (initialize / callTool / listTools / ping)
+    // fails fast with [McpException] instead of hitting the transport — a late
+    // send on a closed lazy transport would otherwise transparently restart
+    // the resource (stdio: respawn the subprocess) and leak it with no owner.
+    // Also used by [notifyCancelledIfOpen] to suppress notifications/cancelled
+    // once the client has stopped using the wire — the server will discover
+    // the disconnection anyway, and firing one more notification would either
     // race with close() or, in stdio's case, resurrect a dead subprocess.
     @Volatile
     private var closed = false
@@ -56,8 +60,12 @@ public class McpClient(override val transport: McpTransport) : McpServer {
 
     internal var clientInfo: ClientInfo? = null
 
-    override suspend fun initialize(params: InitializeParams): InitializeResult =
-        initializeMutex.withLock {
+    override suspend fun initialize(params: InitializeParams): InitializeResult {
+        // Terminal-state guard: must run before the cached-result return, so a
+        // closed client cannot hand out stale [initResult] and let the caller
+        // proceed to transport.send (which would lazily restart the resource).
+        if (closed) throw McpException("MCP client is closed")
+        return initializeMutex.withLock {
             var result = initResult
             if (result != null) return@withLock result
 
@@ -100,6 +108,7 @@ public class McpClient(override val transport: McpTransport) : McpServer {
 
             return result.also { initResult = it }
         }
+    }
 
     private suspend fun ensureInitialized(): InitializeResult {
         val params = InitializeParams(
@@ -177,17 +186,16 @@ public class McpClient(override val transport: McpTransport) : McpServer {
     }
 
     private suspend fun sendWithCancelNotification(request: JsonRpcRequest<JsonElement>): JsonRpcResponse<JsonElement> {
+        if (closed) throw McpException("MCP client is closed")
         try {
             return transport.send(request)
         } catch (e: CancellationException) {
             notifyCancelledIfOpen(request.id)
             throw e
         } catch (_: IllegalStateException) {
-            // Transport reports a dead/never-started session (e.g. stdio process
-            // crashed mid-life). The cached InitializeResult is stale — the new
-            // process has no init state — so drop it, re-run the handshake, and
-            // retry once. DoInitialize uses transport.send directly to avoid
-            // recursing back into this wrapper.
+            // 进程中途崩溃（非关闭）：缓存握手已失效，重新握手后重试一次。
+            // 关闭导致的 ISE 在此显式拦截，避免进入 re-handshake 复活已退役的资源。
+            if (closed) throw McpException("MCP client is closed")
             initResult = null
             ensureInitialized()
             return transport.send(request)

@@ -186,7 +186,7 @@ public fun AgentDefinition.Mcp.Defined.toMcp(): Mcp {
  * @param agentId agent 身份标识，典型取值为会话唯一标识（session.uniqueKey），唯一性由调用方保证。
  * @param memory 会话记忆，本次 spawn 产出的 agent 独占
  * @param runtime 运行时上下文，只含可复用的运行时组件；解析时各注册表会复制给本 agent，
- * 之后 runtime 的增删需调用 [AgentRuntime.syncScopes] 才会补入（名单是边界）。名单为空
+ * 之后 runtime 的增删需调用 [AgentRuntime.sync] 才会落到本 agent（名单是边界）。名单为空
  * 表示禁用该类能力；名单中当前缺失的名字只告警，待后续同步补入。该便捷方法不保留 scope，
  * 因此不具备被动同步；需要时请持有 `runtime.resolve(...)` 的结果。
  * 完整形态的 MCP 连接由本次 spawn 创建并负责关闭；引用形态关联全局注册表，实例按引用

@@ -72,6 +72,29 @@ class StdioTransportTest {
     }
 
     @Test
+    fun `send after close fails instead of respawning the subprocess`() = runBlocking {
+        val transport = spawnFixtureTransport()
+        // Close before any send: no process has ever started.
+        transport.close()
+
+        val params = InitializeParams(
+            protocolVersion = McpServer.SUPPORTED_PROTOCOL_VERSION,
+            capabilities = ClientCapabilities(),
+            clientInfo = ClientInfo("test-client", "0.0.1"),
+        )
+        val request = JsonRpcRequest<JsonElement>(
+            id = 1,
+            method = McpMethods.INITIALIZE,
+            params = json.encodeToJsonElement(serializer<InitializeParams>(), params),
+        )
+
+        // Without the terminal gate this send would lazily respawn the fixture
+        // subprocess and succeed — an ownerless process nothing would close.
+        val ex = assertFailsWith<IllegalStateException> { transport.send(request) }
+        assertEquals("MCP stdio transport is closed", ex.message)
+    }
+
+    @Test
     fun `transport receives notification emitted by subprocess server`() = runBlocking {
         val transport = spawnFixtureTransport(
             serverClass = "io.github.yeyi.agent.mcp.fixture.NotifyingFixtureMcpServer",

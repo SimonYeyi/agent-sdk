@@ -61,6 +61,9 @@ public interface ToolRegistry {
     /** 根据名称获取工具，找不到返回 null —— 供能力探测（如 `is FinalizableTool`）等非抛错场景使用。 */
     public fun getOrNull(name: String): Tool?
 
+    /** 按名称移除工具，不存在时 no-op。 */
+    public fun unregister(name: String)
+
     /**
      * 根据工具名称分发调用。
      *
@@ -122,6 +125,10 @@ private class DefaultToolRegistry : ToolRegistry {
     override fun all(): List<Tool> = synchronized(byName) { byName.values.toList() }
 
     override fun getOrNull(name: String): Tool? = synchronized(byName) { byName[name] }
+
+    override fun unregister(name: String) {
+        synchronized(byName) { byName.remove(name) }
+    }
 
     override suspend fun dispatch(
         name: String,

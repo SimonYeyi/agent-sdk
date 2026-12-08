@@ -23,6 +23,7 @@ private fun readOnlyRegistry(load: () -> List<Tool>): ToolRegistry = object : To
     override fun register(tool: Tool) = throw UnsupportedOperationException("read-only")
     override fun all(): List<Tool> = load()
     override fun getOrNull(name: String): Tool? = null
+    override fun unregister(name: String) = throw UnsupportedOperationException("read-only")
     override suspend fun dispatch(
         name: String,
         arguments: JsonElement,

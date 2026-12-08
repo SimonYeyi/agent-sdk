@@ -38,6 +38,10 @@ internal class BossToolRegistry(private val shared: ToolRegistry? = null) : Tool
     override fun getOrNull(name: String): Tool? =
         local.getOrNull(name) ?: shared?.getOrNull(name)
 
+    override fun unregister(name: String) {
+        local.unregister(name)
+    }
+
     override suspend fun dispatch(
         name: String,
         arguments: JsonElement,
