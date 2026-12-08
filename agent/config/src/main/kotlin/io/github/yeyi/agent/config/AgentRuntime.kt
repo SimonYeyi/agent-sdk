@@ -15,8 +15,6 @@ import io.github.yeyi.agent.tool.lazy_loading.LazyTool
 import io.github.yeyi.agent.tool.lazy_loading.LazyToolRegistry
 import io.github.yeyi.agent.toolset.Toolset
 import io.github.yeyi.agent.toolset.ToolsetRegistry
-import java.util.Collections
-import java.util.WeakHashMap
 
 /**
  * Agent 运行时上下文：应用级组件注册表与运行时注入项。
@@ -24,17 +22,16 @@ import java.util.WeakHashMap
  * 只装「可复用的运行时组件」：[resolve] 把它与 [AgentDefinition] 解析成单个 agent 的
  * [AgentScope]；解析时各注册表会复制一份给该 scope，插件与调用方的写入都落在副本上，不会写回 runtime。
  *
- * runtime 上的后续增删可通过 [sync] 按「增删同步」落到所有已解析的 scope：调用方在环境
+ * runtime 上的后续增删可通过 [sync] 按「增删同步」落到所有已登记的 scope：调用方在环境
  * 重载时构造新注册表实例传入，方法内部以 runtime 当前持有的旧表为基准做引用级 diff，把新增、
  * 删除与同名替换同步进 scope。全量 scope 跟随全部；名单 scope 只跟随名单内的名字（名单是
  * 权限边界）。增删只依据 runtime 新旧表的 diff、不读 scope 私有表；scope 自有条目只要不与
  * runtime 条目同名就不受影响。
  *
- * scope 以弱引用登记：被动同步（[sync]）只对仍被调用方持有的 scope 生效。
- * 想让 agent 随环境变化被动获得新能力，必须与 spawn 出来的 agent 同等生命周期地持有
- * resolve 返回的 scope（例如放进会话表）；`resolve(...).spawn()` 这类一行式写法没有
- * 外部引用，scope 随时可能被回收，该 agent 此后不再接收同步（已装配的注册表本身仍可用）。
- * 不再持有时自动脱离同步，无需显式解绑。
+ * scope 的同步登记显式管理：[AgentScope.spawn] 组装时把 scope 登记进本 runtime（[add]），
+ * 产物 shutdown 时自动移出（[remove]）——同步跟随产物生命周期，
+ * `resolve(...).spawn()` 一行式产物存活期间持续接收 [sync]。自定义组装路径由调用方
+ * 自行 add / remove；仅 resolve 未 spawn 的 scope 不登记、可被正常回收，也不会接收同步。
  *
  * 会话记忆与 agent 身份属于单个 agent 实例，不在此列——二者由
  * [io.github.yeyi.agent.config.spawn] 的 agentId / memory 参数传入，解析后落在 [AgentScope] 上。
@@ -69,30 +66,53 @@ public class AgentRuntime(
     /** 工具注册表；只能经 [sync] 换表，外部不可直接赋值绕过增删同步。 */
     public var toolRegistry: ToolRegistry? = toolRegistry
         private set
+
     /** 延迟加载工具注册表；只能经 [sync] 换表。 */
     public var lazyToolRegistry: LazyToolRegistry? = lazyToolRegistry
         private set
+
     /** 工具集注册表；只能经 [sync] 换表。 */
     public var toolsetRegistry: ToolsetRegistry? = toolsetRegistry
         private set
+
     /** 技能注册表；只能经 [sync] 换表。 */
     public var skillRegistry: SkillRegistry? = skillRegistry
         private set
+
     /** 子代理注册表；只能经 [sync] 换表。 */
     public var subagentRegistry: SubagentRegistry? = subagentRegistry
         private set
+
     /** 全局 MCP 注册表；只能经 [sync] 换表。 */
     public var mcpRegistry: McpRegistry? = mcpRegistry
         private set
 
     /**
-     * 已解析的 scope，弱引用持有：不再被调用方引用后自动从集合里消失，无需显式解绑。
+     * 已登记进同步的 scope，强引用持有：登记与脱离显式管理——[AgentScope.spawn] 组装时
+     * 自动登记、产物 shutdown 时自动移出；自定义组装路径由调用方经 [add] / [remove]
+     * 自行处理。
      */
-    private val scopes: MutableSet<AgentScope> =
-        Collections.newSetFromMap(WeakHashMap())
+    private val scopes: MutableSet<AgentScope> = mutableSetOf()
 
-    internal fun attach(scope: AgentScope) {
+    /**
+     * 把 scope 登记进本 runtime 的同步集合：此后 [sync] 的增删同步按该 scope 的名单
+     * 边界落到它。[AgentScope.spawn] 组装时自动调用；自定义组装路径由调用方在组装后
+     * 自行调用。
+     *
+     * scope 必须来自**本 runtime 的 [resolve]**：sync 按名单摘名依赖「resolve 按名单
+     * 注册」的同源判读，登记到非来源 runtime 是未定义行为。
+     */
+    public fun add(scope: AgentScope) {
         synchronized(scopes) { scopes.add(scope) }
+    }
+
+    /**
+     * 把 scope 移出本 runtime 的同步集合：此后不再接收 [sync]。[AgentScope.spawn] 产物
+     * 的 shutdown 已自动调用；常驻 scope 不再需要同步时应显式移出——本 runtime 以
+     * 强引用持有已登记的 scope，不移出会阻止其回收。幂等。
+     */
+    public fun remove(scope: AgentScope) {
+        synchronized(scopes) { scopes.remove(scope) }
     }
 
     /**
@@ -113,8 +133,8 @@ public class AgentRuntime(
      * 同步完成后 runtime 切到新表，作为下一次 [sync] 的旧基准。建议在回合之间调用，
      * 避免与进行中的 run 并发写注册表。
      *
-     * 只覆盖仍被调用方持有的 scope（弱引用登记）：一行式 `resolve(...).spawn()` 未保留
-     * scope 的 agent 不会被同步，详见 [AgentRuntime] 的持有要求。
+     * 只覆盖已登记的 scope（见 [add]）：spawn 产物 shutdown 后已自动移出，不再接收
+     * 后续同步。
      *
      * **MCP 契约**：[mcps] 必须是全新表（新容器 + 全新实例），不从旧表 copy 复用。旧表因此
      * 整体退役：sync 先把旧实例从所有 scope 摘名（close = false，连接是实例级动作、
@@ -136,7 +156,8 @@ public class AgentRuntime(
     ) {
         val snapshot = synchronized(scopes) { scopes.toList() }
 
-        syncOne(snapshot, toolRegistry, tools,
+        syncOne(
+            snapshot, toolRegistry, tools,
             { toolRegistry = it },
             { it.toolRegistry },
             { it.tools },
@@ -145,7 +166,8 @@ public class AgentRuntime(
             { r, c -> r.register(c) },
             { r, n -> r.unregister(n) },
         )
-        syncOne(snapshot, lazyToolRegistry, lazyTools,
+        syncOne(
+            snapshot, lazyToolRegistry, lazyTools,
             { lazyToolRegistry = it },
             { it.lazyToolRegistry },
             { it.tools },
@@ -154,7 +176,8 @@ public class AgentRuntime(
             { r, c -> r.register(c) },
             { r, n -> r.unregister(n) },
         )
-        syncOne(snapshot, toolsetRegistry, toolsets,
+        syncOne(
+            snapshot, toolsetRegistry, toolsets,
             { toolsetRegistry = it },
             { it.toolsetRegistry },
             { it.toolsets },
@@ -163,7 +186,8 @@ public class AgentRuntime(
             { r, c -> r.register(c) },
             { r, n -> r.unregister(n) },
         )
-        syncOne(snapshot, skillRegistry, skills,
+        syncOne(
+            snapshot, skillRegistry, skills,
             { skillRegistry = it },
             { it.skillRegistry },
             { it.skills },
@@ -172,7 +196,8 @@ public class AgentRuntime(
             { r, c -> r.register(c) },
             { r, n -> r.unregister(n) },
         )
-        syncOne(snapshot, subagentRegistry, subagents,
+        syncOne(
+            snapshot, subagentRegistry, subagents,
             { subagentRegistry = it },
             { it.subagentRegistry },
             { it.subagents },
@@ -182,14 +207,15 @@ public class AgentRuntime(
             { r, n -> r.unregister(n) },
         )
         val oldMcps = mcpRegistry
-        syncOne(snapshot, mcpRegistry, mcps,
+        syncOne(
+            snapshot, mcpRegistry, mcps,
             { mcpRegistry = it },
             { it.mcpRegistry },
             { it.mcps?.map { m -> m.name } },
             Mcp::name,
             McpRegistry::all,
             { r, c -> r.register(c) },
-            { r, n -> r.unregister(listOf(n), close = false) },
+            { r, n -> r.unregister(listOf(n), withClose = false) },
         )
         // MCP 契约：传入的必须是全新表（新容器 + 全新实例），旧表整体退役。上面已把旧实例
         // 从所有 scope 摘名（close = false，连接是实例级动作），此处统一回收旧表全部连接。
@@ -232,7 +258,7 @@ public class AgentRuntime(
             currentRuntimeRef(newTable)
             snapshot.forEach { scope ->
                 val target = scopeTable(scope) ?: return@forEach
-                val names = scope.definition?.let(definitionNames)
+                val names = definitionNames(scope.definition)
                 all(newTable).forEach { c ->
                     if (isEnabled(names, nameOf(c))) {
                         register(target, c)
@@ -251,7 +277,7 @@ public class AgentRuntime(
         currentRuntimeRef(newTable)
         snapshot.forEach { scope ->
             val target = scopeTable(scope) ?: return@forEach
-            val names = scope.definition?.let(definitionNames)
+            val names = definitionNames(scope.definition)
             // 先删后增：替换场景先腾出名字再注册新实例。
             removed.forEach { c ->
                 val name = nameOf(c)
@@ -269,16 +295,20 @@ public class AgentRuntime(
 }
 
 /**
- * 解析出单个 agent 的 [AgentScope] 并按弱引用登记：本次解析使用的定义名单成为该 scope
- * 在后续 [AgentRuntime.sync] 中的边界（名单为 null 时按全量跟随）。名单为空表示
- * 显式禁用该类能力；非空名单中当前未命中的名字只告警，注册表仍保留（可能为空），
- * 待 runtime 后续重载后由 [AgentRuntime.sync] 补入。
+ * 解析出单个 agent 的 [AgentScope]：本次解析使用的定义名单成为该 scope 在后续
+ * [AgentRuntime.sync] 中的边界（名单为 null 时按全量跟随）。名单为空表示显式禁用该
+ * 类能力；非空名单中当前未命中的名字只告警，注册表仍保留（可能为空），待 runtime
+ * 后续重载后由 [AgentRuntime.sync] 补入。
+ *
+ * 只解析不登记：scope 加入同步集合的时机在 [AgentScope.spawn]（组装时自动登记、
+ * 产物 shutdown 自动移出）；自定义组装路径用 [AgentRuntime.add] / [AgentRuntime.remove]
+ * 自行管理。
  */
 public fun AgentRuntime.resolve(
     definition: AgentDefinition,
     agentId: String,
     memory: Memory
 ): AgentScope = AgentResolver.resolve(this, definition, agentId, memory).also { scope ->
+    scope.runtime = this
     scope.definition = definition
-    attach(scope)
 }

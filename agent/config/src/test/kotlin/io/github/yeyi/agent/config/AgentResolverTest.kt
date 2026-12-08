@@ -942,6 +942,39 @@ class AgentResolverTest {
     }
 
     @Test
+    fun `resolve alone does not register for sync`() = runTest {
+        val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
+            register(createTool("weather"))
+        }
+        val runtime = AgentRuntime(toolRegistry = toolRegistry)
+        // 仅 resolve 未 spawn：不登记进同步集合，不接收同步
+        val scope = runtime.resolve(createTestDefinition(tools = null), "agent_test", InMemoryMemory())
+
+        runtime.sync(tools = toolRegistry.copy().apply { register(createTool("other")) })
+
+        assertEquals(setOf("weather"), scope.toolRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `spawn registers for sync and shutdown detaches`() = runTest {
+        val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
+            register(createTool("weather"))
+        }
+        val runtime = AgentRuntime(toolRegistry = toolRegistry)
+        val scope = runtime.resolve(createTestDefinition(tools = null), "agent_test", InMemoryMemory())
+        // 组装时自动登记：产物存活期间接收同步
+        val spawned = scope.spawn()
+
+        runtime.sync(tools = toolRegistry.copy().apply { register(createTool("other")) })
+        assertEquals(setOf("weather", "other"), scope.toolRegistry!!.all().map { it.name }.toSet())
+
+        // shutdown 自动脱离：此后不再接收同步
+        spawned.shutdown()
+        runtime.sync(tools = toolRegistry.copy().apply { register(createTool("third")) })
+        assertEquals(setOf("weather", "other"), scope.toolRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
     fun `sync ignores entries outside the definition list`() = runTest {
         val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
             register(createTool("weather"))
@@ -1183,6 +1216,6 @@ class AgentResolverTest {
     }
 }
 
-/** 单测辅助：以固定身份与空记忆解析作用域，聚焦 registry 投影逻辑。 */
+/** 单测辅助：以固定身份与空记忆解析作用域并登记进同步集合，聚焦 registry 投影逻辑。 */
 private fun AgentRuntime.resolveForTest(definition: AgentDefinition): AgentScope =
-    resolve(definition, "agent_test", InMemoryMemory())
+    resolve(definition, "agent_test", InMemoryMemory()).also { add(it) }
