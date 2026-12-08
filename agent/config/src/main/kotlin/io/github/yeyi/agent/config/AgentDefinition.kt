@@ -187,8 +187,9 @@ public fun AgentDefinition.Mcp.Defined.toMcp(): Mcp {
  * @param memory 会话记忆，本次 spawn 产出的 agent 独占
  * @param runtime 运行时上下文，只含可复用的运行时组件；解析时各注册表会复制给本 agent，
  * 之后 runtime 的增删需调用 [AgentRuntime.sync] 才会落到本 agent（名单是边界）。名单为空
- * 表示禁用该类能力；名单中当前缺失的名字只告警，待后续同步补入。该便捷方法不保留 scope，
- * 因此不具备被动同步；需要时请持有 `runtime.resolve(...)` 的结果。
+ * 表示禁用该类能力；名单中当前缺失的名字只告警，待后续同步补入。spawn 产物存活期间
+ * 自动接收同步（组装时登记、shutdown 时脱离），无需持有 scope；需要在 agent 运行期间
+ * 动态调整注册表时才持有 `runtime.resolve(...)` 的结果。
  * 完整形态的 MCP 连接由本次 spawn 创建并负责关闭；引用形态关联全局注册表，实例按引用
  * 共享、连接归 runtime，spawn/shutdown 不关闭。
  * @return [SpawnedAgent]，可通过 [Shutdownable.shutdown] 永久关闭并回收资源

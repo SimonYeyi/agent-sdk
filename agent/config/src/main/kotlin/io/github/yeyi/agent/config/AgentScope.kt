@@ -34,10 +34,12 @@ import io.github.yeyi.agent.toolset.toolsets
  * null 表示该类能力全量跟随；空名单表示显式禁用（不安装该类通道）；非空名单只补名单内
  * 条目——解析时未命中的名字不会让该类能力缺失，注册表仍保留（可能为空），待后续同步补入。
  *
- * **生命周期与持有**：本 scope 是拥有运行时组件、可被动态调整的句柄，runtime 只以弱引用
- * 登记它。被动同步（[AgentRuntime.sync]）只对仍被调用方持有的 scope 生效：若需要
- * agent 随环境变化被动获得新增能力，必须让 scope 与 spawn 产物同生命周期持有；仅调用
- * [spawn] 而不保留 scope 时，agent 停留在装配时的能力集（已装配的注册表仍可被外部写入）。
+ * **生命周期与同步登记**：本 scope 是拥有运行时组件、可被动态调整的句柄。[spawn] 组装时
+ * 把本 scope 登记进 [runtime] 的同步集合（[AgentRuntime.add]），产物 shutdown 时自动
+ * 移出（[AgentRuntime.remove]）——被动同步（[AgentRuntime.sync]）跟随产物生命周期，
+ * `resolve(...).spawn()` 一行式产物存活期间持续接收同步。自定义组装路径由调用方经
+ * [AgentRuntime.add] / [AgentRuntime.remove] 自行管理；仅 resolve 未 spawn 的 scope
+ * 不登记，可被正常回收。
  *
  * scope 只应 [spawn] 一次：插件安装与 agent 专属工具生成都在组装时完成，重复组装会因
  * 同名工具冲突失败；需要另一个 agent 时重新 resolve 出新的 scope。
@@ -80,17 +82,27 @@ public class AgentScope(
     public val modalityAdapter: ModalityAdapter?
 ) {
     /**
-     * 解析用的定义；由 [AgentRuntime.resolve] 写入，[AgentRuntime.sync] 据此判断名单边界。
-     * null 表示未记录来源（正常解析不会出现），此时同步按全量处理。
+     * 来源 runtime：本 scope 的同步登记锚点——[spawn] 组装时自动登记进它、产物 shutdown
+     * 自动移出；自定义组装路径经 [AgentRuntime.add] / [AgentRuntime.remove] 操作。
+     * 由 [AgentRuntime.resolve] 写入，外部只读；null 表示未经 resolve（正常使用不会
+     * 出现），此时 [spawn] 的自动登记跳过。
      */
-    internal var definition: AgentDefinition? = null
+    public var runtime: AgentRuntime? = null
+        internal set
+
+    /**
+     * 解析用的定义；由 [AgentRuntime.resolve] 写入，[AgentRuntime.sync] 据此判断名单边界、
+     * [ownedMcpNames] 据此计算内联 MCP 名。正常解析必写；读取未经 resolve 写入的 scope
+     * 会抛 [kotlin.UninitializedPropertyAccessException]。
+     */
+    internal lateinit var definition: AgentDefinition
 
     /**
      * 内联（完整形态）MCP 的名字：这些 MCP 由本 scope 从定义创建、连接归本 scope，
      * spawn 产物关闭时需回收；引用全局的 MCP 不在此列。
      */
     public val ownedMcpNames: List<String>
-        get() = definition?.mcps
+        get() = definition.mcps
             ?.filterIsInstance<AgentDefinition.Mcp.Defined>()
             ?.map { it.name }
             ?: emptyList()
@@ -106,8 +118,9 @@ public class AgentScope(
  * 组装一次：插件安装与 agent 专属工具生成都在本方法内完成，重复调用会因同名工具冲突
  * 失败；需要新 agent 时请重新 resolve。
  *
- * scope 被回收后 agent 仍可运行，但不会再接收 [AgentRuntime.sync] 的被动同步；
- * 需要被动同步时请保持 scope 与产物同生命周期。
+ * 组装时把本 scope 登记进 [runtime] 的同步集合（[AgentRuntime.add]），产物 shutdown 时
+ * 自动移出（[AgentRuntime.remove]）：产物存活期间持续接收 [AgentRuntime.sync] 的被动
+ * 同步，shutdown 后不再接收。
  */
 public fun AgentScope.spawn(): SpawnedAgent {
     val scope = this
@@ -128,11 +141,18 @@ public fun AgentScope.spawn(): SpawnedAgent {
         scope.subagentRegistry?.let { subagents(it) }
         scope.mcpRegistry?.let { mcps(it) }
     }
+    // 组装成功即登记进来源 runtime 的同步集合：产物存活期间持续接收 [AgentRuntime.sync]，
+    // shutdown 时（下方 onShutdown）自动移出，runtime 不再强持有本 scope。未经 resolve
+    // （runtime 为 null）时跳过登记——无来源可登记。
+    scope.runtime?.add(scope)
     // onShutdown 在 delegate.shutdown() 之后执行：delegate.shutdown() 的 scope.cancel() 是
     // 投递语义（立即返回、回合异步收尾），紧随的 unregister 因此安全——只同步删名，在途
     // 调用已持有 client 引用、连接关闭异步完成（runCatching 吞异常、子进程被 destroy），
     // 无资源泄漏。若将来 MCP 客户端改成「拆卸时同步中断在途请求」，此顺序需重新审视。
-    return SpawnedAgent(delegate) { scope.mcpRegistry?.unregister(scope.ownedMcpNames) }
+    return SpawnedAgent(delegate) {
+        scope.runtime?.remove(scope)
+        scope.mcpRegistry?.unregister(scope.ownedMcpNames)
+    }
 }
 
 /**
@@ -145,8 +165,9 @@ public fun AgentScope.spawn(): SpawnedAgent {
  *
  * [shutdown] 是终态操作：先 delegate.shutdown()（进行中回合以 [AgentEvent.Canceled]
  * 收尾并标记已关闭，之后调用 [run] 抛出 [IllegalStateException]），再执行 [onShutdown]
- * 回收资源；如需继续使用必须重新 spawn。幂等性由 delegate.shutdown()（scope.cancel 幂等）
- * 与 [onShutdown] 钩子自身的幂等共同保证。
+ * （移出来源 runtime 的同步集合、回收内联 MCP 连接）；如需继续使用必须重新 spawn。
+ * 幂等性由 delegate.shutdown()（scope.cancel 幂等）与 [onShutdown] 钩子自身的幂等
+ * 共同保证。
  *
  * 一个 scope 只应 [spawn] 一次（重复组装会因同名工具冲突失败），多个 agent 各自 resolve。
  * [shutdown] 只回收内联（完整形态）MCP 的连接；引用全局的 MCP 实例按引用共享、连接归

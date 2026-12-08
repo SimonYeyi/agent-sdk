@@ -20,8 +20,11 @@ import io.github.yeyi.agent.memory.Memory
  * 之后 runtime 的增删需调用 [AgentRuntime.sync] 才会落到本 agent（名单是边界）
  * @return BossAgent 实例
  */
-public fun AgentDefinition.spawnBoss(agentId: String, memory: Memory, runtime: AgentRuntime): BossAgent =
-    runtime.resolve(this, agentId, memory).spawnBoss()
+public fun AgentDefinition.spawnBoss(
+    agentId: String,
+    memory: Memory,
+    runtime: AgentRuntime
+): BossAgent = runtime.resolve(this, agentId, memory).spawnBoss()
 
 /**
  * 用本 scope 的组件组装 BossAgent。
@@ -34,6 +37,10 @@ public fun AgentDefinition.spawnBoss(agentId: String, memory: Memory, runtime: A
  *
  * 组装一次：boss 专属工具与插件安装都在本方法内完成，重复调用会因同名工具冲突失败；
  * 需要新 boss 时请重新 resolve。
+ *
+ * 组装时把本 scope 登记进来源 runtime 的同步集合（[AgentRuntime.add]），boss shutdown
+ * 时自动移出（[AgentRuntime.remove]）：boss 存活期间持续接收 [AgentRuntime.sync] 的被动
+ * 同步，shutdown 后不再接收。
  */
 public fun AgentScope.spawnBoss(): BossAgent {
     // 显式契约：boss 角色由框架定义，外部 persona 无落点，配置即违约 fail-fast。
@@ -41,6 +48,8 @@ public fun AgentScope.spawnBoss(): BossAgent {
         "BossAgent's role is owned by the framework — persona must be null or blank; use instructions to customize the boss."
     }
     val scope = this
+    // 与 spawn() 对齐：组装成功即登记进来源 runtime 的同步集合，boss 存活期间持续接收
+    // [AgentRuntime.sync]；shutdown 时（上方 onShutdown）自动移出，runtime 不再强持有本 scope。
     return bossAgent {
         id(scope.agentId)
         persona(AgentPersona("").apply {
@@ -59,6 +68,9 @@ public fun AgentScope.spawnBoss(): BossAgent {
         scope.mcpRegistry?.let { mcps(it) }
         // 与 spawn() 对齐：BossAgent.shutdown 只回收内联（完整形态）MCP 的连接，
         // 引用全局的 MCP 实例按引用共享、连接归 runtime，不受本次 shutdown 影响。
-        onShutdown { scope.mcpRegistry?.unregister(scope.ownedMcpNames) }
-    }
+        onShutdown {
+            scope.runtime?.remove(scope)
+            scope.mcpRegistry?.unregister(scope.ownedMcpNames)
+        }
+    }.also { scope.runtime?.add(scope) }
 }
