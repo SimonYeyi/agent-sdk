@@ -29,13 +29,13 @@ import io.github.yeyi.agent.toolset.toolsets
  *
  * **可缓存**：缓存 scope 的目的在于**持有运行时组件以便动态调整**——按 session 留存后，
  * 仍可向 [toolRegistry] 等注册表增删条目，改动在 agent 的下一轮请求即可见，无需重建 agent。
- * 定义后续变化不影响已解析的 scope；runtime 注册表的后续增删由 [AgentRuntime.syncScopes]
- * 按「只增不删」补入（scope 自己的条目不受影响）。定义名单同时是权限边界：
+ * 定义后续变化不影响已解析的 scope；runtime 注册表的后续增删由 [AgentRuntime.sync]
+ * 按「增删同步」落到 scope（scope 自己的条目只要不与 runtime 同名就不受影响）。定义名单同时是权限边界：
  * null 表示该类能力全量跟随；空名单表示显式禁用（不安装该类通道）；非空名单只补名单内
  * 条目——解析时未命中的名字不会让该类能力缺失，注册表仍保留（可能为空），待后续同步补入。
  *
  * **生命周期与持有**：本 scope 是拥有运行时组件、可被动态调整的句柄，runtime 只以弱引用
- * 登记它。被动同步（[AgentRuntime.syncScopes]）只对仍被调用方持有的 scope 生效：若需要
+ * 登记它。被动同步（[AgentRuntime.sync]）只对仍被调用方持有的 scope 生效：若需要
  * agent 随环境变化被动获得新增能力，必须让 scope 与 spawn 产物同生命周期持有；仅调用
  * [spawn] 而不保留 scope 时，agent 停留在装配时的能力集（已装配的注册表仍可被外部写入）。
  *
@@ -80,7 +80,7 @@ public class AgentScope(
     public val modalityAdapter: ModalityAdapter?
 ) {
     /**
-     * 解析用的定义；由 [AgentRuntime.resolve] 写入，[AgentRuntime.syncScopes] 据此判断名单边界。
+     * 解析用的定义；由 [AgentRuntime.resolve] 写入，[AgentRuntime.sync] 据此判断名单边界。
      * null 表示未记录来源（正常解析不会出现），此时同步按全量处理。
      */
     internal var definition: AgentDefinition? = null
@@ -106,7 +106,7 @@ public class AgentScope(
  * 组装一次：插件安装与 agent 专属工具生成都在本方法内完成，重复调用会因同名工具冲突
  * 失败；需要新 agent 时请重新 resolve。
  *
- * scope 被回收后 agent 仍可运行，但不会再接收 [AgentRuntime.syncScopes] 的被动同步；
+ * scope 被回收后 agent 仍可运行，但不会再接收 [AgentRuntime.sync] 的被动同步；
  * 需要被动同步时请保持 scope 与产物同生命周期。
  */
 public fun AgentScope.spawn(): SpawnedAgent {

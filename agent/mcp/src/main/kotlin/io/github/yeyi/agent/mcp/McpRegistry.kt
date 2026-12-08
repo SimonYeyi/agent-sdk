@@ -75,20 +75,24 @@ public class McpRegistry(internal val clientInfo: ClientInfo) {
      * 幂等:首次调用已把条目清空,后续重复调用 `all()` 为空,直接返回已完成的
      * no-op [Job],不重复启动关闭协程。
      */
-    @OptIn(DelicateCoroutinesApi::class)
     public fun unregisterAll(): Job = unregister(all().map { it.name })
 
     /**
-     * 移除并关闭指定名字的 Mcp 条目（只作用于私有表）；未命中的名字忽略,其余条目不动。
-     * 返回关闭协程的 [Job],调用方可 `join()` 等待。
+     * 按名移除指定 Mcp 条目（只作用于私有表）；未命中的名字忽略,其余条目不动。
      *
-     * 用于回收「私有连接」：共享实例（如引用全局的 Mcp）不传入本方法,其连接归拥有者关闭。
+     * [withClose] 为 true（默认）时在移除后异步关闭连接，返回关闭协程的 [Job]，调用方可
+     * `join()` 等待 —— 宣告这些实例退役并回收其连接。调用方需保证它们确实退役（不在任何仍在使用的表里被沿用）
+     *
+     * [withClose] 为 false 时只摘名、不触碰连接，立即返回已完成的 no-op [Job] —— 用于同一
+     * 实例被多处投影的场景：从某个 scope 私有表摘名只表示「本处不再使用」，连接是否
+     * 关闭由拥有者按实例统一决定（close 是实例级动作，不是投影级动作）。
      */
     @OptIn(DelicateCoroutinesApi::class)
-    public fun unregister(names: Iterable<String>): Job {
+    public fun unregister(names: Iterable<String>, withClose: Boolean = true): Job {
         val targets = names.mapNotNull { toolsetRegistry.getOrNull(it) as? Mcp }
         if (targets.isEmpty()) return Job().also { it.complete() }
         targets.forEach { toolsetRegistry.unregister(it.name) }
+        if (!withClose) return Job().also { it.complete() }
         return GlobalScope.launch {
             targets.forEach { runCatching { it.client.close() } }
         }
