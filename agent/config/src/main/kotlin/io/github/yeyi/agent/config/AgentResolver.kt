@@ -66,7 +66,7 @@ internal object AgentResolver {
         if (definition.tools.isEmpty()) return null to null
 
         // 按名挑选：未命中只告警，表仍保留（可能为空）—— 名单已声明该能力，
-        // 后续 runtime 出现同名条目时由 sync 补入。元素按引用共享，
+        // 后续 runtime 出现同名条目时由 update 补入。元素按引用共享，
         // 其内部变化（如 toolset 成员增删）继续实时生效。
         val resolvedToolRegistry = ToolRegistry()
         val resolvedLazyToolRegistry = LazyToolRegistry()
@@ -79,7 +79,7 @@ internal object AgentResolver {
         }
 
         // lazy 表是 runtime 能力的投影：runtime 未提供 lazy 表 = 全局无此能力，返回 null；
-        // 提供但未命中（或名单里没有 lazy 条目）才保留空表，可被 sync 补入，
+        // 提供但未命中（或名单里没有 lazy 条目）才保留空表，可被 update 补入，
         // 是否安装 lazy 通道仍由 spawn 侧 lazyTools() 按表内容决定。
         // 普通工具表不区分：没有工具时空表与 null 对 agent 等价（都不产生工具）。
         return resolvedToolRegistry to resolvedLazyToolRegistry.takeIf { runtime.lazyToolRegistry != null }

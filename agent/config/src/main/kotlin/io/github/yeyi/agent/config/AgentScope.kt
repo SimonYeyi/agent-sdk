@@ -34,17 +34,17 @@ import kotlinx.coroutines.flow.Flow
  * **可缓存**：缓存 scope 的目的在于**持有运行时组件以便动态调整**——按 session 留存后，
  * 仍可向 [toolRegistry] 等注册表增删条目、或替换 [llmProvider] 槽，改动在 agent 的下一轮
  * 请求即可见，无需重建 agent。
- * 定义后续变化不影响已解析的 scope；runtime 注册表的后续增删由 [AgentRuntime.sync]
- * 按「增删同步」落到 scope（scope 自己的条目只要不与 runtime 同名就不受影响）。定义名单同时是权限边界：
+ * 定义后续变化不影响已解析的 scope；runtime 注册表的后续更新通过 [AgentRuntime.update]
+ * 完成，换表后差异落到已关联 scope（scope 自己的条目只要不与 runtime 同名就不受影响）。定义名单同时是权限边界：
  * null 表示该类能力全量跟随；空名单表示显式禁用（不安装该类通道）；非空名单只补名单内
  * 条目——解析时未命中的名字不会让该类能力缺失，注册表仍保留（可能为空），待后续同步补入。
  *
- * **生命周期与同步登记**：本 scope 是拥有运行时组件、可被动态调整的句柄。[spawn] 组装时
- * 把本 scope 登记进 [runtime] 的同步集合（[AgentRuntime.add]），产物 shutdown 时自动
- * 移出（[AgentRuntime.remove]）——被动同步（[AgentRuntime.sync]）跟随产物生命周期，
+ * **生命周期与关联**：本 scope 是拥有运行时组件、可被动态调整的句柄。[spawn] 组装时
+ * 把本 scope 关联进 [runtime]（[AgentRuntime.add]），产物 shutdown 时自动
+ * 移出（[AgentRuntime.remove]）——被动的差异同步（[AgentRuntime.update]）跟随产物生命周期，
  * `resolve(...).spawn()` 一行式产物存活期间持续接收同步。自定义组装路径由调用方经
  * [AgentRuntime.add] / [AgentRuntime.remove] 自行管理；仅 resolve 未 spawn 的 scope
- * 不登记，可被正常回收。
+ * 不关联，可被正常回收。
  *
  * scope 只应 [spawn] 一次：插件安装与 agent 专属工具生成都在组装时完成，重复组装会因
  * 同名工具冲突失败；需要另一个 agent 时重新 resolve 出新的 scope。
@@ -91,7 +91,7 @@ public class AgentScope(
 
     /**
      * 本 scope 的 LLM 槽：get 恒返回同一个转发对象（每次调用转发到槽内当前实例），
-     * setter 为 internal——换槽入口只有 [AgentRuntime.sync]（模块内与测试可直接赋值）。
+     * setter 为 internal——换槽入口只有 [AgentRuntime.update]（模块内与测试可直接赋值）。
      * [spawn] 组装注入的是该转发对象而非实例快照，因此换槽对已组装 agent 的下一轮请求
      * 生效，无需重建。
      */
@@ -111,7 +111,7 @@ public class AgentScope(
         internal set
 
     /**
-     * 解析用的定义；由 [AgentRuntime.resolve] 写入，[AgentRuntime.sync] 据此判断名单边界、
+     * 解析用的定义；由 [AgentRuntime.resolve] 写入，[AgentRuntime.update] 据此判断名单边界、
      * [ownedMcpNames] 据此计算内联 MCP 名。正常解析必写；读取未经 resolve 写入的 scope
      * 会抛 [kotlin.UninitializedPropertyAccessException]。
      */
@@ -147,9 +147,9 @@ public class AgentScope(
  * 组装一次：插件安装与 agent 专属工具生成都在本方法内完成，重复调用会因同名工具冲突
  * 失败；需要新 agent 时请重新 resolve。
  *
- * 组装时把本 scope 登记进 [runtime] 的同步集合（[AgentRuntime.add]），产物 shutdown 时
- * 自动移出（[AgentRuntime.remove]）：产物存活期间持续接收 [AgentRuntime.sync] 的被动
- * 同步，shutdown 后不再接收。
+ * 组装时把本 scope 关联进 [runtime]（[AgentRuntime.add]），产物 shutdown 时
+ * 自动移出（[AgentRuntime.remove]）：产物存活期间持续接收 [AgentRuntime.update] 的被动
+ * 差异同步，shutdown 后不再接收。
  */
 public fun AgentScope.spawn(): SpawnedAgent {
     val scope = this
@@ -170,7 +170,7 @@ public fun AgentScope.spawn(): SpawnedAgent {
         scope.subagentRegistry?.let { subagents(it) }
         scope.mcpRegistry?.let { mcps(it) }
     }
-    // 组装成功即登记进来源 runtime 的同步集合：产物存活期间持续接收 [AgentRuntime.sync]，
+    // 组装成功即关联进来源 runtime：产物存活期间持续接收 [AgentRuntime.update]，
     // shutdown 时（下方 onShutdown）自动移出，runtime 不再强持有本 scope。未经 resolve
     // （runtime 为 null）时跳过登记——无来源可登记。
     scope.runtime?.add(scope)
