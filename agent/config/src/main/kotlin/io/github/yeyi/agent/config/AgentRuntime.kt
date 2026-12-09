@@ -285,7 +285,8 @@ public class AgentRuntime(
      * 名单是唯一边界 —— 名单外的名字不增不删；scope 私有表里与 runtime 条目同名的自有条目
      * 会被一并删除或覆盖（同步以 runtime 为准）。
      *
-     * [oldTable] 为 null 表示首次装配，只做补入（无旧表可比对，无从删除）。
+     * [oldTable] 为 null 表示首次装配（runtime 此前无此能力），按空表参与 diff：只补入、
+     * 无从删除。
      */
     private fun <C, R> sync(
         snapshot: List<AgentScope>,
@@ -301,20 +302,9 @@ public class AgentRuntime(
         // 名单为 null 表示全量模式；否则只有名单内的名字才允许增删。
         fun isEnabled(names: List<String>?, name: String): Boolean = names == null || name in names
 
-        // 首次装配（runtime 之前无此能力）：按「只增不删」补入 scope。
-        if (oldTable == null) {
-            snapshot.forEach { scope ->
-                val target = scopeTable(scope) ?: return@forEach
-                val names = definitionNames(scope.definition)
-                all(newTable).forEach { c ->
-                    if (isEnabled(names, nameOf(c))) register(target, c)
-                }
-            }
-            return
-        }
-
-        // 增删同步：新旧两张表按实例身份 diff。
-        val oldByName = all(oldTable).associateBy { nameOf(it) }
+        // 增删同步：新旧两张表按实例身份 diff。oldTable 为 null（runtime 此前无此能力）
+        // 视作空表：added 即全部新条目，removed 为空，等价于「首次装配只增不删」。
+        val oldByName = oldTable?.let { all(it) }.orEmpty().associateBy { nameOf(it) }
         val newByName = all(newTable).associateBy { nameOf(it) }
         val added = newByName.values.filter { oldByName[nameOf(it)] !== it }
         val removed = oldByName.values.filter { newByName[nameOf(it)] !== it }
