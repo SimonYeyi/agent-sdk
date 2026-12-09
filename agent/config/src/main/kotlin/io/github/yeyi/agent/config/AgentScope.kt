@@ -6,6 +6,9 @@ import io.github.yeyi.agent.AgentHook
 import io.github.yeyi.agent.AgentPersona
 import io.github.yeyi.agent.OmniAgent
 import io.github.yeyi.agent.agent
+import io.github.yeyi.agent.llm.ChatRequest
+import io.github.yeyi.agent.llm.ChatResponse
+import io.github.yeyi.agent.llm.ChatResponseEvent
 import io.github.yeyi.agent.llm.LlmProvider
 import io.github.yeyi.agent.mcp.McpRegistry
 import io.github.yeyi.agent.mcp.mcps
@@ -20,6 +23,7 @@ import io.github.yeyi.agent.tool.lazy_loading.LazyToolRegistry
 import io.github.yeyi.agent.tool.lazy_loading.lazyTools
 import io.github.yeyi.agent.toolset.ToolsetRegistry
 import io.github.yeyi.agent.toolset.toolsets
+import kotlinx.coroutines.flow.Flow
 
 /**
  * 单个 agent 的实例作用域：由 [AgentRuntime.resolve] 解析出的运行时组件，加上本次 spawn 的
@@ -28,7 +32,8 @@ import io.github.yeyi.agent.toolset.toolsets
  * 同一 [AgentRuntime] 解析出的不同 scope 相互独立（注册表为各自副本，元素按引用共享）。
  *
  * **可缓存**：缓存 scope 的目的在于**持有运行时组件以便动态调整**——按 session 留存后，
- * 仍可向 [toolRegistry] 等注册表增删条目，改动在 agent 的下一轮请求即可见，无需重建 agent。
+ * 仍可向 [toolRegistry] 等注册表增删条目、或替换 [llmProvider] 槽，改动在 agent 的下一轮
+ * 请求即可见，无需重建 agent。
  * 定义后续变化不影响已解析的 scope；runtime 注册表的后续增删由 [AgentRuntime.sync]
  * 按「增删同步」落到 scope（scope 自己的条目只要不与 runtime 同名就不受影响）。定义名单同时是权限边界：
  * null 表示该类能力全量跟随；空名单表示显式禁用（不安装该类通道）；非空名单只补名单内
@@ -49,7 +54,8 @@ import io.github.yeyi.agent.toolset.toolsets
  *
  * @param agentId agent 身份标识，典型取值为会话唯一标识（session.uniqueKey）
  * @param memory 会话记忆，本次 spawn 产出的 agent 独占
- * @param llmProvider 本次 spawn 使用的 LLM provider
+ * @param llmProvider 本次解析装入 LLM 槽的 provider；组装注入的是 `llmProvider` 属性的
+ *   转发对象，之后替换槽对已组装 agent 下一轮生效（见该属性文档）
  * @param persona 角色描述，来自 [AgentDefinition]，供 [spawn] 组装使用
  * @param instructions 附加行为指令，来自 [AgentDefinition]，供 [spawn] 组装使用
  * @param maxIterations 单次 run 的最大迭代轮数，来自 [AgentDefinition]
@@ -67,7 +73,7 @@ import io.github.yeyi.agent.toolset.toolsets
 public class AgentScope(
     public val agentId: String,
     public val memory: Memory,
-    public val llmProvider: LlmProvider,
+    llmProvider: LlmProvider,
     public val persona: String?,
     public val instructions: String?,
     public val maxIterations: Int,
@@ -81,6 +87,20 @@ public class AgentScope(
     public val hook: AgentHook?,
     public val modalityAdapter: ModalityAdapter?
 ) {
+    private val mutableLlmProvider: MutableLlmProvider = MutableLlmProvider(llmProvider)
+
+    /**
+     * 本 scope 的 LLM 槽：get 恒返回同一个转发对象（每次调用转发到槽内当前实例），
+     * setter 为 internal——换槽入口只有 [AgentRuntime.sync]（模块内与测试可直接赋值）。
+     * [spawn] 组装注入的是该转发对象而非实例快照，因此换槽对已组装 agent 的下一轮请求
+     * 生效，无需重建。
+     */
+    public var llmProvider: LlmProvider
+        get() = mutableLlmProvider
+        internal set(value) {
+            mutableLlmProvider.llmProvider = value
+        }
+
     /**
      * 来源 runtime：本 scope 的同步登记锚点——[spawn] 组装时自动登记进它、产物 shutdown
      * 自动移出；自定义组装路径经 [AgentRuntime.add] / [AgentRuntime.remove] 操作。
@@ -106,6 +126,15 @@ public class AgentScope(
             ?.filterIsInstance<AgentDefinition.Mcp.Defined>()
             ?.map { it.name }
             ?: emptyList()
+
+    private class MutableLlmProvider(var llmProvider: LlmProvider) : LlmProvider {
+        override val name: String get() = llmProvider.name
+        override suspend fun chat(request: ChatRequest): ChatResponse =
+            llmProvider.chat(request)
+
+        override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> =
+            llmProvider.chatStream(request)
+    }
 }
 
 /**
