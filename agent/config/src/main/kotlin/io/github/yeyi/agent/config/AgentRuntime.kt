@@ -163,6 +163,10 @@ public class AgentRuntime(
      * - 删除：旧表有、新表没有该名字 → 从 scope 移除。
      * - 替换：同名但实例不同 → 等价「删旧 + 增新」，先腾名再注册新实例。
      *
+     * **同步是附带动作**：主责是换表，差异投影按条目 best-effort。若 scope 自有同名实例
+     * 与新表要补入的实例不同（撞名），该条目被跳过并告警，scope 保留自有实例——不会静默
+     * 删除或覆盖，也不阻塞换表与其它条目。多个通道各自独立，一次调用不是跨通道事务。
+     *
      * 同步只覆盖已关联的 scope：未登记（含 shutdown 后已移出）的 scope 不接收；名单是
      * 权限边界——全量 scope（名单 null）跟随全部，名单 scope 只跟随名单内的名字，名单外
      * 条目不增也不删。差异只依据 runtime 新旧表计算、不读 scope 私有表；scope 自有条目
@@ -308,9 +312,11 @@ public class AgentRuntime(
      * 新增直接注册 added 里的实例（[register] 对同实例幂等，不会因已存在同实例而冲突）。
      * 名单是唯一边界 —— 名单外的名字不增不删。
      *
-     * scope 自有的同名条目不在 diff 的推导范围内：若它与 [newTable] 的同名实例不同，
-     * [register] 会抛 [io.github.yeyi.agent.tool.ToolDuplicateException]，不会被静默删除或
-     * 覆盖；需要以 runtime 为准时先自行从 scope 表移除同名条目。
+     * 同步是 [update] 的附带动作（主责是换表），按条目 best-effort：scope 自有的同名条目
+     * 不在 diff 的推导范围内，若它与 [newTable] 的同名实例不同，register 会抛异常——这里
+     * 只跳过该条目并保留异常信息，scope 保留自有实例，不静默覆盖，也不中断其它条目。
+     * 差异在遍历 scope 前算好（组合表 [all] 的冲突在此抛出、尚未写入），循环内逐个注册、
+     * 逐个隔离失败。
      *
      * [oldTable] 为 null 表示首次装配（runtime 此前无此能力），按空表参与 diff：只补入、
      * 无从删除。
@@ -345,7 +351,16 @@ public class AgentRuntime(
                 if (isEnabled(names, name)) unregister(target, name)
             }
             added.forEach { c ->
-                if (isEnabled(names, nameOf(c))) register(target, c)
+                val name = nameOf(c)
+                if (isEnabled(names, name)) {
+                    // 同步是附带动作：注册失败（如同名不同实例）只跳过该条目，保留 scope
+                    // 自有实例；异常消息沿用注册表自己的报错。
+                    try {
+                        register(target, c)
+                    } catch (e: Exception) {
+                        log.warn("Skip syncing '$name': ${e.message}")
+                    }
+                }
             }
         }
     }

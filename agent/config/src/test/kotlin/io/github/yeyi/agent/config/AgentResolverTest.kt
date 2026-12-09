@@ -286,6 +286,32 @@ class AgentResolverTest {
     }
 
     @Test
+    fun `update skips a clashing entry and still applies the rest`() = runTest {
+        // 第二个 scope 自有 b 实例；新表要新增 b 的另一实例 → 该条跳过，其余照常应用
+        val runtimeTable = io.github.yeyi.agent.tool.ToolRegistry().apply { register(createTool("a")) }
+        val runtime = AgentRuntime(runtimeTable)
+        val cleanScope = runtime.resolveForTest(createTestDefinition(tools = null))
+        val clashingScope = runtime.resolveForTest(createTestDefinition(tools = null))
+        val ownB = createTool("b")
+        clashingScope.toolRegistry!!.register(ownB)
+
+        val nextTable = io.github.yeyi.agent.tool.ToolRegistry().apply {
+            register(createTool("a"))
+            register(createTool("b"))
+        }
+        runtime.update(tools = nextTable)
+
+        // 换表照常提交
+        assertSame(nextTable, runtime.toolRegistry)
+        // 无冲突的 scope 全量跟随：a 替换为新实例、b 新增
+        assertSame(nextTable.getOrNull("a"), cleanScope.toolRegistry!!.getOrNull("a"))
+        assertSame(nextTable.getOrNull("b"), cleanScope.toolRegistry!!.getOrNull("b"))
+        // 撞名的 b 被跳过：保留 scope 自有实例；同 scope 的 a 替换照常生效
+        assertSame(ownB, clashingScope.toolRegistry!!.getOrNull("b"))
+        assertSame(nextTable.getOrNull("a"), clashingScope.toolRegistry!!.getOrNull("a"))
+    }
+
+    @Test
     fun `resolve with specific tools filters correctly`() = runTest {
         val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
             register(createTool("weather"))
