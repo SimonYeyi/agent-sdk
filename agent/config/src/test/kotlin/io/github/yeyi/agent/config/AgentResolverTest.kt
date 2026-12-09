@@ -240,7 +240,7 @@ class AgentResolverTest {
     }
 
     @Test
-    fun `resolve with emptyList tools returns null for both`() = runTest {
+    fun `resolve with emptyList tools keeps an empty tool registry and no lazy registry`() = runTest {
         val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
             register(createTool("tool1"))
         }
@@ -255,8 +255,34 @@ class AgentResolverTest {
 
         val info = runtime.resolveForTest(definition)
 
-        assertNull(info.toolRegistry)
+        // 工具通道没有「不启用」概念：空名单投影空表（与 null 对 agent 等价，都不产生工具）
+        assertNotNull(info.toolRegistry)
+        assertTrue(info.toolRegistry!!.all().isEmpty())
         assertNull(info.lazyToolRegistry)
+    }
+
+    @Test
+    fun `resolve with full tools and no runtime entries keeps an empty tool registry`() = runTest {
+        // 工具表恒存在：runtime 未注入任何工具时按默认空表投影，空表即无工具
+        val runtime = AgentRuntime()
+        val info = runtime.resolveForTest(createTestDefinition(tools = null))
+
+        assertNotNull(info.toolRegistry)
+        assertTrue(info.toolRegistry!!.all().isEmpty())
+    }
+
+    @Test
+    fun `update injects the first tool table into a full scope`() = runTest {
+        // 全量 scope 也持有工具表：update 首次注入按「只增不删」落到它
+        val runtime = AgentRuntime()
+        val scope = runtime.resolveForTest(createTestDefinition(tools = null))
+        assertTrue(scope.toolRegistry!!.all().isEmpty())
+
+        val firstTable = io.github.yeyi.agent.tool.ToolRegistry().apply { register(createTool("later")) }
+        runtime.update(tools = firstTable)
+
+        assertSame(firstTable, runtime.toolRegistry)
+        assertEquals(setOf("later"), scope.toolRegistry!!.all().map { it.name }.toSet())
     }
 
     @Test
@@ -1110,7 +1136,7 @@ class AgentResolverTest {
 
     @Test
     fun `update injects the first tool table into a listed scope`() = runTest {
-        // runtime 构造时无工具表：名单模式解析出空表，update 首次注入按「只增不删」补入
+        // runtime 工具表为空：名单模式解析出空表，update 首次注入按「只增不删」补入
         val runtime = AgentRuntime()
         val scope = runtime.resolveForTest(createTestDefinition(tools = listOf("later")))
         assertTrue(scope.toolRegistry!!.all().isEmpty())

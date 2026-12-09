@@ -35,9 +35,16 @@ import kotlinx.coroutines.flow.Flow
  * 仍可向 [toolRegistry] 等注册表增删条目、或替换 [llmProvider] 槽，改动在 agent 的下一轮
  * 请求即可见，无需重建 agent。
  * 定义后续变化不影响已解析的 scope；runtime 注册表的后续更新通过 [AgentRuntime.update]
- * 完成，换表后差异落到已关联 scope（scope 自己的条目只要不与 runtime 同名就不受影响）。定义名单同时是权限边界：
- * null 表示该类能力全量跟随；空名单表示显式禁用（不安装该类通道）；非空名单只补名单内
+ * 完成，换表后差异落到已关联 scope（scope 自己的条目只要不与 runtime 同名就不受影响）。
+ * 定义名单同时是权限边界：
+ * null 表示该类能力全量跟随；空名单表示不装该类通道；非空名单只补名单内
  * 条目——解析时未命中的名字不会让该类能力缺失，注册表仍保留（可能为空），待后续同步补入。
+ *
+ * 除工具表外，本类各通道表为 null 与 runtime 的 null 同一语义——**不提供该能力**，
+ * 只是范围落在单个 agent（局部不提供）；成因是 runtime 缺省或定义名单不要。**前提是
+ * resolve 时 runtime 已提供该能力的表**：runtime 缺省的通道在 scope 上也是 null，
+ * [AgentRuntime.update] 不会为已解析的 scope 补建，只能重新 resolve。工具表例外，恒有
+ * （空表即无工具）。
  *
  * **生命周期与关联**：本 scope 是拥有运行时组件、可被动态调整的句柄。[spawn] 组装时
  * 把本 scope 关联进 [runtime]（[AgentRuntime.add]），产物 shutdown 时自动
@@ -60,12 +67,13 @@ import kotlinx.coroutines.flow.Flow
  * @param instructions 附加行为指令，来自 [AgentDefinition]，供 [spawn] 组装使用
  * @param maxIterations 单次 run 的最大迭代轮数，来自 [AgentDefinition]
  * @param maxMemoryRounds 记忆保留轮数，来自 [AgentDefinition]
- * @param toolRegistry 工具注册表
- * @param lazyToolRegistry 延迟加载工具注册表
- * @param toolsetRegistry 工具集注册表
- * @param skillRegistry 技能注册表
- * @param subagentRegistry 子代理注册表
- * @param mcpRegistry 本 agent 的 MCP 注册表：内联（完整形态）条目由 spawn 创建连接并负责关闭，
+ * @param toolRegistry 工具注册表，恒有（resolve 恒下发，可能为空表；工具通道没有
+ *   「不启用」概念）
+ * @param lazyToolRegistry 延迟加载工具注册表；null 表示本 agent 不提供 lazy 能力
+ * @param toolsetRegistry 工具集注册表；null 表示本 agent 不提供该能力
+ * @param skillRegistry 技能注册表；null 表示本 agent 不提供该能力
+ * @param subagentRegistry 子代理注册表；null 表示本 agent 不提供该能力
+ * @param mcpRegistry 本 agent 的 MCP 注册表；null 表示本 agent 不提供 MCP 能力。内联（完整形态）条目由 spawn 创建连接并负责关闭，
  *   引用（名字形态）条目关联全局同名配置、实例按引用共享，连接归 runtime
  * @param hook 运行时观察/介入 hook
  * @param modalityAdapter 历史消息 media 可见性适配器
