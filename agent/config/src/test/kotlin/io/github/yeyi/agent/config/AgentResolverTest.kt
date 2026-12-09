@@ -1109,6 +1109,20 @@ class AgentResolverTest {
     }
 
     @Test
+    fun `update injects the first tool table into a listed scope`() = runTest {
+        // runtime 构造时无工具表：名单模式解析出空表，update 首次注入按「只增不删」补入
+        val runtime = AgentRuntime()
+        val scope = runtime.resolveForTest(createTestDefinition(tools = listOf("later")))
+        assertTrue(scope.toolRegistry!!.all().isEmpty())
+
+        val firstTable = io.github.yeyi.agent.tool.ToolRegistry().apply { register(createTool("later")) }
+        runtime.update(tools = firstTable)
+
+        assertSame(firstTable, runtime.toolRegistry)
+        assertEquals(setOf("later"), scope.toolRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
     fun `update removes retired entries from a full scope`() = runTest {
         val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
             register(createTool("tool1"))
