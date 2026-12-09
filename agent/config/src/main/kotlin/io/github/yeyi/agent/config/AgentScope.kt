@@ -2,10 +2,10 @@ package io.github.yeyi.agent.config
 
 import io.github.yeyi.agent.Agent.Shutdownable
 import io.github.yeyi.agent.AgentEvent
-import io.github.yeyi.agent.AgentHook
 import io.github.yeyi.agent.AgentPersona
 import io.github.yeyi.agent.OmniAgent
 import io.github.yeyi.agent.agent
+import io.github.yeyi.agent.hook.HookPipeline
 import io.github.yeyi.agent.llm.ChatRequest
 import io.github.yeyi.agent.llm.ChatResponse
 import io.github.yeyi.agent.llm.ChatResponseEvent
@@ -46,9 +46,13 @@ import kotlinx.coroutines.flow.Flow
  * [AgentRuntime.update] 不会为已解析的 scope 补建，只能重新 resolve。工具表例外，恒有
  * （空表即无工具）。
  *
+ * [hookPipeline] 在 config 路径同样恒有：resolve 恒下发一份私有副本（可经
+ * [AgentRuntime.update] 换表），插件注册落在副本。类型保留可空：自定义组装不提供时为
+ * null（spawn 不安装 hook 通道），此时 [AgentRuntime.update] 无表可投影。
+ *
  * **生命周期与关联**：本 scope 是拥有运行时组件、可被动态调整的句柄。[spawn] 组装时
  * 把本 scope 关联进 [runtime]（[AgentRuntime.add]），产物 shutdown 时自动
- * 移出（[AgentRuntime.remove]）——[add] 后由 runtime 强持有、跟随产物生命周期。
+ * 移出（[AgentRuntime.remove]）——[AgentRuntime.add] 后由 runtime 强持有、跟随产物生命周期。
  * 差异同步不依赖登记：resolve 后即被弱引用跟踪，未 spawn 的 scope 存活期间同样接收
  * 同步（resolve 与 spawn 之间没有盲区），只是不被强持有、可被正常回收。自定义组装
  * 路径由调用方经 [AgentRuntime.add] / [AgentRuntime.remove] 自行管理。
@@ -75,7 +79,9 @@ import kotlinx.coroutines.flow.Flow
  * @param subagentRegistry 子代理注册表；null 表示本 agent 不提供该能力
  * @param mcpRegistry 本 agent 的 MCP 注册表；null 表示本 agent 不提供 MCP 能力。内联（完整形态）条目由 spawn 创建连接并负责关闭，
  *   引用（名字形态）条目关联全局同名配置、实例按引用共享，连接归 runtime
- * @param hook 运行时观察/介入 hook
+ * @param hookPipeline 本 agent 的 hook 流水线；config 路径恒非空（resolve 恒下发副本，可能
+ *   为空表），插件注册落这份私有副本、各 agent 互不可见；null 表示自定义组装未提供该通道。
+ *   runtime 换表时按 name 差异同步，同名不同实例会被拒绝（或由同步跳过）
  * @param modalityAdapter 历史消息 media 可见性适配器
  */
 public class AgentScope(
@@ -92,7 +98,7 @@ public class AgentScope(
     public val skillRegistry: SkillRegistry?,
     public val subagentRegistry: SubagentRegistry?,
     public val mcpRegistry: McpRegistry?,
-    public val hook: AgentHook?,
+    public val hookPipeline: HookPipeline?,
     public val modalityAdapter: ModalityAdapter?
 ) {
     private val mutableLlmProvider: MutableLlmProvider = MutableLlmProvider(llmProvider)
@@ -169,7 +175,7 @@ public fun AgentScope.spawn(): SpawnedAgent {
         llmProvider(scope.llmProvider)
         memory(scope.memory, scope.maxMemoryRounds)
         maxIterations(scope.maxIterations)
-        scope.hook?.let { hook(it) }
+        scope.hookPipeline?.let { hook(it) }
         scope.modalityAdapter?.let { modalityAdapter(it) }
         scope.toolRegistry?.let { tools(it) }
         scope.lazyToolRegistry?.let { lazyTools(it) }

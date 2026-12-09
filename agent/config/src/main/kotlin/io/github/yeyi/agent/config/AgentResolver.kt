@@ -1,5 +1,6 @@
 package io.github.yeyi.agent.config
 
+import io.github.yeyi.agent.hook.copy
 import io.github.yeyi.agent.llm.LlmProvider
 import io.github.yeyi.agent.mcp.ClientInfo
 import io.github.yeyi.agent.mcp.McpRegistry
@@ -48,7 +49,8 @@ internal object AgentResolver {
             skillRegistry = skillRegistry,
             subagentRegistry = subagentRegistry,
             mcpRegistry = mcpRegistry,
-            hook = runtime.hook,
+            // 拷贝一份给本 agent —— scope 是单 agent 私有的，插件写入不落到 runtime 共享表
+            hookPipeline = runtime.hookPipeline.copy(),
             modalityAdapter = runtime.modalityAdapter
         )
     }
