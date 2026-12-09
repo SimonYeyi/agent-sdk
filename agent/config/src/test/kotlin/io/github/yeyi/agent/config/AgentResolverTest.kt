@@ -312,6 +312,170 @@ class AgentResolverTest {
     }
 
     @Test
+    fun `update lands on a resolved scope before it is registered`() = runTest {
+        // resolve 后即弱跟踪：未 spawn（未 add）也接收差异，删除当次就落到它
+        val a = createTool("a")
+        val runtime = AgentRuntime(toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
+            register(a)
+            register(createTool("b"))
+        })
+        val scope = runtime.resolveWithoutAdd(createTestDefinition(tools = null))
+
+        runtime.update(tools = io.github.yeyi.agent.tool.ToolRegistry().apply { register(a) })
+
+        assertSame(a, scope.toolRegistry!!.getOrNull("a"))
+        assertNull(scope.toolRegistry!!.getOrNull("b"))
+    }
+
+    @Test
+    fun `update removes then restores the same name on an unregistered scope`() = runTest {
+        // 删除当次就摘掉；随后再加回同名时不会被残留实例撞名冻结
+        val a = createTool("a")
+        val runtime = AgentRuntime(toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
+            register(a)
+            register(createTool("b"))
+        })
+        val scope = runtime.resolveWithoutAdd(createTestDefinition(tools = null))
+
+        runtime.update(tools = io.github.yeyi.agent.tool.ToolRegistry().apply { register(a) })
+        val restored = createTool("b")
+        runtime.update(tools = io.github.yeyi.agent.tool.ToolRegistry().apply {
+            register(a)
+            register(restored)
+        })
+
+        assertSame(restored, scope.toolRegistry!!.getOrNull("b"))
+    }
+
+    @Test
+    fun `remove detaches a weakly tracked scope`() = runTest {
+        // 未登记（仅弱跟踪）的 scope 也能被显式切断：之后不再接收同步
+        val runtime = AgentRuntime(
+            toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply { register(createTool("a")) }
+        )
+        val scope = runtime.resolveWithoutAdd(createTestDefinition(tools = null))
+
+        runtime.remove(scope)
+        runtime.update(tools = io.github.yeyi.agent.tool.ToolRegistry().apply { register(createTool("b")) })
+
+        assertEquals(setOf("a"), scope.toolRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `update lands on an unregistered scope for the mcp channel`() = runTest {
+        // 未 spawn 也参与同步：旧实例摘名（close=false）、新实例入表，旧表整体退役关连接
+        val oldTransport = RecordingTransport()
+        val oldMcp = createMcp("weather", oldTransport)
+        val runtime = AgentRuntime(
+            mcpRegistry = McpRegistry(ClientInfo("runtime", "1.0")).apply { register(oldMcp) }
+        )
+        val scope = runtime.resolveWithoutAdd(createTestDefinition(mcps = null))
+
+        val newMcp = createMcp("weather")
+        runtime.update(
+            mcps = McpRegistry(ClientInfo("runtime", "1.0")).apply { register(newMcp) }
+        )
+
+        assertSame(newMcp, scope.mcpRegistry!!.getOrNull("weather"))
+        withTimeout(5_000) { while (!oldTransport.closed) delay(10) }
+    }
+
+    @Test
+    fun `update lands on a resolved scope before registration (added tools)`() = runTest {
+        // resolve 后即弱跟踪；add 只是提升为强持有，不重复投影（结果幂等）
+        val a = createTool("a")
+        val runtime = AgentRuntime(toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply { register(a) })
+        val scope = runtime.resolveWithoutAdd(createTestDefinition(tools = null))
+        val b = createTool("b")
+        runtime.update(tools = io.github.yeyi.agent.tool.ToolRegistry().apply {
+            register(a)
+            register(b)
+        })
+
+        runtime.add(scope)
+
+        assertSame(a, scope.toolRegistry!!.getOrNull("a"))
+        assertSame(b, scope.toolRegistry!!.getOrNull("b"))
+    }
+
+    @Test
+    fun `update lands on a resolved scope before registration (deleted tools)`() = runTest {
+        // 关键场景：删除只在发生当次的 diff 里（旧→新）；只要 resolve 后保持跟踪，
+        // 就不会出现「后续 diff 不再含该名字、残留永远摘不掉」的漏网。
+        val a = createTool("a")
+        val runtime = AgentRuntime(toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
+            register(a)
+            register(createTool("b"))
+        })
+        val scope = runtime.resolveWithoutAdd(createTestDefinition(tools = null))
+        assertNotNull(scope.toolRegistry!!.getOrNull("b"))
+
+        runtime.update(tools = io.github.yeyi.agent.tool.ToolRegistry().apply { register(a) })
+        runtime.add(scope)
+
+        assertSame(a, scope.toolRegistry!!.getOrNull("a"))
+        assertNull(scope.toolRegistry!!.getOrNull("b"))
+    }
+
+    @Test
+    fun `update lands on a resolved scope before registration (replaced tools)`() = runTest {
+        val runtime = AgentRuntime(
+            toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply { register(createTool("a")) }
+        )
+        val scope = runtime.resolveWithoutAdd(createTestDefinition(tools = null))
+        val replaced = createTool("a")
+        runtime.update(tools = io.github.yeyi.agent.tool.ToolRegistry().apply { register(replaced) })
+
+        runtime.add(scope)
+
+        assertSame(replaced, scope.toolRegistry!!.getOrNull("a"))
+    }
+
+    @Test
+    fun `update respects the definition name list for an unregistered scope`() = runTest {
+        // 未登记与已登记同一套名单边界：名单外的名字不进入
+        val a = createTool("a")
+        val runtime = AgentRuntime(toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply { register(a) })
+        val scope = runtime.resolveWithoutAdd(createTestDefinition(tools = listOf("a")))
+        runtime.update(tools = io.github.yeyi.agent.tool.ToolRegistry().apply {
+            register(a)
+            register(createTool("b"))
+        })
+
+        runtime.add(scope)
+
+        assertSame(a, scope.toolRegistry!!.getOrNull("a"))
+        assertNull(scope.toolRegistry!!.getOrNull("b"))
+    }
+
+    @Test
+    fun `add without an intervening update leaves the scope untouched`() = runTest {
+        val a = createTool("a")
+        val runtime = AgentRuntime(toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply { register(a) })
+        val scope = runtime.resolveWithoutAdd(createTestDefinition(tools = null))
+
+        runtime.add(scope)
+
+        assertEquals(setOf("a"), scope.toolRegistry!!.all().map { it.name }.toSet())
+        assertSame(a, scope.toolRegistry!!.getOrNull("a"))
+    }
+
+    @Test
+    fun `update lands on a resolved scope before registration (LlmProvider slot)`() = runTest {
+        val oldLlm = MarkerLlm("swap", "old")
+        val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply { register(oldLlm) })
+        val definition = createTestDefinition().copy(provider = AgentDefinition.LlmProvider.Ref("swap"))
+        val scope = runtime.resolveWithoutAdd(definition)
+        val newLlm = MarkerLlm("swap", "new")
+        runtime.update(llmProviders = LlmProviderRegistry().apply { register(newLlm) })
+
+        runtime.add(scope)
+
+        // 单槽不跟表 diff，登记时按 Ref 名写入当前表实例
+        assertEquals("new", scope.llmProvider.chat(ChatRequest(messages = listOf())).message.content)
+    }
+
+    @Test
     fun `resolve with specific tools filters correctly`() = runTest {
         val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
             register(createTool("weather"))
@@ -996,17 +1160,18 @@ class AgentResolverTest {
     }
 
     @Test
-    fun `resolve alone does not register for update`() = runTest {
+    fun `resolve alone receives update without being registered`() = runTest {
         val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
             register(createTool("weather"))
         }
         val runtime = AgentRuntime(toolRegistry = toolRegistry)
-        // 仅 resolve 未 spawn：不登记进同步集合，不接收同步
+        // 仅 resolve 未 spawn：弱引用跟踪（不强持有、可被回收），但已在同步目标里——
+        // update 直接落到它，resolve 与 spawn 之间没有盲区
         val scope = runtime.resolve(createTestDefinition(tools = null), "agent_test", InMemoryMemory())
 
         runtime.update(tools = toolRegistry.copy().apply { register(createTool("other")) })
 
-        assertEquals(setOf("weather"), scope.toolRegistry!!.all().map { it.name }.toSet())
+        assertEquals(setOf("weather", "other"), scope.toolRegistry!!.all().map { it.name }.toSet())
     }
 
     @Test
@@ -1415,3 +1580,7 @@ class AgentResolverTest {
 /** 单测辅助：以固定身份与空记忆解析作用域并登记进同步集合，聚焦 registry 投影逻辑。 */
 private fun AgentRuntime.resolveForTest(definition: AgentDefinition): AgentScope =
     resolve(definition, "agent_test", InMemoryMemory()).also { add(it) }
+
+/** 单测辅助：只解析不登记（弱跟踪状态），用于验证未 spawn 时的同步行为。 */
+private fun AgentRuntime.resolveWithoutAdd(definition: AgentDefinition): AgentScope =
+    resolve(definition, "agent_test", InMemoryMemory())
