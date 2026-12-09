@@ -51,7 +51,7 @@ import io.github.yeyi.agent.toolset.ToolsetRegistry
  * @param mcpRegistry 全局 MCP 注册表；[AgentDefinition.mcps] 为 null 时全量跟随，
  *   名单引用条目从中按 name 选取
  * @param llmProviderRegistry 全局 LLM provider 注册表；[AgentDefinition.LlmProvider.Ref]
- *   引用条目在 resolve 时按 name 关联实例
+ *   引用条目在 resolve 时按 name 关联实例，[sync] 重载时按同名替换落到已登记 scope 的槽
  * @param hook 运行时观察/介入 hook，null 表示不挂（AgentBuilder 默认空操作）
  * @param modalityAdapter 历史消息 media 可见性适配器，null 表示默认策略（取 memory 归档）
  */
@@ -92,8 +92,10 @@ public class AgentRuntime(
 
     /**
      * 全局 LLM provider 注册表；[AgentDefinition.LlmProvider.Ref] 引用条目在 resolve 时按
-     * name 关联同名实例（按引用共享）。与注册表级能力不同，LLM 是单实例（scope 持有单个
-     * provider），故不参与 [sync] 增删同步：全局表换实例需重新 resolve 才会落到已解析 scope。
+     * name 关联同名实例（按引用共享）。scope 侧是单实例槽（[AgentScope.llmProvider]）而非
+     * 私有表：[sync] 重载本表时按各 scope 的 Ref 名做同名替换，查无该名字时保持旧实例
+     * （LLM 是运行必需组件，移除不跟随）。槽的 setter 为 internal，写入入口仅 [sync]——
+     * 定义里的 Ref 名是准绳。
      */
     public var llmProviderRegistry: LlmProviderRegistry? = llmProviderRegistry
         private set
@@ -156,6 +158,13 @@ public class AgentRuntime(
      * 摘名，二者判读一致——私有表里任一旧 Ref 实例，其名字必在该 scope 名单内（或全量），
      * 摘名必然发生，不会留下「条目在、连接死」的悬挂。若未来改动 resolve 让名单 scope
      * 也能塞入名单外实例，此不变式即被破坏。
+     *
+     * **LLM 单槽契约**：[llmProviders] 同样传全新表，但 scope 侧是单实例槽而非私有表，
+     * 不做增删——按各 scope 定义 Ref 名查新表：命中即写入槽，不做身份比较（赋同一实例是
+     * 无害 no-op；下一轮请求经 [AgentScope.llmProvider] 返回的转发对象生效）；查无该名字
+     * 保持旧实例不摘槽——LLM 是运行必需组件，全局移除不跟随，agent 继续用旧实例；
+     * Defined（内联独享）不跟随全局表。
+     * LLM 无连接资源，旧表无需退役回收。
      */
     public fun sync(
         tools: ToolRegistry? = null,
@@ -164,6 +173,7 @@ public class AgentRuntime(
         skills: SkillRegistry? = null,
         subagents: SubagentRegistry? = null,
         mcps: McpRegistry? = null,
+        llmProviders: LlmProviderRegistry? = null,
     ) {
         val snapshot = synchronized(scopes) { scopes.toList() }
 
@@ -232,6 +242,20 @@ public class AgentRuntime(
         // 从所有 scope 摘名（close = false，连接是实例级动作），此处统一回收旧表全部连接。
         // 传同一张表（diff 为 no-op）时跳过，避免误关当前表。
         if (mcps != null && oldMcps != null && oldMcps !== mcps) oldMcps.unregisterAll()
+
+        // LLM 单槽通道：scope 侧是单实例槽（AgentScope.llmProvider）而非私有表，不走
+        // syncOne 的表 diff——按各 scope 定义 Ref 名查新表，命中即写入槽（不做身份比较，
+        // 赋同一实例是无害 no-op；下一轮请求经转发对象生效）；查无该名字时保持旧实例不摘槽——
+        // LLM 是运行必需组件，全局移除不跟随，agent 继续用旧实例；Defined（内联独享）
+        // 不跟随全局表。runtime 切到新表，作为后续 resolve 的关联来源。
+        if (llmProviders != null) {
+            llmProviderRegistry = llmProviders
+            snapshot.forEach { scope ->
+                val ref = scope.definition.provider as? AgentDefinition.LlmProvider.Ref
+                    ?: return@forEach
+                scope.llmProvider = llmProviders.getOrNull(ref.name) ?: return@forEach
+            }
+        }
     }
 
     /**

@@ -57,6 +57,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonElement
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -1189,8 +1190,9 @@ class AgentResolverTest {
 
         val scope = runtime.resolveForTest(definition)
 
-        // 引用形态：按引用关联全局同名实例，不重新构造
-        assertSame(StubLlm, scope.llmProvider)
+        // 引用形态：按引用关联全局同名实例，不重新构造——槽内即该实例，名字与回复可辨
+        assertEquals(StubLlm.name, scope.llmProvider.name)
+        assertEquals("done", scope.llmProvider.chat(ChatRequest(messages = listOf())).message.content)
     }
 
     @Test
@@ -1200,6 +1202,97 @@ class AgentResolverTest {
 
         // LLM 是运行必需组件：引用未命中即 fail-fast，与 MCP 的「留空待补」语义不同
         assertFailsWith<NoSuchElementException> { runtime.resolveForTest(definition) }
+    }
+
+    @Test
+    fun `sync llmProviders same-name replacement lands on scope slot`() = runTest {
+        val a = MarkerLlm("swap", "a")
+        val b = MarkerLlm("swap", "b")
+        val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply { register(a) })
+        val definition = createTestDefinition().copy(provider = AgentDefinition.LlmProvider.Ref("swap"))
+        val scope = runtime.resolveForTest(definition)
+
+        // 场景 2：name 不变、实例换新（如 apiKey 变更）——同名替换落到槽，下一轮生效
+        runtime.sync(llmProviders = LlmProviderRegistry().apply { register(b) })
+
+        assertEquals("b", scope.llmProvider.chat(ChatRequest(messages = listOf())).message.content)
+        assertSame(b, runtime.llmProviderRegistry?.getOrNull("swap"))
+    }
+
+    @Test
+    fun `sync llmProviders missing name keeps current slot`() = runTest {
+        val a = MarkerLlm("swap", "a")
+        val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply { register(a) })
+        val definition = createTestDefinition().copy(provider = AgentDefinition.LlmProvider.Ref("swap"))
+        val scope = runtime.resolveForTest(definition)
+
+        // 场景 1：全局表移除该 provider——LLM 是必需品不跟随移除，agent 继续用旧实例
+        runtime.sync(llmProviders = LlmProviderRegistry())
+
+        assertEquals("a", scope.llmProvider.chat(ChatRequest(messages = listOf())).message.content)
+    }
+
+    @Test
+    fun `sync llmProviders Defined provider untouched`() = runTest {
+        val runtime = AgentRuntime()
+        // 端点不可达：槽仍是内联实例时 chat 必定失败，这就是「未被替换」的可观测证据
+        val definition = createTestDefinition().copy(
+            provider = AgentDefinition.LlmProvider.Defined.Anthropic(
+                name = "anthropic",
+                baseUrl = "http://127.0.0.1:1",
+                model = "claude-3-5-sonnet",
+                apiKey = "sk-test"
+            )
+        )
+        val scope = runtime.resolveForTest(definition)
+
+        // 内联（完整形态）独享实例，不跟随全局表，即使名字撞上也不替换
+        runtime.sync(
+            llmProviders = LlmProviderRegistry().apply { register(MarkerLlm("anthropic", "x")) }
+        )
+
+        // 若槽被表内同名声顶掉，会直接拿到 "x"；仍然失败说明槽还是内联实例
+        assertFails { scope.llmProvider.chat(ChatRequest(messages = listOf())) }
+    }
+
+    @Test
+    fun `llmProvider forwards to current slot instance`() = runTest {
+        val a = MarkerLlm("swap", "a")
+        val b = MarkerLlm("swap2", "b")
+        val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply { register(a) })
+        val definition = createTestDefinition().copy(provider = AgentDefinition.LlmProvider.Ref("swap"))
+        val scope = runtime.resolveForTest(definition)
+
+        assertEquals("a", scope.llmProvider.chat(ChatRequest(messages = listOf())).message.content)
+
+        // 场景 3：名字也变了的运行时切换——模块内直接赋值槽（与 sync 同一条写路径），
+        // 下一轮即转发到新实例
+        scope.llmProvider = b
+
+        assertEquals("b", scope.llmProvider.chat(ChatRequest(messages = listOf())).message.content)
+        assertEquals("swap2", scope.llmProvider.name)
+    }
+
+    @Test
+    fun `sync llmProviders takes effect on the next turn of a spawned agent`() = runTest {
+        val a = MarkerLlm("swap", "a")
+        val b = MarkerLlm("swap", "b")
+        val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply { register(a) })
+        val definition = createTestDefinition().copy(provider = AgentDefinition.LlmProvider.Ref("swap"))
+        val scope = runtime.resolveForTest(definition)
+        val agent = scope.spawn()
+
+        try {
+            // 组装注入的是转发对象：首轮走 a
+            assertEquals("a", finalContent(agent.run(AgentQuery.text("hi"))))
+
+            runtime.sync(llmProviders = LlmProviderRegistry().apply { register(b) })
+
+            // 不重建 agent，下一轮直接走 b
+            assertEquals("b", finalContent(agent.run(AgentQuery.text("hi"))))
+        } finally {
+            agent.shutdown()
+        }
     }
 
     // ===== SpawnedAgent 测试桩 =====
@@ -1235,6 +1328,21 @@ class AgentResolverTest {
             gate.await()
             emit(ChatResponseEvent.Done(usage = null, finishReason = FinishReason.Stop))
         }
+    }
+
+    /** 跑完一回合取终局文本：热切换只看「这一轮实际调到了谁」。 */
+    private suspend fun finalContent(events: Flow<AgentEvent>): String? =
+        events.toList().filterIsInstance<AgentEvent.Final>().single().result.message.content
+
+    /** 回复固定为构造 marker 的 LLM，供同名替换断言区分新旧实例。 */
+    private class MarkerLlm(
+        override val name: String,
+        private val marker: String
+    ) : LlmProvider {
+        override suspend fun chat(request: ChatRequest): ChatResponse =
+            ChatResponse(message = ChatMessage.Assistant(marker), finishReason = FinishReason.Stop)
+
+        override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> = flowOf()
     }
 }
 
