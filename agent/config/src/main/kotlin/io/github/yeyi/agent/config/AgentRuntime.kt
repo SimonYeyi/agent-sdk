@@ -28,6 +28,16 @@ import io.github.yeyi.agent.toolset.ToolsetRegistry
  * 差异只依据 runtime 新旧表计算、不读 scope 私有表；scope 自有条目只要不与 runtime 条目
  * 同名就不受影响。
  *
+ * **能力缺失（表为 null）**：null 只有一个语义——不提供该能力。runtime 上是全局不提供
+ * （本进程没有该能力），scope 上是局部不提供（这个 agent 没有该通道）；后者是 resolve
+ * 投影的结果：runtime 缺省或定义名单不要，都会让 scope 得到 null（spawn 不安装该类通道）。
+ * 能力边界在 resolve 时定型：此后再 [update] 传入该通道的表，也不会为已解析的 scope
+ * 补建，只有之后 resolve 的 scope 才能获得。唯一的例外是 [toolRegistry]：工具通道没有
+ * 「不提供」概念，恒存在（默认空表，空表即无工具），因此没有 null 态。MCP 与其它通道
+ * 同受此约束（runtime 无表 → 该 agent 无 MCP 能力），只是非空名单为承载内联条目恒建
+ * 私有表、引用名可由 [update] 补入，属实现细节（见 [mcpRegistry]）。LLM 是单槽而非表：
+ * Ref 形态在全局表为 null 时 resolve 直接失败，不存在「不提供」的可用形态。
+ *
  * scope 的关联显式管理：[AgentScope.spawn] 组装时把 scope 登记进本 runtime（[add]），
  * 产物 shutdown 时自动移出（[remove]）——关联跟随产物生命周期，
  * `resolve(...).spawn()` 一行式产物存活期间持续接收 [update] 的差异同步。自定义组装路径
@@ -44,20 +54,23 @@ import io.github.yeyi.agent.toolset.ToolsetRegistry
  * 的私有表）。连接生命周期随 [update] 退役：MCP 重载必须传全新表，旧表整体退役、连接由
  * [update] 统一关闭；spawn/shutdown 只回收内联（完整形态）MCP，不触碰全局实例。
  *
- * @param toolRegistry 工具注册表
- * @param lazyToolRegistry 延迟加载工具注册表
- * @param toolsetRegistry 工具集注册表
- * @param skillRegistry 技能注册表
- * @param subagentRegistry 子代理注册表
+ * @param toolRegistry 工具注册表，恒存在（默认空表，空表即无工具）；工具通道没有
+ *   「不启用」概念，不提供时按空表处理
+ * @param lazyToolRegistry 延迟加载工具注册表；null 表示不提供 lazy 能力（该通道不安装，
+ *   此后的 [update] 也不会为已解析的 scope 补建）
+ * @param toolsetRegistry 工具集注册表；null 语义同 lazyToolRegistry（不提供该能力）
+ * @param skillRegistry 技能注册表；null 语义同 lazyToolRegistry
+ * @param subagentRegistry 子代理注册表；null 语义同 lazyToolRegistry
  * @param mcpRegistry 全局 MCP 注册表；[AgentDefinition.mcps] 为 null 时全量跟随，
- *   名单引用条目从中按 name 选取
+ *   名单引用条目从中按 name 选取。null 时全量模式得不到 MCP 通道；非空名单仍会建
+ *   私有表（承载完整形态条目），引用名可由 [update] 补入
  * @param llmProviderRegistry 全局 LLM provider 注册表；[AgentDefinition.LlmProvider.Ref]
  *   引用条目在 resolve 时按 name 关联实例，[update] 重载时按同名替换落到已登记 scope 的槽
  * @param hook 运行时观察/介入 hook，null 表示不挂（AgentBuilder 默认空操作）
  * @param modalityAdapter 历史消息 media 可见性适配器，null 表示默认策略（取 memory 归档）
  */
 public class AgentRuntime(
-    toolRegistry: ToolRegistry? = null,
+    toolRegistry: ToolRegistry = ToolRegistry(),
     lazyToolRegistry: LazyToolRegistry? = null,
     toolsetRegistry: ToolsetRegistry? = null,
     skillRegistry: SkillRegistry? = null,
@@ -67,27 +80,33 @@ public class AgentRuntime(
     public val hook: AgentHook? = null,
     public val modalityAdapter: ModalityAdapter? = null
 ) {
-    /** 工具注册表；只能经 [update] 换表，外部不可直接赋值绕过与已关联 scope 的差异同步。 */
-    public var toolRegistry: ToolRegistry? = toolRegistry
+    /**
+     * 工具注册表，恒存在（默认空表，空表即无工具）；只能经 [update] 换表，外部不可直接
+     * 赋值绕过与已关联 scope 的差异同步。
+     */
+    public var toolRegistry: ToolRegistry = toolRegistry
         private set
 
-    /** 延迟加载工具注册表；只能经 [update] 换表。 */
+    /** 延迟加载工具注册表；只能经 [update] 换表。null 表示不提供 lazy 能力（[update] 不会为已解析 scope 补建）。 */
     public var lazyToolRegistry: LazyToolRegistry? = lazyToolRegistry
         private set
 
-    /** 工具集注册表；只能经 [update] 换表。 */
+    /** 工具集注册表；只能经 [update] 换表。null 表示不提供该能力（[update] 不会为已解析 scope 补建）。 */
     public var toolsetRegistry: ToolsetRegistry? = toolsetRegistry
         private set
 
-    /** 技能注册表；只能经 [update] 换表。 */
+    /** 技能注册表；只能经 [update] 换表。null 表示不提供该能力（[update] 不会为已解析 scope 补建）。 */
     public var skillRegistry: SkillRegistry? = skillRegistry
         private set
 
-    /** 子代理注册表；只能经 [update] 换表。 */
+    /** 子代理注册表；只能经 [update] 换表。null 表示不提供该能力（[update] 不会为已解析 scope 补建）。 */
     public var subagentRegistry: SubagentRegistry? = subagentRegistry
         private set
 
-    /** 全局 MCP 注册表；只能经 [update] 换表。 */
+    /**
+     * 全局 MCP 注册表；只能经 [update] 换表。null 时全量跟随得不到 MCP 通道；非空名单
+     * 仍会建私有表（承载完整形态条目），引用名可由 [update] 补入。
+     */
     public var mcpRegistry: McpRegistry? = mcpRegistry
         private set
 
@@ -96,7 +115,8 @@ public class AgentRuntime(
      * name 关联同名实例（按引用共享）。scope 侧是单实例槽（[AgentScope.llmProvider]）而非
      * 私有表：[update] 重载本表时按各 scope 的 Ref 名做同名替换，查无该名字时保持旧实例
      * （LLM 是运行必需组件，移除不跟随）。槽的 setter 为 internal，写入入口仅 [update]——
-     * 定义里的 Ref 名是准绳。
+     * 定义里的 Ref 名是准绳。为 null 时 Ref 形态在 resolve 即失败（LLM 无「不提供」的
+     * 可用形态）；Defined（内联）不依赖本表。
      */
     public var llmProviderRegistry: LlmProviderRegistry? = llmProviderRegistry
         private set
@@ -132,7 +152,8 @@ public class AgentRuntime(
      * 更新 runtime 的注册表：把传入通道的表替换为 runtime 当前持有的表。
      *
      * 核心是更新 runtime 自身——传入哪个通道，就替换该通道的表；未传入（默认 null）的
-     * 通道本次不动。调用方在环境重载时构造全新注册表实例传入即可。
+     * 通道本次不动。参数为 null 只表示本次不更新，与 runtime 未提供该能力是两回事。
+     * 调用方在环境重载时构造全新注册表实例传入即可。
      *
      * 换表后，若已有 scope 与本 runtime 关联（登记，见 [add]），再把新旧表的差异同步到
      * 这些 scope：以替换前捕获的旧表为基准做**引用级 diff**（无需调用方维护 prev 快照），
@@ -146,6 +167,9 @@ public class AgentRuntime(
      * 权限边界——全量 scope（名单 null）跟随全部，名单 scope 只跟随名单内的名字，名单外
      * 条目不增也不删。差异只依据 runtime 新旧表计算、不读 scope 私有表；scope 自有条目
      * 只要不与 runtime 同名就不受影响。
+     *
+     * 对 scope 端表为 null 的通道（resolve 时 runtime 未提供该能力），差异无法投影——
+     * scope 未持有该表，[update] 不会补建，只有之后 resolve 的 scope 才具备。
      *
      * 建议在回合之间调用，避免与进行中的 run 并发写注册表。
      *
@@ -282,8 +306,11 @@ public class AgentRuntime(
      *
      * 增删只依据 runtime 新旧表的 diff，不读 scope 私有表：删除直接摘掉 removed 里的名字，
      * 新增直接注册 added 里的实例（[register] 对同实例幂等，不会因已存在同实例而冲突）。
-     * 名单是唯一边界 —— 名单外的名字不增不删；scope 私有表里与 runtime 条目同名的自有条目
-     * 会被一并删除或覆盖（同步以 runtime 为准）。
+     * 名单是唯一边界 —— 名单外的名字不增不删。
+     *
+     * scope 自有的同名条目不在 diff 的推导范围内：若它与 [newTable] 的同名实例不同，
+     * [register] 会抛 [io.github.yeyi.agent.tool.ToolDuplicateException]，不会被静默删除或
+     * 覆盖；需要以 runtime 为准时先自行从 scope 表移除同名条目。
      *
      * [oldTable] 为 null 表示首次装配（runtime 此前无此能力），按空表参与 diff：只补入、
      * 无从删除。
@@ -326,9 +353,11 @@ public class AgentRuntime(
 
 /**
  * 解析出单个 agent 的 [AgentScope]：本次解析使用的定义名单成为该 scope 在后续
- * [AgentRuntime.update] 中的边界（名单为 null 时按全量跟随）。名单为空表示显式禁用该
- * 类能力；非空名单中当前未命中的名字只告警，注册表仍保留（可能为空），待 runtime
- * 后续重载后由 [AgentRuntime.update] 补入。
+ * [AgentRuntime.update] 中的边界（名单为 null 时按全量跟随）。名单为空表示不装该类
+ * 通道；非空名单中当前未命中的名字只告警，注册表仍保留（可能为空），待 runtime 后续
+ * 重载后由 [AgentRuntime.update] 补入——前提是 resolve 时 runtime 已提供该能力的表：
+ * 表为 null 的通道在 scope 上也是 null，[AgentRuntime.update] 不会补建，只能重新 resolve。
+ * 工具表例外，恒投影（含空表）：工具通道没有「不启用」概念。
  *
  * 只解析不登记：scope 加入同步集合的时机在 [AgentScope.spawn]（组装时自动登记、
  * 产物 shutdown 自动移出）；自定义组装路径用 [AgentRuntime.add] / [AgentRuntime.remove]

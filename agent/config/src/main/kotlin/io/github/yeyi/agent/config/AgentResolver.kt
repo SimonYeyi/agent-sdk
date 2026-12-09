@@ -56,14 +56,15 @@ internal object AgentResolver {
     private fun resolveTools(
         runtime: AgentRuntime,
         definition: AgentDefinition
-    ): Pair<ToolRegistry?, LazyToolRegistry?> {
+    ): Pair<ToolRegistry, LazyToolRegistry?> {
         // 全量：拷贝一份给本 agent —— scope 是单 agent 私有的，插件与调用方的写入
         if (definition.tools == null) {
-            return runtime.toolRegistry?.copy() to runtime.lazyToolRegistry?.copy()
+            return runtime.toolRegistry.copy() to runtime.lazyToolRegistry?.copy()
         }
 
-        // 空名单 = 显式禁用：不安装工具通道
-        if (definition.tools.isEmpty()) return null to null
+        // 空名单：不装任何工具。工具通道没有「不启用」概念，投影空表（与 null 对 agent
+        // 等价：都不产生工具）；lazy 仍按 runtime 能力投影。
+        if (definition.tools.isEmpty()) return ToolRegistry() to null
 
         // 按名挑选：未命中只告警，表仍保留（可能为空）—— 名单已声明该能力，
         // 后续 runtime 出现同名条目时由 update 补入。元素按引用共享，
@@ -73,7 +74,7 @@ internal object AgentResolver {
         definition.tools.forEach { name ->
             runtime.lazyToolRegistry?.getOrNull(name)?.let {
                 resolvedLazyToolRegistry.register(it)
-            } ?: runtime.toolRegistry?.getOrNull(name)?.let {
+            } ?: runtime.toolRegistry.getOrNull(name)?.let {
                 resolvedToolRegistry.register(it)
             } ?: log.warn("Runtime Tool not found: $name")
         }
@@ -93,7 +94,7 @@ internal object AgentResolver {
         // 全量：拷贝一份给本 agent —— scope 是单 agent 私有的，插件写入不落到 runtime 共享表。
         if (definition.toolsets == null) return runtimeRegistry.copy()
 
-        // 空名单 = 显式禁用：不安装该类通道
+        // 空名单：不装该类通道（spawn 不安装对应插件）
         if (definition.toolsets.isEmpty()) return null
 
         val resolved = ToolsetRegistry()
@@ -109,7 +110,7 @@ internal object AgentResolver {
         // 全量：拷贝一份给本 agent —— scope 是单 agent 私有的。
         if (definition.skills == null) return runtimeRegistry.copy()
 
-        // 空名单 = 显式禁用：不安装该类通道
+        // 空名单：不装该类通道（spawn 不安装对应插件）
         if (definition.skills.isEmpty()) return null
 
         val resolved = SkillRegistry()
@@ -128,7 +129,7 @@ internal object AgentResolver {
         // 全量：拷贝一份给本 agent —— scope 是单 agent 私有的。
         if (definition.subagents == null) return runtimeRegistry.copy()
 
-        // 空名单 = 显式禁用：不安装该类通道
+        // 空名单：不装该类通道（spawn 不安装对应插件）
         if (definition.subagents.isEmpty()) return null
 
         val resolved = SubagentRegistry()
@@ -163,14 +164,15 @@ internal object AgentResolver {
      * - [AgentDefinition.Mcp.Ref] → 从 runtime 全局注册表按 name 关联同名实例（按引用共享，
      *   连接归 runtime）。
      *
-     * [AgentDefinition.mcps] 为 null 表示全量跟随全局注册表；空名单显式禁用。引用未命中的
-     * 名字只告警（名单先声明、全局后注册是合法场景）。
+     * [AgentDefinition.mcps] 为 null 表示全量跟随全局注册表；空名单不装该通道。引用未命中
+     * 的名字只告警（名单先声明、全局后注册是合法场景）：非空名单恒建私有表，因此引用名
+     * 可由 [AgentRuntime.update] 补入。
      */
     private fun resolveMcps(runtime: AgentRuntime, definition: AgentDefinition): McpRegistry? {
-        // 全量跟随：必须有全局注册表，否则无此能力
+        // 全量跟随：必须有全局注册表，否则无此能力（该通道不安装，update 也不会补建）
         if (definition.mcps == null) return runtime.mcpRegistry?.copy()
 
-        // 空名单 = 显式禁用
+        // 空名单：不装 MCP 通道
         if (definition.mcps.isEmpty()) return null
 
         // 名单：完整条目 → 内联实例；引用条目 → 从全局关联同名实例（按引用共享）

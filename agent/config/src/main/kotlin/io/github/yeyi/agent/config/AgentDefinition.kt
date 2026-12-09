@@ -43,6 +43,11 @@ public data class AgentDefinition(
     val provider: LlmProvider,
     val maxIterations: Int = 20,
     val maxMemoryRounds: Int = 20,
+    /**
+     * 能力名单，与 [toolsets] / [skills] / [subagents] 同构：null 表示全量跟随 runtime 表
+     * （runtime 不提供则该 agent 也不提供）；空列表表示本 agent 不装该类通道；非空列表
+     * 只跟随名单内的名字（未命中只告警，表保留待 update 补入）。
+     */
     val tools: List<String>? = null,
     val toolsets: List<String>? = null,
     val skills: List<String>? = null,
@@ -53,7 +58,9 @@ public data class AgentDefinition(
      *   实例按引用共享，连接归 runtime；
      * - [Mcp.Defined]：完整形态，本 agent 独享，连接由 spawn 创建并负责关闭。
      *
-     * null 表示全量跟随全局注册表；空名单显式禁用 MCP 通道。与其他能力名单一致。
+     * null 表示全量跟随全局注册表；空名单不装 MCP 通道。与其他能力名单一致：
+     * 全量模式在 runtime 未提供全局表时得不到 MCP 通道；非空名单恒建私有表
+     * （承载完整形态条目），引用名可由 [AgentRuntime.update] 补入。
      */
     val mcps: List<Mcp>? = null,
 ) {
@@ -268,7 +275,9 @@ public fun AgentDefinition.Mcp.Defined.toMcp(): Mcp {
  * @param memory 会话记忆，本次 spawn 产出的 agent 独占
  * @param runtime 运行时上下文，只含可复用的运行时组件；解析时各注册表会复制给本 agent，
  * 之后 runtime 的增删需调用 [AgentRuntime.update] 才会落到本 agent（名单是边界）。名单为空
- * 表示禁用该类能力；名单中当前缺失的名字只告警，待后续同步补入。spawn 产物存活期间
+ * 表示不装该类通道；名单中当前缺失的名字只告警，待后续同步补入（前提：resolve 时 runtime
+ * 已提供该能力的表——表为 null 的通道不会再被 update 补建，只对新 resolve 的 agent 生效）。
+ * 工具表恒有（空表即无工具）；MCP 非空名单恒建私有表，引用名可由 update 补入。spawn 产物存活期间
  * 自动接收同步（组装时登记、shutdown 时脱离），无需持有 scope；需要在 agent 运行期间
  * 动态调整注册表时才持有 `runtime.resolve(...)` 的结果。
  * 完整形态的 MCP 连接由本次 spawn 创建并负责关闭；引用形态关联全局注册表，实例按引用
