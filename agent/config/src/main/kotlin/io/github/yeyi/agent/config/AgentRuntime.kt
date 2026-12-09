@@ -15,6 +15,8 @@ import io.github.yeyi.agent.tool.lazy_loading.LazyTool
 import io.github.yeyi.agent.tool.lazy_loading.LazyToolRegistry
 import io.github.yeyi.agent.toolset.Toolset
 import io.github.yeyi.agent.toolset.ToolsetRegistry
+import java.util.Collections
+import java.util.WeakHashMap
 
 /**
  * Agent 运行时上下文：应用级组件注册表与运行时注入项。
@@ -39,10 +41,10 @@ import io.github.yeyi.agent.toolset.ToolsetRegistry
  * Ref 形态在全局表为 null 时 resolve 直接失败，不存在「不提供」的可用形态。
  *
  * scope 的关联显式管理：[AgentScope.spawn] 组装时把 scope 登记进本 runtime（[add]），
- * 产物 shutdown 时自动移出（[remove]）——关联跟随产物生命周期，
- * `resolve(...).spawn()` 一行式产物存活期间持续接收 [update] 的差异同步。自定义组装路径
- * 由调用方自行 add / remove；仅 resolve 未 spawn 的 scope 不登记、可被正常回收，也不会
- * 接收差异同步。
+ * 产物 shutdown 时自动移出（[remove]）——登记是强持有，跟随产物生命周期，
+ * `resolve(...).spawn()` 一行式产物存活期间持续接收 [update] 的差异同步。未登记的
+ * scope 以弱引用跟踪：存活期间同样接收同步（resolve 与 spawn 之间没有盲区），但不被
+ * 强持有、可被正常回收；自定义组装路径由调用方自行 add / remove。
  *
  * 会话记忆与 agent 身份属于单个 agent 实例，不在此列——二者由
  * [io.github.yeyi.agent.config.spawn] 的 agentId / memory 参数传入，解析后落在 [AgentScope] 上。
@@ -65,7 +67,8 @@ import io.github.yeyi.agent.toolset.ToolsetRegistry
  *   名单引用条目从中按 name 选取。null 时全量模式得不到 MCP 通道；非空名单仍会建
  *   私有表（承载完整形态条目），引用名可由 [update] 补入
  * @param llmProviderRegistry 全局 LLM provider 注册表；[AgentDefinition.LlmProvider.Ref]
- *   引用条目在 resolve 时按 name 关联实例，[update] 重载时按同名替换落到已登记 scope 的槽
+ *   引用条目在 resolve 时按 name 关联实例，[update] 重载时按同名替换落到已跟踪 scope
+ *   （含未 spawn）的槽
  * @param hook 运行时观察/介入 hook，null 表示不挂（AgentBuilder 默认空操作）
  * @param modalityAdapter 历史消息 media 可见性适配器，null 表示默认策略（取 memory 归档）
  */
@@ -129,23 +132,57 @@ public class AgentRuntime(
     private val scopes: MutableSet<AgentScope> = mutableSetOf()
 
     /**
-     * 把 scope 关联进本 runtime：此后 [update] 换表时按该 scope 的名单边界把差异同步到它。
+     * resolve 出、尚未登记（未 spawn / 未 [add]）的 scope，弱引用跟踪：存活期间照常接收
+     * [update] 的差异同步，但不阻止回收——resolve 与 spawn 之间因此没有盲区（含删除），
+     * 也不需要额外的基线快照。[add] 时移入 [scopes]，[remove] 时一并移出。
+     *
+     * 标准库没有弱引用 Set，用 [Collections.newSetFromMap] 包装弱 map 的 key 集合。
+     */
+    private val resolved: MutableSet<AgentScope> = Collections.newSetFromMap(WeakHashMap())
+
+    /** 同步集合的锁：[scopes] 与 [resolved] 必须一致地读写。 */
+    private val scopeLock: Any = Any()
+
+    /**
+     * 由 [resolve] 调用：把新解析出的 scope 挂进弱跟踪集合，等 [add] 提升为强持有。
+     *
+     * 与 [update] 拍快照共用同一把锁，顺带保证 resolve 期间写入的 scope 状态（如
+     * [AgentScope.definition]）对随后读它的同步线程可见——勿改成无锁集合。
+     */
+    internal fun track(scope: AgentScope) {
+        synchronized(scopeLock) { resolved.add(scope) }
+    }
+
+    /**
+     * 把 scope 关联进本 runtime：此后 [update] 换表时按该 scope 的名单边界把差异同步到它，
+     * 并在本 runtime 存活期间强持有它（[remove] 前不会被回收）。
      * [AgentScope.spawn] 组装时自动调用；自定义组装路径由调用方在组装后自行调用。
+     *
+     * 这里只负责「提升为强持有」：scope 从 resolve 起已在弱跟踪集合里，[update] 的差异
+     * 从不因未登记而漏掉；[remove] 才真正切断同步。切断期间错过的差异不会在再次 [add]
+     * 时重放——需要完整对齐时重新 resolve。
      *
      * scope 必须来自**本 runtime 的 [resolve]**：update 按名单摘名依赖「resolve 按名单
      * 注册」的同源判读，登记到非来源 runtime 是未定义行为。
      */
     public fun add(scope: AgentScope) {
-        synchronized(scopes) { scopes.add(scope) }
+        synchronized(scopeLock) {
+            resolved.remove(scope)
+            scopes.add(scope)
+        }
     }
 
     /**
-     * 把 scope 与本 runtime 解除关联：此后 [update] 换表不再把差异同步到它。
+     * 把 scope 与本 runtime 解除关联：此后 [update] 换表不再把差异同步到它，也不再强持有。
      * [AgentScope.spawn] 产物的 shutdown 已自动调用；常驻 scope 不再需要同步时应显式
-     * 移出——本 runtime 以强引用持有已关联的 scope，不移出会阻止其回收。幂等。
+     * 移出——本 runtime 以强引用持有已登记的 scope，不移出会阻止其回收。幂等。
      */
     public fun remove(scope: AgentScope) {
-        synchronized(scopes) { scopes.remove(scope) }
+        synchronized(scopeLock) {
+            scopes.remove(scope)
+            // 未登记就 remove 的 scope 也要切断：resolve 后它已在弱跟踪集合里
+            resolved.remove(scope)
+        }
     }
 
     /**
@@ -155,8 +192,8 @@ public class AgentRuntime(
      * 通道本次不动。参数为 null 只表示本次不更新，与 runtime 未提供该能力是两回事。
      * 调用方在环境重载时构造全新注册表实例传入即可。
      *
-     * 换表后，若已有 scope 与本 runtime 关联（登记，见 [add]），再把新旧表的差异同步到
-     * 这些 scope：以替换前捕获的旧表为基准做**引用级 diff**（无需调用方维护 prev 快照），
+     * 换表后，把新旧表的差异同步到已跟踪的 scope（resolve 即弱跟踪，[add] 只是提升为
+     * 强持有）：以替换前捕获的旧表为基准做**引用级 diff**（无需调用方维护 prev 快照），
      * 差异语义为：
      *
      * - 新增：新表有、旧表没有该实例 → 补入 scope。
@@ -167,10 +204,12 @@ public class AgentRuntime(
      * 与新表要补入的实例不同（撞名），该条目被跳过并告警，scope 保留自有实例——不会静默
      * 删除或覆盖，也不阻塞换表与其它条目。多个通道各自独立，一次调用不是跨通道事务。
      *
-     * 同步只覆盖已关联的 scope：未登记（含 shutdown 后已移出）的 scope 不接收；名单是
-     * 权限边界——全量 scope（名单 null）跟随全部，名单 scope 只跟随名单内的名字，名单外
-     * 条目不增也不删。差异只依据 runtime 新旧表计算、不读 scope 私有表；scope 自有条目
-     * 只要不与 runtime 同名就不受影响。
+     * 同步覆盖已登记（[add]，强持有）与已 resolve 但未登记的 scope：后者存活期间照常
+     * 接收差异，只是不被强持有、可被回收。因此「resolve 后、spawn 前」的换表不会丢，
+     * 包括删除——删除当次就落到它，不需要事后补。shutdown 后已移出的 scope 不再接收。
+     * 名单是权限边界——全量 scope（名单 null）跟随全部，名单 scope 只跟随名单内的名字，
+     * 名单外条目不增也不删。差异只依据 runtime 新旧表计算、不读 scope 私有表；scope 自有
+     * 条目只要不与 runtime 同名就不受影响。
      *
      * 对 scope 端表为 null 的通道（resolve 时 runtime 未提供该能力），差异无法投影——
      * scope 未持有该表，[update] 不会补建，只有之后 resolve 的 scope 才具备。
@@ -203,7 +242,9 @@ public class AgentRuntime(
         mcps: McpRegistry? = null,
         llmProviders: LlmProviderRegistry? = null,
     ) {
-        val snapshot = synchronized(scopes) { scopes.toList() }
+        // 同步目标 = 强持有的已登记 scope + 弱持有但存活的未登记 scope：resolve 之后、
+        // spawn 之前的换表同样落到该 scope，不存在需要事后补齐的窗口。
+        val snapshot = synchronized(scopeLock) { (scopes + resolved).toList() }
 
         tools?.let { newTable ->
             val oldTable = toolRegistry
@@ -305,8 +346,8 @@ public class AgentRuntime(
 
     /**
      * 单能力通道的差异同步：把 [newTable]（刚替换进 runtime 的表）相对 [oldTable] 的增删
-     * 落到各已关联 scope 的私有表。只在 [update] 换表后调用（快照为空时自然无操作）；
-     * 判空与换表由 [update] 负责。
+     * 落到同步目标（已登记与弱跟踪的未登记 scope）的私有表。只在 [update] 换表后调用
+     * （快照为空时自然无操作）；判空与换表由 [update] 负责。
      *
      * 增删只依据 runtime 新旧表的 diff，不读 scope 私有表：删除直接摘掉 removed 里的名字，
      * 新增直接注册 added 里的实例（[register] 对同实例幂等，不会因已存在同实例而冲突）。
@@ -374,9 +415,10 @@ public class AgentRuntime(
  * 表为 null 的通道在 scope 上也是 null，[AgentRuntime.update] 不会补建，只能重新 resolve。
  * 工具表例外，恒投影（含空表）：工具通道没有「不启用」概念。
  *
- * 只解析不登记：scope 加入同步集合的时机在 [AgentScope.spawn]（组装时自动登记、
- * 产物 shutdown 自动移出）；自定义组装路径用 [AgentRuntime.add] / [AgentRuntime.remove]
- * 自行管理。
+ * 解析即进入弱引用跟踪集合：存活期间接收 [AgentRuntime.update] 的差异（resolve 与
+ * spawn 之间没有盲区），但不被强持有、可被正常回收。[AgentScope.spawn] 组装时把
+ * scope 提升为强持有（[AgentRuntime.add]），产物 shutdown 时移出（[AgentRuntime.remove]）；
+ * 自定义组装路径用 [AgentRuntime.add] / [AgentRuntime.remove] 自行管理。
  */
 public fun AgentRuntime.resolve(
     definition: AgentDefinition,
@@ -385,4 +427,6 @@ public fun AgentRuntime.resolve(
 ): AgentScope = AgentResolver.resolve(this, definition, agentId, memory).also { scope ->
     scope.runtime = this
     scope.definition = definition
+    // 立刻弱跟踪：resolve 与 spawn 之间发生的 update 也要落到本 scope。
+    track(scope)
 }

@@ -48,10 +48,10 @@ import kotlinx.coroutines.flow.Flow
  *
  * **生命周期与关联**：本 scope 是拥有运行时组件、可被动态调整的句柄。[spawn] 组装时
  * 把本 scope 关联进 [runtime]（[AgentRuntime.add]），产物 shutdown 时自动
- * 移出（[AgentRuntime.remove]）——被动的差异同步（[AgentRuntime.update]）跟随产物生命周期，
- * `resolve(...).spawn()` 一行式产物存活期间持续接收同步。自定义组装路径由调用方经
- * [AgentRuntime.add] / [AgentRuntime.remove] 自行管理；仅 resolve 未 spawn 的 scope
- * 不关联，可被正常回收。
+ * 移出（[AgentRuntime.remove]）——[add] 后由 runtime 强持有、跟随产物生命周期。
+ * 差异同步不依赖登记：resolve 后即被弱引用跟踪，未 spawn 的 scope 存活期间同样接收
+ * 同步（resolve 与 spawn 之间没有盲区），只是不被强持有、可被正常回收。自定义组装
+ * 路径由调用方经 [AgentRuntime.add] / [AgentRuntime.remove] 自行管理。
  *
  * scope 只应 [spawn] 一次：插件安装与 agent 专属工具生成都在组装时完成，重复组装会因
  * 同名工具冲突失败；需要另一个 agent 时重新 resolve 出新的 scope。
