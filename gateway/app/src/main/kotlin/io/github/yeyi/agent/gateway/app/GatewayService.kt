@@ -130,7 +130,7 @@ private fun resolveProvider(
     apiKey: String,
     baseUrl: String,
     model: String,
-): AgentDefinition.Provider {
+): AgentDefinition.LlmProvider {
     require(apiKey.isNotEmpty()) { "MODEL_API_KEY is required (set it in local.properties)" }
     require(baseUrl.isNotEmpty()) { "MODEL_BASE_URL is required (set it in local.properties)" }
     require(model.isNotEmpty()) { "MODEL_NAME is required (set it in local.properties)" }
@@ -150,12 +150,14 @@ private fun resolveProvider(
     }
 
     return when (provider) {
-        PROVIDER_ANTHROPIC -> AgentDefinition.Provider.Anthropic(
+        PROVIDER_ANTHROPIC -> AgentDefinition.LlmProvider.Defined.Anthropic(
+            name = PROVIDER_ANTHROPIC,
             baseUrl = baseUrl,
             model = model,
             apiKey = apiKey
         )
-        else -> AgentDefinition.Provider.OpenAi(
+        else -> AgentDefinition.LlmProvider.Defined.OpenAi(
+            name = PROVIDER_OPENAI,
             baseUrl = baseUrl,
             model = model,
             apiKey = apiKey

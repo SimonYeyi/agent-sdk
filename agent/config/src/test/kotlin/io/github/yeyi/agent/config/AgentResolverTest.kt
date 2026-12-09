@@ -101,7 +101,8 @@ class AgentResolverTest {
     ) = AgentDefinition(
         name = "testAgent",
         persona = "Test persona",
-        provider = AgentDefinition.Provider.Anthropic(
+        provider = AgentDefinition.LlmProvider.Defined.Anthropic(
+            name = "anthropic",
             baseUrl = "https://api.anthropic.com",
             model = "claude-3-5-sonnet",
             apiKey = "sk-test"
@@ -1178,6 +1179,27 @@ class AgentResolverTest {
         runtime.sync(mcps = McpRegistry(ClientInfo("runtime", "1.0")))
 
         withTimeout(5_000) { while (!transportA.closed) delay(10) }
+    }
+
+    @Test
+    fun `resolve with LlmProvider Ref associates shared global instance`() = runTest {
+        val llmProviderRegistry = LlmProviderRegistry().apply { register(StubLlm) }
+        val runtime = AgentRuntime(llmProviderRegistry = llmProviderRegistry)
+        val definition = createTestDefinition().copy(provider = AgentDefinition.LlmProvider.Ref(StubLlm.name))
+
+        val scope = runtime.resolveForTest(definition)
+
+        // 引用形态：按引用关联全局同名实例，不重新构造
+        assertSame(StubLlm, scope.llmProvider)
+    }
+
+    @Test
+    fun `resolve with missing LlmProvider Ref fails fast`() = runTest {
+        val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry())
+        val definition = createTestDefinition().copy(provider = AgentDefinition.LlmProvider.Ref("missing"))
+
+        // LLM 是运行必需组件：引用未命中即 fail-fast，与 MCP 的「留空待补」语义不同
+        assertFailsWith<NoSuchElementException> { runtime.resolveForTest(definition) }
     }
 
     // ===== SpawnedAgent 测试桩 =====

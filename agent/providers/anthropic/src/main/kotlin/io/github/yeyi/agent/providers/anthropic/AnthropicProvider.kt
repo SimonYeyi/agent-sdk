@@ -26,6 +26,7 @@ import kotlinx.serialization.json.Json
  * Anthropic API LLM Provider。
  *
  * 构造参数说明：
+ * - [name] provider 别名，默认 "anthropic"。用于同协议族的不同实例判别
  * - [apiKey] Anthropic API Key（必填）
  * - [model] 模型名称，默认 [DEFAULT_MODEL]
  * - [baseUrl] API 地址，默认 [DEFAULT_BASE_URL]
@@ -44,14 +45,13 @@ import kotlinx.serialization.json.Json
  * ```
  */
 public class AnthropicProvider(
+    override val name: String = "anthropic",
+    private val baseUrl: String,
     private val apiKey: String,
     private val model: String,
-    private val baseUrl: String,
     private val thinking: Boolean = true,
     private val httpConfigure: (HttpClientConfig<*>.() -> Unit)? = null,
 ) : LlmProvider {
-    override val name: String = "anthropic"
-
     private val httpClient: HttpClient by lazy {
         HttpClient(CIO) {
             httpConfigure?.invoke(this)

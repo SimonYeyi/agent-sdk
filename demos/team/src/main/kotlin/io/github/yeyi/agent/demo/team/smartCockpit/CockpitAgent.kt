@@ -91,7 +91,7 @@ object CockpitAgent {
         return definition.spawnBoss(agentId, memory, runtime())
     }
 
-    private fun providerFromBuildConfig(): AgentDefinition.Provider {
+    private fun providerFromBuildConfig(): AgentDefinition.LlmProvider {
         val provider = BuildConfig.MODEL_PROVIDER
         val baseUrl = BuildConfig.MODEL_BASE_URL
         val apiKey = BuildConfig.MODEL_API_KEY
@@ -107,13 +107,15 @@ object CockpitAgent {
             else -> "openai"
         }
         return when (providerType) {
-            "anthropic" -> AgentDefinition.Provider.Anthropic(
+            "anthropic" -> AgentDefinition.LlmProvider.Defined.Anthropic(
+                name = "anthropic",
                 baseUrl = baseUrl,
                 model = model,
                 apiKey = apiKey
             )
 
-            "openai" -> AgentDefinition.Provider.OpenAi(
+            "openai" -> AgentDefinition.LlmProvider.Defined.OpenAi(
+                name = "openai",
                 baseUrl = baseUrl,
                 model = model,
                 apiKey = apiKey

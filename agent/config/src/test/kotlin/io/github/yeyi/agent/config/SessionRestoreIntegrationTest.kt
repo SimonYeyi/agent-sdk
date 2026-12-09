@@ -53,7 +53,8 @@ class SessionRestoreIntegrationTest {
     ) = AgentDefinition(
         name = name,
         persona = "You are a helpful assistant",
-        provider = AgentDefinition.Provider.OpenAi(
+        provider = AgentDefinition.LlmProvider.Defined.OpenAi(
+            name = "openai",
             baseUrl = "http://localhost:9999",
             model = "gpt-4o-mini",
             apiKey = "test-key"

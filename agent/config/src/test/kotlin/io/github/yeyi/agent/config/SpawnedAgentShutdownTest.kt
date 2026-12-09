@@ -18,7 +18,8 @@ class SpawnedAgentShutdownTest {
     fun `spawned shutdown is idempotent and runStream run reject steer false afterwards`() = runTest {
         val definition = AgentDefinition(
             name = "t",
-            provider = AgentDefinition.Provider.Anthropic(
+            provider = AgentDefinition.LlmProvider.Defined.Anthropic(
+                name = "anthropic",
                 baseUrl = "http://localhost",
                 model = "m",
                 apiKey = "k"
