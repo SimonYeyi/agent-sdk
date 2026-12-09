@@ -13,6 +13,8 @@ import io.github.yeyi.agent.llm.LlmProvider
 import io.github.yeyi.agent.mcp.McpRegistry
 import io.github.yeyi.agent.mcp.mcps
 import io.github.yeyi.agent.memory.Memory
+import io.github.yeyi.agent.memory.shared.SharedMemoryConfig
+import io.github.yeyi.agent.memory.shared.sharedMemory
 import io.github.yeyi.agent.modality.ModalityAdapter
 import io.github.yeyi.agent.skill.SkillRegistry
 import io.github.yeyi.agent.skill.skills
@@ -82,6 +84,9 @@ import kotlinx.coroutines.flow.Flow
  * @param hookPipeline 本 agent 的 hook 流水线；config 路径恒非空（resolve 恒下发副本，可能
  *   为空表），插件注册落这份私有副本、各 agent 互不可见；null 表示自定义组装未提供该通道。
  *   runtime 换表时按 name 差异同步，同名不同实例会被拒绝（或由同步跳过）
+ * @param sharedMemory 跨会话共享记忆配置，来自 [AgentRuntime]；null 表示本 agent 不安装
+ *   共享记忆插件（与 runtime 未配置同一语义）。[spawn] 在组装时安装，自定义组装路径
+ *   由调用方自行安装；记忆按目录在插件内部共享，多个 agent 配同一目录仍是一份
  * @param modalityAdapter 历史消息 media 可见性适配器
  */
 public class AgentScope(
@@ -99,6 +104,7 @@ public class AgentScope(
     public val subagentRegistry: SubagentRegistry?,
     public val mcpRegistry: McpRegistry?,
     public val hookPipeline: HookPipeline?,
+    public val sharedMemory: SharedMemoryConfig?,
     public val modalityAdapter: ModalityAdapter?
 ) {
     private val mutableLlmProvider: MutableLlmProvider = MutableLlmProvider(llmProvider)
@@ -176,6 +182,7 @@ public fun AgentScope.spawn(): SpawnedAgent {
         memory(scope.memory, scope.maxMemoryRounds)
         maxIterations(scope.maxIterations)
         scope.hookPipeline?.let { hook(it) }
+        scope.sharedMemory?.let { sharedMemory(it) }
         scope.modalityAdapter?.let { modalityAdapter(it) }
         scope.toolRegistry?.let { tools(it) }
         scope.lazyToolRegistry?.let { lazyTools(it) }

@@ -19,6 +19,7 @@ dependencies {
     api(project(":agent:tool:lazy-loading"))
     api(project(":agent:toolset"))
     api(project(":agent:mcp"))
+    api(project(":agent:memory:shared"))
     api(project(":agent:skill"))
     api(project(":agent:subagent"))
     api(libs.kotlinx.serialization.json)
