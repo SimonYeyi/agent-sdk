@@ -50,6 +50,8 @@ import io.github.yeyi.agent.toolset.ToolsetRegistry
  * @param subagentRegistry 子代理注册表
  * @param mcpRegistry 全局 MCP 注册表；[AgentDefinition.mcps] 为 null 时全量跟随，
  *   名单引用条目从中按 name 选取
+ * @param llmProviderRegistry 全局 LLM provider 注册表；[AgentDefinition.LlmProvider.Ref]
+ *   引用条目在 resolve 时按 name 关联实例
  * @param hook 运行时观察/介入 hook，null 表示不挂（AgentBuilder 默认空操作）
  * @param modalityAdapter 历史消息 media 可见性适配器，null 表示默认策略（取 memory 归档）
  */
@@ -60,6 +62,7 @@ public class AgentRuntime(
     skillRegistry: SkillRegistry? = null,
     subagentRegistry: SubagentRegistry? = null,
     mcpRegistry: McpRegistry? = null,
+    llmProviderRegistry: LlmProviderRegistry? = null,
     public val hook: AgentHook? = null,
     public val modalityAdapter: ModalityAdapter? = null
 ) {
@@ -85,6 +88,14 @@ public class AgentRuntime(
 
     /** 全局 MCP 注册表；只能经 [sync] 换表。 */
     public var mcpRegistry: McpRegistry? = mcpRegistry
+        private set
+
+    /**
+     * 全局 LLM provider 注册表；[AgentDefinition.LlmProvider.Ref] 引用条目在 resolve 时按
+     * name 关联同名实例（按引用共享）。与注册表级能力不同，LLM 是单实例（scope 持有单个
+     * provider），故不参与 [sync] 增删同步：全局表换实例需重新 resolve 才会落到已解析 scope。
+     */
+    public var llmProviderRegistry: LlmProviderRegistry? = llmProviderRegistry
         private set
 
     /**

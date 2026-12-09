@@ -7,7 +7,8 @@ import kotlin.test.assertNull
 
 class AgentRegistryTest {
 
-    private fun createTestProvider() = AgentDefinition.Provider.Anthropic(
+    private fun createTestProvider() = AgentDefinition.LlmProvider.Defined.Anthropic(
+        name = "anthropic",
         baseUrl = "https://api.anthropic.com",
         model = "claude-3-5-sonnet",
         apiKey = "sk-test"

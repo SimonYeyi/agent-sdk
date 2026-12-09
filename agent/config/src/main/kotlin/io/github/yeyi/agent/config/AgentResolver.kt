@@ -5,8 +5,6 @@ import io.github.yeyi.agent.mcp.ClientInfo
 import io.github.yeyi.agent.mcp.McpRegistry
 import io.github.yeyi.agent.mcp.copy
 import io.github.yeyi.agent.memory.Memory
-import io.github.yeyi.agent.providers.anthropic.AnthropicProvider
-import io.github.yeyi.agent.providers.openai.OpenAiProvider
 import io.github.yeyi.agent.skill.SkillRegistry
 import io.github.yeyi.agent.skill.copy
 import io.github.yeyi.agent.subagent.SubagentRegistry
@@ -34,7 +32,7 @@ internal object AgentResolver {
         val toolsetRegistry = resolveToolsets(runtime, definition)
         val skillRegistry = resolveSkills(runtime, definition)
         val subagentRegistry = resolveSubagents(runtime, definition)
-        val llmProvider = resolveProvider(definition)
+        val llmProvider = resolveProvider(runtime, definition)
         val mcpRegistry = resolveMcps(runtime, definition)
         return AgentScope(
             agentId = agentId,
@@ -141,19 +139,20 @@ internal object AgentResolver {
         return resolved
     }
 
-    private fun resolveProvider(definition: AgentDefinition): LlmProvider {
-        return when (definition.provider) {
-            is AgentDefinition.Provider.OpenAi -> OpenAiProvider(
-                baseUrl = definition.provider.baseUrl,
-                model = definition.provider.model,
-                apiKey = definition.provider.apiKey
-            )
+    /**
+     * 解析 LLM provider：引用形态（[AgentDefinition.LlmProvider.Ref]）从 runtime 全局注册表按名
+     * 关联实例（按引用共享）；完整形态（[AgentDefinition.LlmProvider.Defined]）直接构造运行时实例。
+     *
+     * LLM 是单实例（scope 持有单个 provider），引用未命中即 fail-fast —— 与 MCP 的「名单先声明、
+     * 全局后注册，未命中只告警」不同：agent 必须有 LLM 才能运行，无法留空待补。
+     */
+    private fun resolveProvider(runtime: AgentRuntime, definition: AgentDefinition): LlmProvider {
+        return when (val provider = definition.provider) {
+            is AgentDefinition.LlmProvider.Ref ->
+                runtime.llmProviderRegistry?.getOrNull(provider.name)
+                    ?: throw NoSuchElementException("Runtime LlmProvider not found: ${provider.name}")
 
-            is AgentDefinition.Provider.Anthropic -> AnthropicProvider(
-                baseUrl = definition.provider.baseUrl,
-                model = definition.provider.model,
-                apiKey = definition.provider.apiKey
-            )
+            is AgentDefinition.LlmProvider.Defined -> provider.toLlmProvider()
         }
     }
 

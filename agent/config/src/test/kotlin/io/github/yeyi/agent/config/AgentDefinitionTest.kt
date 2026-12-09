@@ -16,7 +16,8 @@ class AgentDefinitionTest {
         val definition = AgentDefinition(
             name = "testAgent",
             persona = "You are a helpful assistant",
-            provider = AgentDefinition.Provider.Anthropic(
+            provider = AgentDefinition.LlmProvider.Defined.Anthropic(
+                name = "anthropic",
                 baseUrl = "https://api.anthropic.com",
                 model = "claude-3-5-sonnet",
                 apiKey = "sk-test"
@@ -38,7 +39,8 @@ class AgentDefinitionTest {
             version = 1,
             persona = "智能家居助手",
             instructions = "回答要简明扼要",
-            provider = AgentDefinition.Provider.OpenAi(
+            provider = AgentDefinition.LlmProvider.Defined.OpenAi(
+                name = "openai",
                 baseUrl = "https://api.openai.com",
                 model = "gpt-4",
                 apiKey = "sk-openai"
@@ -68,7 +70,7 @@ class AgentDefinitionTest {
         assertEquals(1, decoded.version)
         assertEquals("智能家居助手", decoded.persona)
         assertEquals("回答要简明扼要", decoded.instructions)
-        assertTrue(decoded.provider is AgentDefinition.Provider.OpenAi)
+        assertTrue(decoded.provider is AgentDefinition.LlmProvider.Defined.OpenAi)
         assertEquals(30, decoded.maxIterations)
         assertEquals(listOf("getWeather", "controlTV"), decoded.tools)
         assertEquals(listOf("iotToolset"), decoded.toolsets)
@@ -86,7 +88,8 @@ class AgentDefinitionTest {
         val definition = AgentDefinition(
             name = "httpAgent",
             persona = "HTTP Agent",
-            provider = AgentDefinition.Provider.Anthropic(
+            provider = AgentDefinition.LlmProvider.Defined.Anthropic(
+                name = "anthropic",
                 baseUrl = "https://api.anthropic.com",
                 model = "claude-3-5-sonnet",
                 apiKey = "sk-test"
@@ -122,7 +125,8 @@ class AgentDefinitionTest {
             name = "completeAgent",
             version = 2,
             persona = "Test persona",
-            provider = AgentDefinition.Provider.OpenAi(
+            provider = AgentDefinition.LlmProvider.Defined.OpenAi(
+                name = "openai",
                 baseUrl = "https://api.openai.com",
                 model = "gpt-4",
                 apiKey = "sk-complete"
@@ -160,7 +164,7 @@ class AgentDefinitionTest {
         assertTrue(jsonStr.contains("\"name\": \"completeAgent\""))
         assertTrue(jsonStr.contains("\"version\": 2"))
         assertTrue(jsonStr.contains("\"persona\": \"Test persona\""))
-        assertTrue(jsonStr.contains("\"name\": \"openai\""))
+        assertTrue(jsonStr.contains("\"type\": \"openai\""))
         assertTrue(jsonStr.contains("\"baseUrl\": \"https://api.openai.com\""))
         assertTrue(jsonStr.contains("\"model\": \"gpt-4\""))
         assertTrue(jsonStr.contains("\"apiKey\": \"sk-complete\""))
@@ -197,7 +201,8 @@ class AgentDefinitionTest {
         val definition = AgentDefinition(
             name = "testAgent",
             persona = "Test persona",
-            provider = AgentDefinition.Provider.Anthropic(
+            provider = AgentDefinition.LlmProvider.Defined.Anthropic(
+                name = "anthropic",
                 baseUrl = "https://api.anthropic.com",
                 model = "claude-3-5-sonnet",
                 apiKey = "sk-test"
@@ -226,7 +231,8 @@ class AgentDefinitionTest {
         val definition = AgentDefinition(
             name = "testAgent",
             persona = "Test persona",
-            provider = AgentDefinition.Provider.Anthropic(
+            provider = AgentDefinition.LlmProvider.Defined.Anthropic(
+                name = "anthropic",
                 baseUrl = "https://api.anthropic.com",
                 model = "claude-3-5-sonnet",
                 apiKey = "sk-test"
@@ -300,11 +306,75 @@ class AgentDefinitionTest {
     }
 
     @Test
+    fun `LlmProvider Ref serialization as plain string`() {
+        val provider: AgentDefinition.LlmProvider = AgentDefinition.LlmProvider.Ref("my-gpt")
+
+        val jsonStr = json.encodeToString(provider)
+        val decoded = json.decodeFromString<AgentDefinition.LlmProvider>(jsonStr)
+
+        // 引用形态在 JSON 里就是字符串，不带 type 判别
+        assertEquals("\"my-gpt\"", jsonStr)
+        assertEquals(AgentDefinition.LlmProvider.Ref("my-gpt"), decoded)
+    }
+
+    @Test
+    fun `LlmProvider Defined OpenAi serialization with type discriminator`() {
+        val provider: AgentDefinition.LlmProvider = AgentDefinition.LlmProvider.Defined.OpenAi(
+            name = "my-gpt",
+            baseUrl = "https://api.openai.com",
+            model = "gpt-4",
+            apiKey = "sk-test"
+        )
+
+        val jsonStr = json.encodeToString(provider)
+        assertTrue(jsonStr.contains("\"type\": \"openai\""), "Expected 'openai' discriminator, got: $jsonStr")
+
+        val decoded = json.decodeFromString<AgentDefinition.LlmProvider>(jsonStr)
+        assertEquals(provider, decoded)
+    }
+
+    @Test
+    fun `LlmProvider Defined Anthropic serialization with type discriminator`() {
+        val provider: AgentDefinition.LlmProvider = AgentDefinition.LlmProvider.Defined.Anthropic(
+            name = "claude",
+            baseUrl = "https://api.anthropic.com",
+            model = "claude-3-5-sonnet",
+            apiKey = "sk-test"
+        )
+
+        val jsonStr = json.encodeToString(provider)
+        assertTrue(jsonStr.contains("\"type\": \"anthropic\""), "Expected 'anthropic' discriminator, got: $jsonStr")
+
+        val decoded = json.decodeFromString<AgentDefinition.LlmProvider>(jsonStr)
+        assertEquals(provider, decoded)
+    }
+
+    @Test
+    fun `full definition with LlmProvider Ref round trips`() {
+        // Ref 是 provider 字段的合法形态：整定义序列化后 provider 字段就是纯字符串，
+        // 解码后 Ref 名字保真
+        val definition = AgentDefinition(
+            name = "refAgent",
+            persona = "Test persona",
+            provider = AgentDefinition.LlmProvider.Ref("my-gpt"),
+            tools = listOf("getWeather")
+        )
+
+        val jsonStr = json.encodeToString(definition)
+        assertTrue(jsonStr.contains("\"provider\": \"my-gpt\""), "Expected string provider field, got: $jsonStr")
+
+        val decoded = json.decodeFromString<AgentDefinition>(jsonStr)
+        assertEquals(AgentDefinition.LlmProvider.Ref("my-gpt"), decoded.provider)
+        assertEquals(listOf("getWeather"), decoded.tools)
+    }
+
+    @Test
     fun `default values`() {
         val definition = AgentDefinition(
             name = "testAgent",
             persona = "Test persona",
-            provider = AgentDefinition.Provider.Anthropic(
+            provider = AgentDefinition.LlmProvider.Defined.Anthropic(
+                name = "anthropic",
                 baseUrl = "https://api.anthropic.com",
                 model = "claude-3-5-sonnet",
                 apiKey = "sk-test"

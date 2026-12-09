@@ -26,6 +26,7 @@ import kotlinx.serialization.json.Json
  * OpenAI API LLM Provider。
  *
  * 构造参数说明：
+ * - [name] provider 别名，默认 "openai"。用于同协议族的不同实例判别
  * - [apiKey] OpenAI API Key（必填）
  * - [model] 模型名称，默认 [DEFAULT_MODEL]
  * - [baseUrl] API 地址，默认 [DEFAULT_BASE_URL]
@@ -53,14 +54,13 @@ import kotlinx.serialization.json.Json
  * ```
  */
 public class OpenAiProvider(
+    override val name: String = "openai",
+    private val baseUrl: String,
     private val apiKey: String,
     private val model: String,
-    private val baseUrl: String,
     private val thinking: Boolean = true,
     private val httpConfigure: (HttpClientConfig<*>.() -> Unit)? = null,
 ) : LlmProvider {
-    override val name: String = "openai"
-
     private val httpClient: HttpClient by lazy {
         HttpClient(CIO) {
             httpConfigure?.invoke(this)

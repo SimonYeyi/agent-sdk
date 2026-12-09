@@ -1,11 +1,14 @@
 package io.github.yeyi.agent.config
 
 import io.github.yeyi.agent.Agent.Shutdownable
+import io.github.yeyi.agent.llm.LlmProvider
 import io.github.yeyi.agent.memory.Memory
 import io.github.yeyi.agent.mcp.HttpTransport
 import io.github.yeyi.agent.mcp.Mcp
 import io.github.yeyi.agent.mcp.McpClient
 import io.github.yeyi.agent.mcp.StdioTransport
+import io.github.yeyi.agent.providers.anthropic.AnthropicProvider
+import io.github.yeyi.agent.providers.openai.OpenAiProvider
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
@@ -31,7 +34,13 @@ public data class AgentDefinition(
      * 对 BossAgent 有效（角色由框架收敛，仅消费本字段）；空或 null 表示不附加。
      */
     val instructions: String? = null,
-    val provider: Provider,
+    /**
+     * LLM provider 配置，两种形态（见 [LlmProvider]）：
+     * - [LlmProvider.Ref]：引用形态，只含名字，从 [AgentRuntime.llmProviderRegistry]
+     *   关联同名全局实例（按引用共享）；
+     * - [LlmProvider.Defined]：完整形态，内联厂商配置，本 agent 独享实例。
+     */
+    val provider: LlmProvider,
     val maxIterations: Int = 20,
     val maxMemoryRounds: Int = 20,
     val tools: List<String>? = null,
@@ -48,29 +57,79 @@ public data class AgentDefinition(
      */
     val mcps: List<Mcp>? = null,
 ) {
-    @OptIn(ExperimentalSerializationApi::class)
-    @Serializable
-    @JsonClassDiscriminator("name")
-    public sealed interface Provider {
-        public val baseUrl: String
-        public val model: String
-        public val apiKey: String
+    /**
+     * LLM provider 条目 —— 双态：引用（仅名字）或完整（名字 + 厂商配置）。
+     *
+     * JSON 里引用形态是字符串 `"my-gpt"`；完整形态是对象
+     * `{"type": "openai", "name": "my-gpt", "baseUrl": ..., "model": ..., "apiKey": ...}`。
+     * 引用条目从 [AgentRuntime.llmProviderRegistry] 关联同名全局配置。
+     *
+     * @see Ref 引用形态
+     * @see Defined 完整形态
+     */
+    @Serializable(with = LlmProvider.Serializer::class)
+    public sealed interface LlmProvider {
+        /** 条目名字：引用形态即全局注册表里的名字；完整形态为用户自定义别名。 */
+        public val name: String
 
+        /** 引用形态：仅名字，关联全局同名配置。JSON 里是字符串。 */
         @Serializable
-        @SerialName("openai")
-        public data class OpenAi(
-            override val baseUrl: String,
-            override val model: String,
-            override val apiKey: String
-        ) : Provider
+        public data class Ref(override val name: String) : LlmProvider
 
+        /** 完整形态：名字 + 厂商配置，本 agent 独享实例。JSON 里是带 `type` 判别符的对象。 */
+        @OptIn(ExperimentalSerializationApi::class)
         @Serializable
-        @SerialName("anthropic")
-        public data class Anthropic(
-            override val baseUrl: String,
-            override val model: String,
-            override val apiKey: String
-        ) : Provider
+        @JsonClassDiscriminator("type")
+        public sealed interface Defined : LlmProvider {
+            public val baseUrl: String
+            public val model: String
+            public val apiKey: String
+
+            @Serializable
+            @SerialName("openai")
+            public data class OpenAi(
+                override val name: String,
+                override val baseUrl: String,
+                override val model: String,
+                override val apiKey: String,
+            ) : Defined
+
+            @Serializable
+            @SerialName("anthropic")
+            public data class Anthropic(
+                override val name: String,
+                override val baseUrl: String,
+                override val model: String,
+                override val apiKey: String,
+            ) : Defined
+        }
+
+        /**
+         * 把「引用字符串 / 完整对象」映射为双态条目的序列化器。
+         * [Ref] 序列化为 JSON 字符串，[Defined] 序列化为带 `type` 判别符的 JSON 对象。
+         */
+        public object Serializer : KSerializer<LlmProvider> {
+            override val descriptor: SerialDescriptor = buildClassSerialDescriptor("LlmProvider")
+
+            override fun serialize(encoder: Encoder, value: LlmProvider) {
+                require(encoder is JsonEncoder) { "LlmProvider only supports JSON serialization" }
+                val element = when (value) {
+                    is Ref -> JsonPrimitive(value.name)
+                    is Defined -> encoder.json.encodeToJsonElement(Defined.serializer(), value)
+                }
+                encoder.encodeJsonElement(element)
+            }
+
+            override fun deserialize(decoder: Decoder): LlmProvider {
+                require(decoder is JsonDecoder) { "LlmProvider only supports JSON deserialization" }
+                val element = decoder.decodeJsonElement()
+                return if (element is JsonPrimitive && element.isString) {
+                    Ref(element.content)
+                } else {
+                    decoder.json.decodeFromJsonElement(Defined.serializer(), element)
+                }
+            }
+        }
     }
 
     /**
@@ -146,6 +205,28 @@ public data class AgentDefinition(
             }
         }
     }
+}
+
+/**
+ * 把完整形态的 LLM provider 条目转换为运行时 [LlmProvider] 实例。
+ *
+ * 组装全局 [LlmProviderRegistry]（如解析全局 LLM 配置文件）与解析 definition 完整条目共用本转换。
+ * 引用形态（[AgentDefinition.LlmProvider.Ref]）只有名字，不是可实例化的配置，无本转换。
+ */
+public fun AgentDefinition.LlmProvider.Defined.toLlmProvider(): LlmProvider = when (this) {
+    is AgentDefinition.LlmProvider.Defined.OpenAi -> OpenAiProvider(
+        name = name,
+        baseUrl = baseUrl,
+        apiKey = apiKey,
+        model = model
+    )
+
+    is AgentDefinition.LlmProvider.Defined.Anthropic -> AnthropicProvider(
+        name = name,
+        baseUrl = baseUrl,
+        apiKey = apiKey,
+        model = model
+    )
 }
 
 /**
