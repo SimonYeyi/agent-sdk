@@ -17,7 +17,7 @@ import io.github.yeyi.agent.memory.Memory
  * @param agentId agent 身份标识，典型取值为会话唯一标识（session.uniqueKey），唯一性由调用方保证。
  * @param memory 会话记忆，本次 spawn 产出的 boss 独占
  * @param runtime 运行时上下文，只含可复用的运行时组件；解析时各注册表会复制给本 agent，
- * 之后 runtime 的增删需调用 [AgentRuntime.sync] 才会落到本 agent（名单是边界）
+ * 之后 runtime 的增删需调用 [AgentRuntime.update] 才会落到本 agent（名单是边界）
  * @return BossAgent 实例
  */
 public fun AgentDefinition.spawnBoss(
@@ -38,9 +38,9 @@ public fun AgentDefinition.spawnBoss(
  * 组装一次：boss 专属工具与插件安装都在本方法内完成，重复调用会因同名工具冲突失败；
  * 需要新 boss 时请重新 resolve。
  *
- * 组装时把本 scope 登记进来源 runtime 的同步集合（[AgentRuntime.add]），boss shutdown
- * 时自动移出（[AgentRuntime.remove]）：boss 存活期间持续接收 [AgentRuntime.sync] 的被动
- * 同步，shutdown 后不再接收。
+ * 组装时把本 scope 关联进来源 runtime（[AgentRuntime.add]），boss shutdown
+ * 时自动移出（[AgentRuntime.remove]）：boss 存活期间持续接收 [AgentRuntime.update] 的被动
+ * 差异同步，shutdown 后不再接收。
  */
 public fun AgentScope.spawnBoss(): BossAgent {
     // 显式契约：boss 角色由框架定义，外部 persona 无落点，配置即违约 fail-fast。
@@ -48,8 +48,8 @@ public fun AgentScope.spawnBoss(): BossAgent {
         "BossAgent's role is owned by the framework — persona must be null or blank; use instructions to customize the boss."
     }
     val scope = this
-    // 与 spawn() 对齐：组装成功即登记进来源 runtime 的同步集合，boss 存活期间持续接收
-    // [AgentRuntime.sync]；shutdown 时（上方 onShutdown）自动移出，runtime 不再强持有本 scope。
+    // 与 spawn() 对齐：组装成功即关联进来源 runtime，boss 存活期间持续接收
+    // [AgentRuntime.update]；shutdown 时（上方 onShutdown）自动移出，runtime 不再强持有本 scope。
     return bossAgent {
         id(scope.agentId)
         persona(AgentPersona("").apply {

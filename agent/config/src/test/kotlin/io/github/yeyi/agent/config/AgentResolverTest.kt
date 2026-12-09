@@ -540,28 +540,28 @@ class AgentResolverTest {
         val resolvedMcps = scope.mcpRegistry!!
         assertTrue(resolvedMcps.all().isEmpty())
 
-        // 未调用 sync 前不自动跟随：后续注册不进已解析 scope
+        // 未调用 update 前不自动跟随：后续注册不进已解析 scope
         mcpRegistry.register(createMcp("later"))
         assertTrue(resolvedMcps.all().isEmpty())
     }
 
     @Test
-    fun `sync fills a missing listed mcp ref`() = runTest {
+    fun `update fills a missing listed mcp ref`() = runTest {
         val mcpRegistry = McpRegistry(ClientInfo("runtime", "1.0"))
         val runtime = AgentRuntime(mcpRegistry = mcpRegistry)
-        // 名单先声明、全局后重载：解析时未命中，sync 补入
+        // 名单先声明、全局后重载：解析时未命中，update 补入
         val scope = runtime.resolveForTest(
             createTestDefinition(mcps = listOf(AgentDefinition.Mcp.Ref("later")))
         )
         assertTrue(scope.mcpRegistry!!.all().isEmpty())
 
-        runtime.sync(mcps = mcpRegistry.copy().apply { register(createMcp("later")) })
+        runtime.update(mcps = mcpRegistry.copy().apply { register(createMcp("later")) })
 
         assertEquals(setOf("later"), scope.mcpRegistry!!.all().map { it.name }.toSet())
     }
 
     @Test
-    fun `sync fills new global mcps into a full mcp scope`() = runTest {
+    fun `update fills new global mcps into a full mcp scope`() = runTest {
         val mcpRegistry = McpRegistry(ClientInfo("runtime", "1.0")).apply {
             register(createMcp("weather"))
         }
@@ -570,13 +570,13 @@ class AgentResolverTest {
 
         assertEquals(setOf("weather"), scope.mcpRegistry!!.all().map { it.name }.toSet())
 
-        runtime.sync(mcps = mcpRegistry.copy().apply { register(createMcp("news")) })
+        runtime.update(mcps = mcpRegistry.copy().apply { register(createMcp("news")) })
 
         assertEquals(setOf("weather", "news"), scope.mcpRegistry!!.all().map { it.name }.toSet())
     }
 
     @Test
-    fun `sync ignores global mcps outside the mcp list`() = runTest {
+    fun `update ignores global mcps outside the mcp list`() = runTest {
         val mcpRegistry = McpRegistry(ClientInfo("runtime", "1.0")).apply {
             register(createMcp("weather"))
         }
@@ -585,7 +585,7 @@ class AgentResolverTest {
             createTestDefinition(mcps = listOf(AgentDefinition.Mcp.Ref("weather")))
         )
 
-        runtime.sync(mcps = mcpRegistry.copy().apply { register(createMcp("other")) })
+        runtime.update(mcps = mcpRegistry.copy().apply { register(createMcp("other")) })
 
         assertEquals(setOf("weather"), scope.mcpRegistry!!.all().map { it.name }.toSet())
     }
@@ -918,7 +918,7 @@ class AgentResolverTest {
     }
 
     @Test
-    fun `sync merges new runtime entries into a full scope`() = runTest {
+    fun `update merges new runtime entries into a full scope`() = runTest {
         val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
             register(createTool("tool1"))
         }
@@ -931,7 +931,7 @@ class AgentResolverTest {
         // scope 私有条目应保留
         scope.toolRegistry!!.register(createTool("local"))
 
-        runtime.sync(
+        runtime.update(
             tools = toolRegistry.copy().apply { register(createTool("tool2")) },
             toolsets = toolsetRegistry.copy().apply { register(Toolset("ts2", "Toolset 2")) }
         )
@@ -944,7 +944,7 @@ class AgentResolverTest {
     }
 
     @Test
-    fun `resolve alone does not register for sync`() = runTest {
+    fun `resolve alone does not register for update`() = runTest {
         val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
             register(createTool("weather"))
         }
@@ -952,13 +952,13 @@ class AgentResolverTest {
         // 仅 resolve 未 spawn：不登记进同步集合，不接收同步
         val scope = runtime.resolve(createTestDefinition(tools = null), "agent_test", InMemoryMemory())
 
-        runtime.sync(tools = toolRegistry.copy().apply { register(createTool("other")) })
+        runtime.update(tools = toolRegistry.copy().apply { register(createTool("other")) })
 
         assertEquals(setOf("weather"), scope.toolRegistry!!.all().map { it.name }.toSet())
     }
 
     @Test
-    fun `spawn registers for sync and shutdown detaches`() = runTest {
+    fun `spawn registers for update and shutdown detaches`() = runTest {
         val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
             register(createTool("weather"))
         }
@@ -967,17 +967,17 @@ class AgentResolverTest {
         // 组装时自动登记：产物存活期间接收同步
         val spawned = scope.spawn()
 
-        runtime.sync(tools = toolRegistry.copy().apply { register(createTool("other")) })
+        runtime.update(tools = toolRegistry.copy().apply { register(createTool("other")) })
         assertEquals(setOf("weather", "other"), scope.toolRegistry!!.all().map { it.name }.toSet())
 
         // shutdown 自动脱离：此后不再接收同步
         spawned.shutdown()
-        runtime.sync(tools = toolRegistry.copy().apply { register(createTool("third")) })
+        runtime.update(tools = toolRegistry.copy().apply { register(createTool("third")) })
         assertEquals(setOf("weather", "other"), scope.toolRegistry!!.all().map { it.name }.toSet())
     }
 
     @Test
-    fun `sync ignores entries outside the definition list`() = runTest {
+    fun `update ignores entries outside the definition list`() = runTest {
         val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
             register(createTool("weather"))
             register(createTool("news"))
@@ -987,13 +987,13 @@ class AgentResolverTest {
         val scope = runtime.resolveForTest(createTestDefinition(tools = listOf("weather", "news")))
 
         // 名单外的存量（search）与后续新增（other）都不补入
-        runtime.sync(tools = toolRegistry.copy().apply { register(createTool("other")) })
+        runtime.update(tools = toolRegistry.copy().apply { register(createTool("other")) })
 
         assertEquals(setOf("weather", "news"), scope.toolRegistry!!.all().map { it.name }.toSet())
     }
 
     @Test
-    fun `resolve keeps the registry and sync fills a missing listed tool`() = runTest {
+    fun `resolve keeps the registry and update fills a missing listed tool`() = runTest {
         val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
             register(createTool("weather"))
         }
@@ -1003,7 +1003,7 @@ class AgentResolverTest {
         // 未命中只告警：名单已声明该能力，命中的条目照常装
         assertEquals(setOf("weather"), scope.toolRegistry!!.all().map { it.name }.toSet())
 
-        runtime.sync(tools = toolRegistry.copy().apply { register(createTool("later")) })
+        runtime.update(tools = toolRegistry.copy().apply { register(createTool("later")) })
 
         assertEquals(setOf("weather", "later"), scope.toolRegistry!!.all().map { it.name }.toSet())
     }
@@ -1017,7 +1017,7 @@ class AgentResolverTest {
         // 零命中：表存在但为空（不是 null）—— null 只表示未配置或显式禁用
         assertTrue(scope.toolsetRegistry!!.all().isEmpty())
 
-        runtime.sync(toolsets = toolsetRegistry.copy().apply { register(Toolset("k8s", "K8s")) })
+        runtime.update(toolsets = toolsetRegistry.copy().apply { register(Toolset("k8s", "K8s")) })
 
         assertEquals(setOf("k8s"), scope.toolsetRegistry!!.all().map { it.name }.toSet())
     }
@@ -1030,7 +1030,7 @@ class AgentResolverTest {
 
         assertTrue(scope.skillRegistry!!.all().isEmpty())
 
-        runtime.sync(skills = skillRegistry.copy().apply { register(createSkill("k8sSkill")) })
+        runtime.update(skills = skillRegistry.copy().apply { register(createSkill("k8sSkill")) })
 
         assertEquals(setOf("k8sSkill"), scope.skillRegistry!!.all().map { it.name }.toSet())
     }
@@ -1043,7 +1043,7 @@ class AgentResolverTest {
 
         assertTrue(scope.subagentRegistry!!.all().isEmpty())
 
-        runtime.sync(subagents = subagentRegistry.copy().apply { register(createSubagent("k8sSubagent")) })
+        runtime.update(subagents = subagentRegistry.copy().apply { register(createSubagent("k8sSubagent")) })
 
         assertEquals(setOf("k8sSubagent"), scope.subagentRegistry!!.all().map { it.name }.toSet())
     }
@@ -1062,20 +1062,20 @@ class AgentResolverTest {
         // 名单里没有 lazy 条目 ≠ 禁用 lazy：表保留但为空，通道由 spawn 侧 lazyTools 按内容决定
         assertTrue(scope.lazyToolRegistry!!.all().isEmpty())
 
-        runtime.sync(lazyTools = lazyToolRegistry.copy().apply { register(LazyTool(createTool("lazyLater"))) }) // 名单不含 lazyLater：表存在也不补
+        runtime.update(lazyTools = lazyToolRegistry.copy().apply { register(LazyTool(createTool("lazyLater"))) }) // 名单不含 lazyLater：表存在也不补
 
         assertTrue(scope.lazyToolRegistry!!.all().isEmpty())
     }
 
     @Test
-    fun `sync fills a missing listed lazy tool`() = runTest {
+    fun `update fills a missing listed lazy tool`() = runTest {
         val lazyToolRegistry = LazyToolRegistry()
         val runtime = AgentRuntime(lazyToolRegistry = lazyToolRegistry)
         val scope = runtime.resolveForTest(createTestDefinition(tools = listOf("lazyLater")))
 
         assertTrue(scope.lazyToolRegistry!!.all().isEmpty())
 
-        runtime.sync(lazyTools = lazyToolRegistry.copy().apply { register(LazyTool(createTool("lazyLater"))) })
+        runtime.update(lazyTools = lazyToolRegistry.copy().apply { register(LazyTool(createTool("lazyLater"))) })
 
         assertEquals(setOf("lazyLater"), scope.lazyToolRegistry!!.all().map { it.name }.toSet())
     }
@@ -1091,7 +1091,7 @@ class AgentResolverTest {
 
         assertNull(scope.lazyToolRegistry)
 
-        runtime.sync()
+        runtime.update()
         assertNull(scope.lazyToolRegistry)
     }
 
@@ -1109,7 +1109,7 @@ class AgentResolverTest {
     }
 
     @Test
-    fun `sync removes retired entries from a full scope`() = runTest {
+    fun `update removes retired entries from a full scope`() = runTest {
         val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
             register(createTool("tool1"))
             register(createTool("tool2"))
@@ -1118,13 +1118,13 @@ class AgentResolverTest {
         val scope = runtime.resolveForTest(createTestDefinition(tools = null))
 
         // 新表不再含 tool1：退役，从 scope 摘除；tool2 同实例沿用：保留
-        runtime.sync(tools = toolRegistry.copy().apply { unregister("tool1") })
+        runtime.update(tools = toolRegistry.copy().apply { unregister("tool1") })
 
         assertEquals(setOf("tool2"), scope.toolRegistry!!.all().map { it.name }.toSet())
     }
 
     @Test
-    fun `sync replaces a same-name entry with the fresh instance`() = runTest {
+    fun `update replaces a same-name entry with the fresh instance`() = runTest {
         val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
             register(createTool("weather"))
         }
@@ -1133,13 +1133,13 @@ class AgentResolverTest {
 
         // 同名换新实例 = 删旧 + 增新：scope 持有的必须是新实例
         val fresh = createTool("weather")
-        runtime.sync(tools = io.github.yeyi.agent.tool.ToolRegistry().apply { register(fresh) })
+        runtime.update(tools = io.github.yeyi.agent.tool.ToolRegistry().apply { register(fresh) })
 
         assertTrue(scope.toolRegistry!!.getOrNull("weather") === fresh)
     }
 
     @Test
-    fun `sync retires removed mcp instances by closing their clients`() = runBlocking {
+    fun `update retires removed mcp instances by closing their clients`() = runBlocking {
         val transportA = RecordingTransport()
         val mcpA = createMcp("weather", transportA)
         val mcpRegistry = McpRegistry(ClientInfo("runtime", "1.0")).apply { register(mcpA) }
@@ -1147,14 +1147,14 @@ class AgentResolverTest {
         val scope = runtime.resolveForTest(createTestDefinition(mcps = null)) // 全量跟随
 
         // 全量换新对象：旧 weather 实例退役，连接必须被回收（close 是异步的，轮询等待）
-        runtime.sync(mcps = McpRegistry(ClientInfo("runtime", "1.0")).apply { register(createMcp("weather")) })
+        runtime.update(mcps = McpRegistry(ClientInfo("runtime", "1.0")).apply { register(createMcp("weather")) })
 
         assertNotSame(mcpA, scope.mcpRegistry!!.getOrNull("weather"))
         withTimeout(5_000) { while (!transportA.closed) delay(10) }
     }
 
     @Test
-    fun `sync keeps connections when the same mcp table is passed`() = runBlocking {
+    fun `update keeps connections when the same mcp table is passed`() = runBlocking {
         val transportA = RecordingTransport()
         val mcpA = createMcp("weather", transportA)
         val mcpRegistry = McpRegistry(ClientInfo("runtime", "1.0")).apply { register(mcpA) }
@@ -1162,7 +1162,7 @@ class AgentResolverTest {
         val scope = runtime.resolveForTest(createTestDefinition(mcps = null))
 
         // 传同一张表：diff 为 no-op，旧表不退役，连接保持不动
-        runtime.sync(mcps = mcpRegistry)
+        runtime.update(mcps = mcpRegistry)
 
         assertSame(mcpA, scope.mcpRegistry!!.getOrNull("weather"))
         delay(100) // 给「误关闭」留暴露窗口
@@ -1170,14 +1170,14 @@ class AgentResolverTest {
     }
 
     @Test
-    fun `sync retires removed mcp instances even with no scope attached`() = runBlocking {
+    fun `update retires removed mcp instances even with no scope attached`() = runBlocking {
         val transportA = RecordingTransport()
         val mcpA = createMcp("weather", transportA)
         val mcpRegistry = McpRegistry(ClientInfo("runtime", "1.0")).apply { register(mcpA) }
         val runtime = AgentRuntime(mcpRegistry = mcpRegistry)
         // 不 resolve：退役是 runtime 级动作，无 scope 也照常回收，不泄漏
 
-        runtime.sync(mcps = McpRegistry(ClientInfo("runtime", "1.0")))
+        runtime.update(mcps = McpRegistry(ClientInfo("runtime", "1.0")))
 
         withTimeout(5_000) { while (!transportA.closed) delay(10) }
     }
@@ -1205,7 +1205,7 @@ class AgentResolverTest {
     }
 
     @Test
-    fun `sync llmProviders same-name replacement lands on scope slot`() = runTest {
+    fun `update llmProviders same-name replacement lands on scope slot`() = runTest {
         val a = MarkerLlm("swap", "a")
         val b = MarkerLlm("swap", "b")
         val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply { register(a) })
@@ -1213,27 +1213,27 @@ class AgentResolverTest {
         val scope = runtime.resolveForTest(definition)
 
         // 场景 2：name 不变、实例换新（如 apiKey 变更）——同名替换落到槽，下一轮生效
-        runtime.sync(llmProviders = LlmProviderRegistry().apply { register(b) })
+        runtime.update(llmProviders = LlmProviderRegistry().apply { register(b) })
 
         assertEquals("b", scope.llmProvider.chat(ChatRequest(messages = listOf())).message.content)
         assertSame(b, runtime.llmProviderRegistry?.getOrNull("swap"))
     }
 
     @Test
-    fun `sync llmProviders missing name keeps current slot`() = runTest {
+    fun `update llmProviders missing name keeps current slot`() = runTest {
         val a = MarkerLlm("swap", "a")
         val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply { register(a) })
         val definition = createTestDefinition().copy(provider = AgentDefinition.LlmProvider.Ref("swap"))
         val scope = runtime.resolveForTest(definition)
 
         // 场景 1：全局表移除该 provider——LLM 是必需品不跟随移除，agent 继续用旧实例
-        runtime.sync(llmProviders = LlmProviderRegistry())
+        runtime.update(llmProviders = LlmProviderRegistry())
 
         assertEquals("a", scope.llmProvider.chat(ChatRequest(messages = listOf())).message.content)
     }
 
     @Test
-    fun `sync llmProviders Defined provider untouched`() = runTest {
+    fun `update llmProviders Defined provider untouched`() = runTest {
         val runtime = AgentRuntime()
         // 端点不可达：槽仍是内联实例时 chat 必定失败，这就是「未被替换」的可观测证据
         val definition = createTestDefinition().copy(
@@ -1247,7 +1247,7 @@ class AgentResolverTest {
         val scope = runtime.resolveForTest(definition)
 
         // 内联（完整形态）独享实例，不跟随全局表，即使名字撞上也不替换
-        runtime.sync(
+        runtime.update(
             llmProviders = LlmProviderRegistry().apply { register(MarkerLlm("anthropic", "x")) }
         )
 
@@ -1265,7 +1265,7 @@ class AgentResolverTest {
 
         assertEquals("a", scope.llmProvider.chat(ChatRequest(messages = listOf())).message.content)
 
-        // 场景 3：名字也变了的运行时切换——模块内直接赋值槽（与 sync 同一条写路径），
+        // 场景 3：名字也变了的运行时切换——模块内直接赋值槽（与 update 同一条写路径），
         // 下一轮即转发到新实例
         scope.llmProvider = b
 
@@ -1274,7 +1274,7 @@ class AgentResolverTest {
     }
 
     @Test
-    fun `sync llmProviders takes effect on the next turn of a spawned agent`() = runTest {
+    fun `update llmProviders takes effect on the next turn of a spawned agent`() = runTest {
         val a = MarkerLlm("swap", "a")
         val b = MarkerLlm("swap", "b")
         val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply { register(a) })
@@ -1286,7 +1286,7 @@ class AgentResolverTest {
             // 组装注入的是转发对象：首轮走 a
             assertEquals("a", finalContent(agent.run(AgentQuery.text("hi"))))
 
-            runtime.sync(llmProviders = LlmProviderRegistry().apply { register(b) })
+            runtime.update(llmProviders = LlmProviderRegistry().apply { register(b) })
 
             // 不重建 agent，下一轮直接走 b
             assertEquals("b", finalContent(agent.run(AgentQuery.text("hi"))))
