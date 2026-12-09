@@ -6,6 +6,8 @@ import io.github.yeyi.agent.agent
 import io.github.yeyi.agent.llm.LlmProvider
 import io.github.yeyi.agent.mcp.McpRegistry
 import io.github.yeyi.agent.memory.Memory
+import io.github.yeyi.agent.memory.shared.SharedMemoryConfig
+import io.github.yeyi.agent.memory.shared.sharedMemory
 import io.github.yeyi.agent.modality.ModalityAdapter
 import io.github.yeyi.agent.skill.SkillRegistry
 import io.github.yeyi.agent.subagent.SubagentRegistry
@@ -33,6 +35,7 @@ public class BossAgentBuilder internal constructor() {
     private var skillRegistry0: SkillRegistry? = null
     private var subagentRegistry0: SubagentRegistry? = null
     private var mcpRegistry0: McpRegistry? = null
+    private var sharedMemory0: SharedMemoryConfig? = null
     private var onShutdown0: (() -> Unit)? = null
 
     private val baseRole: String = """
@@ -134,6 +137,17 @@ public class BossAgentBuilder internal constructor() {
     }
 
     /**
+     * 跨会话共享记忆：boss 与它派出的 worker（beast）都安装。
+     *
+     * 与 [io.github.yeyi.agent.config.AgentRuntime.sharedMemory] 同构——配置按引用
+     * 交给插件：worker 随每次派发新建，但同一目录在进程内落到同一个 loader，因此 boss
+     * 与多个 worker 读写的是同一份记忆；null（不调用）表示都不装。
+     */
+    public fun sharedMemory(config: SharedMemoryConfig) {
+        sharedMemory0 = config
+    }
+
+    /**
      * 注入 shutdown 钩子（internal，仅供框架组装使用）：在 [BossAgent.shutdown] 收尾阶段执行，
      * 负责回收本次 spawn 注入的私有资源（如内联 MCP 连接）。
      */
@@ -169,6 +183,8 @@ public class BossAgentBuilder internal constructor() {
             toolsetRegistry = toolsetRegistry0,
             skillRegistry = skillRegistry0,
             subagentRegistry = subagentRegistry0,
+            // worker 与 boss 安装同一配置：同一目录共享同一份记忆
+            sharedMemory = sharedMemory0,
         )
         val pasture = Pasture(
             assembler = assembler,
@@ -237,6 +253,8 @@ public class BossAgentBuilder internal constructor() {
             maxIterations(maxIterations0)
             modalityAdapter0?.let { modalityAdapter(it) }
             hook0?.let { hook(it) }
+            // boss 自身装一份；worker 由 BeastAssembler 在同目录上各自安装
+            sharedMemory0?.let { sharedMemory(it) }
             tool(publishTask)
             tool(cancelTask)
             // 本地层承载 boss 编排工具，共享池只读并入：不写回调用方的表，

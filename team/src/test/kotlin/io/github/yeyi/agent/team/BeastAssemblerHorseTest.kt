@@ -1,9 +1,11 @@
 package io.github.yeyi.agent.team
 
+import io.github.yeyi.agent.AgentQuery
 import io.github.yeyi.agent.fakes.FakeLlmProvider
 import io.github.yeyi.agent.llm.ChatMessage
 import io.github.yeyi.agent.llm.ChatResponse
 import io.github.yeyi.agent.llm.FinishReason
+import io.github.yeyi.agent.memory.shared.SharedMemoryConfig
 import io.github.yeyi.agent.skill.Skill
 import io.github.yeyi.agent.skill.SkillRegistry
 import io.github.yeyi.agent.subagent.Subagent
@@ -17,9 +19,11 @@ import io.github.yeyi.agent.tool.lazy_loading.LazyTool
 import io.github.yeyi.agent.tool.lazy_loading.LazyToolRegistry
 import io.github.yeyi.agent.toolset.Toolset
 import io.github.yeyi.agent.toolset.ToolsetRegistry
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonElement
 import org.junit.Test
+import java.nio.file.Files
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
@@ -73,13 +77,16 @@ class BeastAssemblerHorseTest {
         toolsetRegistry: ToolsetRegistry? = null,
         skillRegistry: SkillRegistry? = null,
         subagentRegistry: SubagentRegistry? = null,
+        sharedMemory: SharedMemoryConfig? = null,
+        llmProvider: FakeLlmProvider = FakeLlmProvider(nonStreamResponses = listOf(FINAL_RESPONSE)),
     ): BeastAssembler = BeastAssembler(
-        llmProvider = FakeLlmProvider(nonStreamResponses = listOf(FINAL_RESPONSE)),
+        llmProvider = llmProvider,
         toolRegistry = toolRegistry,
         lazyToolRegistry = lazyToolRegistry,
         toolsetRegistry = toolsetRegistry,
         skillRegistry = skillRegistry,
         subagentRegistry = subagentRegistry,
+        sharedMemory = sharedMemory,
         maxIterations = 1,
         maxMemoryRounds = 5,
     )
@@ -353,6 +360,75 @@ class BeastAssemblerHorseTest {
         }
 
         assertEquals("load boom", error.message)
+    }
+
+    @Test
+    fun horseInstallsSharedMemoryForTheWorker() = runBlocking {
+        // worker 与 boss 同目录：装配时安装插件，工具视图因此含两个共享记忆工具
+        val provider = FakeLlmProvider(nonStreamResponses = listOf(FINAL_RESPONSE))
+        val skillReg = SkillRegistry().apply {
+            register(fakeSkill("analyzer", standalone = false, loadResult = "do it"))
+        }
+        val assembler = makeAssembler(
+            skillRegistry = skillReg,
+            sharedMemory = SharedMemoryConfig(Files.createTempDirectory("beast-shared-memory")),
+            llmProvider = provider,
+        )
+
+        val beast = assembler.assemble(Selection.Skill("analyzer"))
+        beast.run(AgentQuery.text("do it")).toList()
+        beast.shutdown()
+
+        val tools = provider.recordedRequests.first().tools.map { it.name }
+        assertTrue(
+            tools.containsAll(setOf("load_shared_memory", "save_shared_memory")),
+            "worker tools: $tools",
+        )
+    }
+
+    @Test
+    fun oxFallbackAlsoInstallsSharedMemory() = runBlocking {
+        val provider = FakeLlmProvider(nonStreamResponses = listOf(FINAL_RESPONSE))
+        val assembler = makeAssembler(
+            sharedMemory = SharedMemoryConfig(Files.createTempDirectory("beast-shared-memory-ox")),
+            llmProvider = provider,
+        )
+
+        val beast = assembler.assemble(Selection.Tool("missing"))
+        assertTrue(beast is Ox, "expected Ox fallback")
+        beast.run(AgentQuery.text("do it")).toList()
+        beast.shutdown()
+
+        val tools = provider.recordedRequests.first().tools.map { it.name }
+        assertTrue(
+            tools.containsAll(setOf("load_shared_memory", "save_shared_memory")),
+            "worker tools: $tools",
+        )
+    }
+
+    @Test
+    fun workerSeesMemoriesWrittenInTheSharedDirectory() = runBlocking {
+        // 「boss 写、worker 读」的磁盘侧验证：同一目录里已有的 .md 必须出现在 worker 的
+        // load_shared_memory 描述里（该描述每轮按 loader 快照求值）。
+        // 手写文件而不用 memory:shared 的 internal API：team 只能依赖它的公开面。
+        val directory = Files.createTempDirectory("beast-shared-memory-visible")
+        Files.writeString(directory.resolve("travel.md"), "- 喜欢海边")
+        val provider = FakeLlmProvider(nonStreamResponses = listOf(FINAL_RESPONSE))
+        val skillReg = SkillRegistry().apply {
+            register(fakeSkill("analyzer", standalone = false, loadResult = "do it"))
+        }
+        val assembler = makeAssembler(
+            skillRegistry = skillReg,
+            sharedMemory = SharedMemoryConfig(directory),
+            llmProvider = provider,
+        )
+
+        val beast = assembler.assemble(Selection.Skill("analyzer"))
+        beast.run(AgentQuery.text("do it")).toList()
+        beast.shutdown()
+
+        val loadTool = provider.recordedRequests.first().tools.single { it.name == "load_shared_memory" }
+        assertTrue("travel" in loadTool.description, "load tool description: ${loadTool.description}")
     }
 
     private fun lazyTableOf(beast: Beast): LazyToolRegistry? =

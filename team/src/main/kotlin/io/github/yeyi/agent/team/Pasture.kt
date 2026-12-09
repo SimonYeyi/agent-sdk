@@ -160,9 +160,13 @@ internal class Pasture(
         val userInput = if (mergedContext == null) node.assignment.task
         else "$mergedContext\n\n${node.assignment.task}"
 
-        // 2) assemble beast (可能 IO 耗时, 放 Dispatchers.IO)
+        // 2) assemble beast (可能 IO 耗时, 但放 Default 而非 IO)
+        //    装配会同步 install 插件, SharedMemoryPlugin 内部用 runBlocking 桥接 store 的
+        //    withContext(Dispatchers.IO):放在 IO 上就是「占一张 IO 许可、再等一张」,并发
+        //    派发打满 64 张时整池自锁。Default 与 IO 是两个独立限流器,阻塞只占用计算线程,
+        //    不构成等待环。
         val beast: Beast =
-            withContext(Dispatchers.IO) { assembler.assemble(node.assignment.selection) }
+            withContext(Dispatchers.Default) { assembler.assemble(node.assignment.selection) }
 
         // 3) launch job
         val job = scope.launch {

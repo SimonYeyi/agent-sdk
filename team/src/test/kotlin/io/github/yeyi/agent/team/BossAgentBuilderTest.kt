@@ -14,16 +14,28 @@ import io.github.yeyi.agent.llm.FinishReason
 import io.github.yeyi.agent.llm.ToolCall
 import io.github.yeyi.agent.memory.InMemoryMemory
 import io.github.yeyi.agent.memory.Summary
+import io.github.yeyi.agent.memory.shared.SharedMemoryConfig
 import io.github.yeyi.agent.tool.Tool
 import io.github.yeyi.agent.tool.ToolExecutionContext
 import io.github.yeyi.agent.tool.ToolExecutionResult
 import io.github.yeyi.agent.tool.ToolParameters
 import io.github.yeyi.agent.tool.ToolRegistry
+import io.github.yeyi.agent.tool.lazy_loading.LazyTool
+import io.github.yeyi.agent.tool.lazy_loading.LazyToolRegistry
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
+import java.nio.file.Files
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -150,6 +162,111 @@ class BossAgentBuilderTest {
         // 共享池只保留调用方自己的工具，可以直接交给 worker 或其他 agent
         assertEquals(setOf("shared_tool"), shared.all().map { it.name }.toSet())
 
+        boss.shutdown()
+    }
+
+    @Test
+    fun `boss shared memory config installs the tools on the inner agent`() = runTest {
+        val hook = RecordingHook()
+        val boss = bossAgent {
+            llmProvider(
+                FakeLlmProvider(
+                    nonStreamResponses = listOf(
+                        ChatResponse(
+                            message = ChatMessage.Assistant(content = "test"),
+                            finishReason = FinishReason.Stop,
+                        )
+                    )
+                )
+            )
+            memory(InMemoryMemory(), 20)
+            hook(hook)
+            sharedMemory(SharedMemoryConfig(Files.createTempDirectory("boss-shared-memory")))
+            maxIterations(1)
+        }
+
+        boss.run(AgentQuery.text("hello")).toList()
+
+        // 插件在 buildBoss 组装时安装，boss 的工具视图因此含两个共享记忆工具
+        assertTrue(
+            hook.toolNames.containsAll(setOf("load_shared_memory", "save_shared_memory")),
+            "boss tools: ${hook.toolNames}",
+        )
+        boss.shutdown()
+    }
+
+    @Test
+    fun `boss shared memory config reaches dispatched workers`() = runBlocking {
+        val echoTool = object : Tool {
+            override val name: String = "echo"
+            override val description: String = "echo"
+            override val parametersSchema: ToolParameters = ToolParameters.Empty
+            override suspend fun execute(arguments: JsonElement, context: ToolExecutionContext): ToolExecutionResult =
+                ToolExecutionResult.success("echoed")
+        }
+        val provider = FakeLlmProvider(
+            nonStreamResponses = listOf(
+                ChatResponse(
+                    message = ChatMessage.Assistant(
+                        content = "",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "c1",
+                                name = "publish_task",
+                                arguments = buildJsonObject {
+                                    put("query", "run echo")
+                                    putJsonArray("tasks") {
+                                        add(buildJsonObject {
+                                            put("ref", "t1")
+                                            put("selection", buildJsonObject {
+                                                put("type", "tool")
+                                                put("name", "echo")
+                                            })
+                                            put("task", "say hello")
+                                        })
+                                    }
+                                },
+                            )
+                        ),
+                    ),
+                    finishReason = FinishReason.ToolCalls,
+                ),
+                ChatResponse(message = ChatMessage.Assistant(content = "已派发"), finishReason = FinishReason.Stop),
+                ChatResponse(message = ChatMessage.Assistant(content = "worker done"), finishReason = FinishReason.Stop),
+                // 兜底：报告轮或 worker 多要一轮也不至于因响应耗尽抛 check
+                ChatResponse(message = ChatMessage.Assistant(content = "ok"), finishReason = FinishReason.Stop),
+            )
+        )
+        val boss = bossAgent {
+            llmProvider(provider)
+            memory(InMemoryMemory(), 20)
+            lazyTools(LazyToolRegistry().apply { register(LazyTool(echoTool)) })
+            sharedMemory(SharedMemoryConfig(Files.createTempDirectory("boss-shared-memory-workers")))
+            maxIterations(5)
+        }
+
+        // tasksState 不回放（replay = 0）：先以 UNDISPATCHED 建订阅，再跑用户轮，
+        // 同步点落在「本 round 所有任务都终态」，不用墙钟轮询
+        val workerTerminated = async(start = CoroutineStart.UNDISPATCHED) {
+            withTimeout(10_000) { boss.tasksState.first { it.terminated } }
+        }
+        boss.run(AgentQuery.text("帮我跑 echo")).toList()
+        workerTerminated.await()
+
+        // 结构化区分 boss / worker：boss 的编排工具是 publish_task，worker 没有
+        val workerRequests = provider.recordedRequests.filter { request ->
+            request.tools.any { it.name == "load_shared_memory" } &&
+                request.tools.none { it.name == "publish_task" }
+        }
+        assertTrue(
+            workerRequests.isNotEmpty(),
+            "no worker request; recorded tools: ${provider.recordedRequests.map { r -> r.tools.map { it.name } }}",
+        )
+        val tools = workerRequests.first().tools.map { it.name }
+        assertTrue(
+            tools.containsAll(setOf("load_shared_memory", "save_shared_memory")),
+            "worker tools: $tools",
+        )
         boss.shutdown()
     }
 }

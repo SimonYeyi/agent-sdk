@@ -51,6 +51,8 @@ internal object AgentResolver {
             mcpRegistry = mcpRegistry,
             // 拷贝一份给本 agent —— scope 是单 agent 私有的，插件写入不落到 runtime 共享表
             hookPipeline = runtime.hookPipeline.copy(),
+            // 插件式通道：配置按引用投影，安装发生在 spawn；记忆按目录共享，不需要复制
+            sharedMemory = runtime.sharedMemory,
             modalityAdapter = runtime.modalityAdapter
         )
     }

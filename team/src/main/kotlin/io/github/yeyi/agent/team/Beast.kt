@@ -7,6 +7,8 @@ import io.github.yeyi.agent.AgentQuery
 import io.github.yeyi.agent.agent
 import io.github.yeyi.agent.llm.LlmProvider
 import io.github.yeyi.agent.memory.InMemoryMemory
+import io.github.yeyi.agent.memory.shared.SharedMemoryConfig
+import io.github.yeyi.agent.memory.shared.sharedMemory
 import io.github.yeyi.agent.skill.SkillRegistry
 import io.github.yeyi.agent.skill.skills
 import io.github.yeyi.agent.subagent.SubagentRegistry
@@ -41,6 +43,7 @@ internal class Ox internal constructor(
     private val toolsetRegistry: ToolsetRegistry?,
     private val skillRegistry: SkillRegistry?,
     private val subagentRegistry: SubagentRegistry?,
+    private val sharedMemoryConfig: SharedMemoryConfig? = null,
 ) : Beast {
     private val inner: Agent = agent {
         persona(this@Ox.persona)
@@ -52,6 +55,7 @@ internal class Ox internal constructor(
         toolsetRegistry?.let { toolsets(it) }
         skillRegistry?.let { skills(it) }
         subagentRegistry?.let { subagents(it) }
+        sharedMemoryConfig?.let { sharedMemory(it) }
     }
 
     override fun run(query: AgentQuery): Flow<AgentEvent> = inner.run(query)
@@ -67,6 +71,7 @@ internal class Horse internal constructor(
     private val toolRegistry: ToolRegistry? = null,
     private val lazyToolRegistry: LazyToolRegistry? = null,
     private val toolsetRegistry: ToolsetRegistry? = null,
+    private val sharedMemoryConfig: SharedMemoryConfig? = null,
 ) : Beast {
     private val inner: Agent = agent {
         persona(this@Horse.persona)
@@ -76,6 +81,7 @@ internal class Horse internal constructor(
         toolRegistry?.let { tools(it) }
         lazyToolRegistry?.let { lazyTools(it) }
         toolsetRegistry?.let { toolsets(it) }
+        sharedMemoryConfig?.let { sharedMemory(it) }
     }
 
     override fun run(query: AgentQuery): Flow<AgentEvent> = inner.run(query)

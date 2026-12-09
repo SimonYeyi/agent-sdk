@@ -2,6 +2,7 @@ package io.github.yeyi.agent.team
 
 import io.github.yeyi.agent.AgentPersona
 import io.github.yeyi.agent.llm.LlmProvider
+import io.github.yeyi.agent.memory.shared.SharedMemoryConfig
 import io.github.yeyi.agent.skill.SkillRegistry
 import io.github.yeyi.agent.subagent.SubagentRegistry
 import io.github.yeyi.agent.tool.Tool
@@ -20,6 +21,8 @@ internal class BeastAssembler(
     private val toolsetRegistry: ToolsetRegistry?,
     private val skillRegistry: SkillRegistry?,
     private val subagentRegistry: SubagentRegistry?,
+    /** 跨会话共享记忆；与 boss 传同一目录即共享同一份记忆。null 表示 worker 不安装。 */
+    private val sharedMemory: SharedMemoryConfig? = null,
 ) {
     private val basePersona: AgentPersona
         get() = AgentPersona("你是一个牛马，需努力完成任务，不可弄虚作假").personality("寡言少语")
@@ -102,7 +105,8 @@ internal class BeastAssembler(
             maxIterations,
             toolRegistry,
             lazyToolRegistry,
-            toolsetRegistry
+            toolsetRegistry,
+            sharedMemory,
         )
     }
 
@@ -116,5 +120,6 @@ internal class BeastAssembler(
         toolsetRegistry = toolsetRegistry,
         skillRegistry = skillRegistry,
         subagentRegistry = subagentRegistry,
+        sharedMemoryConfig = sharedMemory,
     )
 }

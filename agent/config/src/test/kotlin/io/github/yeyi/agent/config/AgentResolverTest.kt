@@ -28,6 +28,7 @@ import io.github.yeyi.agent.mcp.McpRegistry
 import io.github.yeyi.agent.mcp.McpTransport
 import io.github.yeyi.agent.mcp.copy
 import io.github.yeyi.agent.memory.InMemoryMemory
+import io.github.yeyi.agent.memory.shared.SharedMemoryConfig
 import io.github.yeyi.agent.modality.ModalityAdapter
 import io.github.yeyi.agent.skill.Skill
 import io.github.yeyi.agent.skill.copy
@@ -56,6 +57,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonElement
 import org.junit.Test
+import java.nio.file.Files
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
@@ -970,6 +972,51 @@ class AgentResolverTest {
         val hooks = scope.hookPipeline!!.getHooks()
         assertSame(privateHook, hooks.single { it.name == "shared" })
         assertEquals(listOf("global", "shared"), hooks.map { it.name }.sorted())
+    }
+
+    @Test
+    fun `shared memory config is projected onto the scope by reference`() = runTest {
+        val config = SharedMemoryConfig(Files.createTempDirectory("shared-memory-scope"))
+        val runtime = AgentRuntime(sharedMemory = config)
+
+        val scope = runtime.resolveForTest(createTestDefinition(tools = null))
+
+        // 记忆按目录在插件内部共享，配置不需要复制
+        assertSame(config, scope.sharedMemory)
+    }
+
+    @Test
+    fun `scope has no shared memory when runtime is not configured`() = runTest {
+        val scope = AgentRuntime().resolveForTest(createTestDefinition(tools = null))
+
+        assertNull(scope.sharedMemory)
+    }
+
+    @Test
+    fun `spawn installs shared memory tools when runtime is configured`() = runTest {
+        val runtime = AgentRuntime(
+            sharedMemory = SharedMemoryConfig(Files.createTempDirectory("shared-memory-spawn"))
+        )
+        val scope = runtime.resolveForTest(createTestDefinition(tools = null))
+
+        val spawned = scope.spawn()
+        val names = scope.toolRegistry!!.all().map { it.name }.toSet()
+        spawned.shutdown()
+
+        assertTrue("load_shared_memory" in names, "installed tools: $names")
+        assertTrue("save_shared_memory" in names, "installed tools: $names")
+    }
+
+    @Test
+    fun `spawn installs no shared memory tools when runtime is not configured`() = runTest {
+        val scope = AgentRuntime().resolveForTest(createTestDefinition(tools = null))
+
+        val spawned = scope.spawn()
+        val names = scope.toolRegistry!!.all().map { it.name }.toSet()
+        spawned.shutdown()
+
+        assertFalse("load_shared_memory" in names, "installed tools: $names")
+        assertFalse("save_shared_memory" in names, "installed tools: $names")
     }
 
     @Test

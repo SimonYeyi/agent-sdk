@@ -188,7 +188,7 @@ internal class SharedMemoryLoader private constructor(
          *
          * 条数上限是目录的属性(它决定目录里能放几条),所以只由首次注册决定;后续对同一目录传了不同的上限
          * 直接报错——静默忽略会变成"我明明传了 50 条却没生效"这种最难查的错。
-         * 上限必传:默认值只写在公开的 [io.github.yeyi.agent.AgentBuilder.sharedMemory] 上,
+         * 上限必传:本类不设默认值,默认值由 [SharedMemoryConfig] 的伴生常量提供(DSL 引用同一常量),
          * 不让第二处默认值出现。
          *
          * 注册表进程内常驻、不做回收:目录数量级是"每用户 / 每 agent 一份"。

@@ -5,6 +5,7 @@ import io.github.yeyi.agent.hook.HookPipeline
 import io.github.yeyi.agent.mcp.Mcp
 import io.github.yeyi.agent.mcp.McpRegistry
 import io.github.yeyi.agent.memory.Memory
+import io.github.yeyi.agent.memory.shared.SharedMemoryConfig
 import io.github.yeyi.agent.modality.ModalityAdapter
 import io.github.yeyi.agent.skill.Skill
 import io.github.yeyi.agent.skill.SkillRegistry
@@ -55,6 +56,11 @@ import java.util.WeakHashMap
  * [update] 换表后按 name 做引用级 diff 推到已跟踪 scope，已解析、已组装的 agent 同样跟随。
  * 其余外置扩展点 [modalityAdapter] 仍按引用接入，无法在 config 层复制。
  *
+ * [sharedMemory] 是插件式通道（安装时注册工具与 system prompt 段落），没有可 diff 的表：
+ * 配置在 spawn 组装时安装，[update] 不涉及它——已组装的 agent 不会被改写，改配置需新建
+ * runtime 并重新 resolve。同一个 [SharedMemoryConfig] 传给多个 agent 时，按目录共享的记忆
+ * 仍只有一份。
+ *
  * **全局 MCP**：[mcpRegistry] 不复制——MCP 连接是有状态资源，复制语义与
  * 「关闭连接」的拥有者动作冲突。名单引用与全量跟随均按引用共享全局实例（关联进各 scope
  * 的私有表）。连接生命周期随 [update] 退役：MCP 重载必须传全新表，旧表整体退役、连接由
@@ -75,6 +81,8 @@ import java.util.WeakHashMap
  *   （含未 spawn）的槽
  * @param hookPipeline 运行时观察/介入 hook 的基础表，恒存在（默认空表，空表即无 hooks）；
  *   resolve 时每个 scope 复制一份私有流水线，[update] 按 name 同步差异
+ * @param sharedMemory 跨会话共享记忆配置；null 表示不安装该插件（所有 agent 都没有共享
+ *   记忆通道）。只在 resolve 时定型，[update] 不涉及它
  * @param modalityAdapter 历史消息 media 可见性适配器，null 表示默认策略（取 memory 归档）
  */
 public class AgentRuntime(
@@ -86,6 +94,7 @@ public class AgentRuntime(
     mcpRegistry: McpRegistry? = null,
     llmProviderRegistry: LlmProviderRegistry? = null,
     hookPipeline: HookPipeline = HookPipeline(),
+    public val sharedMemory: SharedMemoryConfig? = null,
     public val modalityAdapter: ModalityAdapter? = null
 ) {
     /**

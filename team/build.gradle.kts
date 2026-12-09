@@ -15,6 +15,7 @@ dependencies {
     api(project(":agent:core"))
     api(project(":agent:capability"))
     api(project(":agent:config"))
+    api(project(":agent:memory:shared"))
     api(project(":agent:tool:lazy-loading"))
     api(project(":agent:toolset"))
     api(project(":agent:mcp"))
