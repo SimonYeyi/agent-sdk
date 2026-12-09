@@ -2,12 +2,14 @@ package io.github.yeyi.agent.config
 
 import io.github.yeyi.agent.Agent
 import io.github.yeyi.agent.Agent.Shutdownable
-import io.github.yeyi.agent.AgentContext
 import io.github.yeyi.agent.AgentEvent
-import io.github.yeyi.agent.AgentHook
 import io.github.yeyi.agent.AgentQuery
-import io.github.yeyi.agent.AgentResult
 import io.github.yeyi.agent.agent
+import io.github.yeyi.agent.hook.Hook
+import io.github.yeyi.agent.hook.HookContext
+import io.github.yeyi.agent.hook.HookEvent
+import io.github.yeyi.agent.hook.HookPipeline
+import io.github.yeyi.agent.hook.HookResult
 import io.github.yeyi.agent.llm.ChatMessage
 import io.github.yeyi.agent.memory.MemoryEntry
 import io.github.yeyi.agent.llm.ChatRequest
@@ -15,7 +17,6 @@ import io.github.yeyi.agent.llm.ChatResponse
 import io.github.yeyi.agent.llm.ChatResponseEvent
 import io.github.yeyi.agent.llm.FinishReason
 import io.github.yeyi.agent.llm.LlmProvider
-import io.github.yeyi.agent.llm.ToolCall
 import io.github.yeyi.agent.mcp.ClientInfo
 import io.github.yeyi.agent.mcp.HttpTransport
 import io.github.yeyi.agent.mcp.JsonRpcNotification
@@ -27,7 +28,6 @@ import io.github.yeyi.agent.mcp.McpRegistry
 import io.github.yeyi.agent.mcp.McpTransport
 import io.github.yeyi.agent.mcp.copy
 import io.github.yeyi.agent.memory.InMemoryMemory
-import io.github.yeyi.agent.memory.Summary
 import io.github.yeyi.agent.modality.ModalityAdapter
 import io.github.yeyi.agent.skill.Skill
 import io.github.yeyi.agent.skill.copy
@@ -68,21 +68,10 @@ import kotlin.test.assertTrue
 
 class AgentResolverTest {
 
-    private class NoopHook : AgentHook {
-        override suspend fun beforeMemoryCompress(context: AgentContext, summaries: List<Summary>) {}
-        override suspend fun afterMemoryCompress(context: AgentContext, summaries: List<Summary>) {}
-        override suspend fun beforeLlmCall(context: AgentContext, request: ChatRequest): ChatRequest = request
-        override suspend fun afterLlmResponse(context: AgentContext, response: ChatResponse) {}
-        override suspend fun beforeToolCall(context: AgentContext, call: ToolCall): ToolExecutionResult? = null
-        override suspend fun afterToolCall(
-            context: AgentContext,
-            call: ToolCall,
-            result: ToolExecutionResult,
-            synthetic: Boolean,
-            durationMs: Long
-        ): ToolExecutionResult = result
-        override suspend fun onRunCompleted(context: AgentContext, result: AgentResult) {}
-        override suspend fun onRunFailed(context: AgentContext, cause: Throwable) {}
+    /** 具名 hook 桩：hook 表测试只关心 getHooks 的名单，事件处理恒 Continue。 */
+    private class TaggedHook(override val name: String) : Hook {
+        override suspend fun execute(event: HookEvent, context: HookContext): HookResult =
+            HookResult.Continue
     }
 
     private fun createPassthroughModalityAdapter() = object : ModalityAdapter(null) {
@@ -896,9 +885,30 @@ class AgentResolverTest {
     }
 
     @Test
+    fun `hook removal reaches a resolved scope`() = runTest {
+        val runtime = AgentRuntime(hookPipeline = HookPipeline(listOf(TaggedHook("only"))))
+        val scope = runtime.resolveWithoutAdd(createTestDefinition())
+
+        runtime.update(hooks = HookPipeline())
+
+        assertTrue(scope.hookPipeline!!.getHooks().isEmpty())
+    }
+
+    @Test
+    fun `hook update with the same table does not disturb scope hooks`() = runTest {
+        val table = HookPipeline(listOf(TaggedHook("stable")))
+        val runtime = AgentRuntime(hookPipeline = table)
+        val scope = runtime.resolveWithoutAdd(createTestDefinition())
+
+        runtime.update(hooks = table)
+
+        assertEquals(listOf("stable"), scope.hookPipeline!!.getHooks().map { it.name })
+    }
+
+    @Test
     fun `spawn wires scope hook and modalityAdapter`() = runTest {
         val runtime = AgentRuntime(
-            hook = NoopHook(),
+            hookPipeline = HookPipeline(listOf(TaggedHook("spawnHook"))),
             modalityAdapter = createPassthroughModalityAdapter()
         )
         val definition = createTestDefinition()
@@ -906,6 +916,60 @@ class AgentResolverTest {
         val agent = definition.spawn("agent_test", InMemoryMemory(), runtime)
 
         assertNotNull(agent)
+    }
+
+    @Test
+    fun `hook registrations stay private to the scope`() = runTest {
+        val runtime = AgentRuntime(hookPipeline = HookPipeline())
+        val first = runtime.resolveWithoutAdd(createTestDefinition())
+        val second = runtime.resolveWithoutAdd(createTestDefinition())
+        val pluginHook = TaggedHook("plugin")
+
+        first.hookPipeline!!.register(pluginHook)
+
+        assertEquals(listOf("plugin"), first.hookPipeline!!.getHooks().map { it.name })
+        assertTrue(second.hookPipeline!!.getHooks().isEmpty())
+        assertTrue(runtime.hookPipeline.getHooks().isEmpty())
+    }
+
+    @Test
+    fun `hook table hot swap reaches a resolved scope`() = runTest {
+        val runtime = AgentRuntime(hookPipeline = HookPipeline(listOf(TaggedHook("old"))))
+        val scope = runtime.resolveWithoutAdd(createTestDefinition())
+
+        assertEquals(listOf("old"), scope.hookPipeline!!.getHooks().map { it.name })
+
+        runtime.update(hooks = HookPipeline(listOf(TaggedHook("new"))))
+
+        assertEquals(listOf("new"), scope.hookPipeline!!.getHooks().map { it.name })
+    }
+
+    @Test
+    fun `hook table can be supplied after resolve when runtime started without one`() = runTest {
+        val runtime = AgentRuntime()
+        val scope = runtime.resolveWithoutAdd(createTestDefinition())
+
+        assertTrue(scope.hookPipeline!!.getHooks().isEmpty())
+
+        runtime.update(hooks = HookPipeline(listOf(TaggedHook("late"))))
+
+        assertEquals(listOf("late"), scope.hookPipeline!!.getHooks().map { it.name })
+    }
+
+    @Test
+    fun `hook sync skips a clashing private hook and keeps it`() = runTest {
+        val runtime = AgentRuntime()
+        val scope = runtime.resolveWithoutAdd(createTestDefinition())
+        val privateHook = TaggedHook("shared")
+        scope.hookPipeline!!.register(privateHook)
+
+        runtime.update(
+            hooks = HookPipeline(listOf(TaggedHook("shared"), TaggedHook("global")))
+        )
+
+        val hooks = scope.hookPipeline!!.getHooks()
+        assertSame(privateHook, hooks.single { it.name == "shared" })
+        assertEquals(listOf("global", "shared"), hooks.map { it.name }.sorted())
     }
 
     @Test

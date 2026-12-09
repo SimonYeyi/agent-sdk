@@ -13,6 +13,7 @@ kotlin {
 
 dependencies {
     api(project(":agent:core"))
+    api(project(":agent:hook"))
     api(project(":agent:providers:anthropic"))
     api(project(":agent:providers:openai"))
     api(project(":agent:tool:lazy-loading"))

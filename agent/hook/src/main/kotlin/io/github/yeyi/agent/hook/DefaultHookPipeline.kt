@@ -32,7 +32,7 @@ internal class DefaultHookPipeline(
     initialHooks: List<Hook> = emptyList(),
     logging: Boolean = false,
 ) : HookPipeline {
-    /** 本流水线注册的 hooks，始终按 priority 降序（高优先级在前）。 */
+    /** 本流水线注册的 hooks，始终按 priority 降序（高优先级在前），名称唯一。 */
     private val hooks = mutableListOf<Hook>()
 
     init {
@@ -41,6 +41,13 @@ internal class DefaultHookPipeline(
     }
 
     override fun register(hook: Hook) {
+        // 同实例重复注册是幂等的：同步等路径可能重复投递同一个 hook。
+        if (hooks.any { it === hook }) return
+        if (hooks.any { it.name == hook.name }) {
+            throw HookDuplicateException(
+                "Hook '${hook.name}' is already registered; names are unique within a pipeline"
+            )
+        }
         hooks.add(hook)
         hooks.sortByDescending { it.priority }
     }

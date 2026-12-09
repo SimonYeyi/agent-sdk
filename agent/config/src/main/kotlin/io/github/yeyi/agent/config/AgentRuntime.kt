@@ -1,6 +1,7 @@
 package io.github.yeyi.agent.config
 
-import io.github.yeyi.agent.AgentHook
+import io.github.yeyi.agent.hook.Hook
+import io.github.yeyi.agent.hook.HookPipeline
 import io.github.yeyi.agent.mcp.Mcp
 import io.github.yeyi.agent.mcp.McpRegistry
 import io.github.yeyi.agent.memory.Memory
@@ -34,11 +35,11 @@ import java.util.WeakHashMap
  * （本进程没有该能力），scope 上是局部不提供（这个 agent 没有该通道）；后者是 resolve
  * 投影的结果：runtime 缺省或定义名单不要，都会让 scope 得到 null（spawn 不安装该类通道）。
  * 能力边界在 resolve 时定型：此后再 [update] 传入该通道的表，也不会为已解析的 scope
- * 补建，只有之后 resolve 的 scope 才能获得。唯一的例外是 [toolRegistry]：工具通道没有
- * 「不提供」概念，恒存在（默认空表，空表即无工具），因此没有 null 态。MCP 与其它通道
- * 同受此约束（runtime 无表 → 该 agent 无 MCP 能力），只是非空名单为承载内联条目恒建
- * 私有表、引用名可由 [update] 补入，属实现细节（见 [mcpRegistry]）。LLM 是单槽而非表：
- * Ref 形态在全局表为 null 时 resolve 直接失败，不存在「不提供」的可用形态。
+ * 补建，只有之后 resolve 的 scope 才能获得。例外是 [toolRegistry] 与 [hookPipeline]：
+ * 二者没有「不提供」概念，恒存在（默认空表，空表即无工具 / 无 hooks），因此没有 null 态。
+ * MCP 与其它通道同受此约束（runtime 无表 → 该 agent 无 MCP 能力），只是非空名单为承载
+ * 内联条目恒建私有表、引用名可由 [update] 补入，属实现细节（见 [mcpRegistry]）。LLM 是
+ * 单槽而非表：Ref 形态在全局表为 null 时 resolve 直接失败，不存在「不提供」的可用形态。
  *
  * scope 的关联显式管理：[AgentScope.spawn] 组装时把 scope 登记进本 runtime（[add]），
  * 产物 shutdown 时自动移出（[remove]）——登记是强持有，跟随产物生命周期，
@@ -49,7 +50,10 @@ import java.util.WeakHashMap
  * 会话记忆与 agent 身份属于单个 agent 实例，不在此列——二者由
  * [io.github.yeyi.agent.config.spawn] 的 agentId / memory 参数传入，解析后落在 [AgentScope] 上。
  *
- * [hook] / [modalityAdapter] 仍按引用接入（无法在 config 层复制），共享实例上的插件写入对所有 agent 可见。
+ * [hookPipeline] 走与工具/MCP 等表相同的同步通道：resolve 时每个 scope 复制一份私有
+ * 流水线，插件注册落在副本上（各 agent 互不可见、不回流 runtime）；
+ * [update] 换表后按 name 做引用级 diff 推到已跟踪 scope，已解析、已组装的 agent 同样跟随。
+ * 其余外置扩展点 [modalityAdapter] 仍按引用接入，无法在 config 层复制。
  *
  * **全局 MCP**：[mcpRegistry] 不复制——MCP 连接是有状态资源，复制语义与
  * 「关闭连接」的拥有者动作冲突。名单引用与全量跟随均按引用共享全局实例（关联进各 scope
@@ -69,7 +73,8 @@ import java.util.WeakHashMap
  * @param llmProviderRegistry 全局 LLM provider 注册表；[AgentDefinition.LlmProvider.Ref]
  *   引用条目在 resolve 时按 name 关联实例，[update] 重载时按同名替换落到已跟踪 scope
  *   （含未 spawn）的槽
- * @param hook 运行时观察/介入 hook，null 表示不挂（AgentBuilder 默认空操作）
+ * @param hookPipeline 运行时观察/介入 hook 的基础表，恒存在（默认空表，空表即无 hooks）；
+ *   resolve 时每个 scope 复制一份私有流水线，[update] 按 name 同步差异
  * @param modalityAdapter 历史消息 media 可见性适配器，null 表示默认策略（取 memory 归档）
  */
 public class AgentRuntime(
@@ -80,7 +85,7 @@ public class AgentRuntime(
     subagentRegistry: SubagentRegistry? = null,
     mcpRegistry: McpRegistry? = null,
     llmProviderRegistry: LlmProviderRegistry? = null,
-    public val hook: AgentHook? = null,
+    hookPipeline: HookPipeline = HookPipeline(),
     public val modalityAdapter: ModalityAdapter? = null
 ) {
     /**
@@ -122,6 +127,21 @@ public class AgentRuntime(
      * 可用形态）；Defined（内联）不依赖本表。
      */
     public var llmProviderRegistry: LlmProviderRegistry? = llmProviderRegistry
+        private set
+
+    /**
+     * 运行时观察/介入 hook 的基础表，恒存在（默认空表，空表即无 hooks）；只能经 [update] 换表。
+     *
+     * 与其它注册表同一机制：resolve 时每个 scope 复制一份私有流水线，
+     * [update] 以旧表为基准按 name 做引用级 diff（新增补入、删除摘名、同名替换）推到已跟踪
+     * scope。插件注册落在私有副本，不回流本表；外部配置（如 hooks.json）重载后构造新表
+     * 传入 [update] 即可。
+     *
+     * 与工具表一致：本表只作为 resolve 时的快照源，原地 [HookPipeline.register] /
+     * [HookPipeline.unregister] 只对之后 resolve 的 scope 生效；已解析的 scope 要跟随
+     * 必须构造新表传 [update]。
+     */
+    public var hookPipeline: HookPipeline = hookPipeline
         private set
 
     /**
@@ -232,6 +252,11 @@ public class AgentRuntime(
      * 保持旧实例不摘槽——LLM 是运行必需组件，全局移除不跟随，agent 继续用旧实例；
      * Defined（内联独享）不跟随全局表。
      * LLM 无连接资源，旧表无需退役回收。
+     *
+     * **[hooks] 表**：与其它表同构——resolve 时复制私有副本，换表后按 name 做引用级
+     * diff（新增补入、删除摘名、同名替换）。hook 没有名单概念，全量跟随；
+     * [HookPipeline.register] 以 name 为唯一键，scope 私有同名实例与新表条目不同实例时
+     * 按撞名跳过、保留私有。
      */
     public fun update(
         tools: ToolRegistry? = null,
@@ -241,6 +266,7 @@ public class AgentRuntime(
         subagents: SubagentRegistry? = null,
         mcps: McpRegistry? = null,
         llmProviders: LlmProviderRegistry? = null,
+        hooks: HookPipeline? = null,
     ) {
         // 同步目标 = 强持有的已登记 scope + 弱持有但存活的未登记 scope：resolve 之后、
         // spawn 之前的换表同样落到该 scope，不存在需要事后补齐的窗口。
@@ -342,6 +368,22 @@ public class AgentRuntime(
                 scope.llmProvider = newTable.getOrNull(ref.name) ?: return@forEach
             }
         }
+
+        // hook 表：与其它通道同构，按 name 引用级 diff 推到各 scope 私有流水线。hook
+        // 没有名单概念（definitionNames 恒 null），全量跟随。null 表示本次不更新。
+        hooks?.let { newTable ->
+            val oldTable = hookPipeline
+            hookPipeline = newTable
+            sync(
+                snapshot, oldTable, newTable,
+                { it.hookPipeline },
+                { null },
+                Hook::name,
+                HookPipeline::getHooks,
+                { r, c -> r.register(c) },
+                { r, n -> r.unregister(n) },
+            )
+        }
     }
 
     /**
@@ -399,7 +441,7 @@ public class AgentRuntime(
                     try {
                         register(target, c)
                     } catch (e: Exception) {
-                        log.warn("Skip syncing '$name': ${e.message}")
+                        log.warn("Skip syncing '$name': ${e::class.simpleName}: ${e.message}")
                     }
                 }
             }
@@ -413,7 +455,8 @@ public class AgentRuntime(
  * 通道；非空名单中当前未命中的名字只告警，注册表仍保留（可能为空），待 runtime 后续
  * 重载后由 [AgentRuntime.update] 补入——前提是 resolve 时 runtime 已提供该能力的表：
  * 表为 null 的通道在 scope 上也是 null，[AgentRuntime.update] 不会补建，只能重新 resolve。
- * 工具表例外，恒投影（含空表）：工具通道没有「不启用」概念。
+ * 工具表与 hook 表例外，恒投影（含空表）：二者没有「不启用」概念（runtime 无 hook 时
+ * 投影空表，[AgentRuntime.update] 首次传入可补齐）。
  *
  * 解析即进入弱引用跟踪集合：存活期间接收 [AgentRuntime.update] 的差异（resolve 与
  * spawn 之间没有盲区），但不被强持有、可被正常回收。[AgentScope.spawn] 组装时把

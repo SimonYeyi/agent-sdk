@@ -58,7 +58,7 @@ public fun AgentScope.spawnBoss(): BossAgent {
         llmProvider(scope.llmProvider)
         memory(scope.memory, scope.maxMemoryRounds)
         maxIterations(scope.maxIterations)
-        scope.hook?.let { hook(it) }
+        scope.hookPipeline?.let { hook(it) }
         scope.modalityAdapter?.let { modalityAdapter(it) }
         scope.toolRegistry?.let { tools(it) }
         scope.lazyToolRegistry?.let { lazyTools(it) }

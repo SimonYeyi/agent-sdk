@@ -1,10 +1,7 @@
 package io.github.yeyi.agent.hook
 
-import io.github.yeyi.agent.AgentContext
 import io.github.yeyi.agent.AgentException
 import io.github.yeyi.agent.AgentResult
-import io.github.yeyi.agent.AgentPersona
-import io.github.yeyi.agent.fakes.FakeLlmProvider
 import io.github.yeyi.agent.fakes.testAgentContext
 import io.github.yeyi.agent.llm.ChatMessage
 import io.github.yeyi.agent.llm.ChatRequest
@@ -13,9 +10,7 @@ import io.github.yeyi.agent.llm.ContentPart
 import io.github.yeyi.agent.llm.FinishReason
 import io.github.yeyi.agent.llm.ToolCall
 import io.github.yeyi.agent.llm.text
-import io.github.yeyi.agent.memory.InMemoryMemory
 import io.github.yeyi.agent.memory.Summary
-import io.github.yeyi.agent.tool.Tool
 import io.github.yeyi.agent.tool.ToolExecutionResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
@@ -23,6 +18,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -145,6 +141,30 @@ class DefaultHookPipelineTest {
 
         assertEquals(emptyList(), late.recordedEvents)
         assertEquals(emptyList(), copy.getHooks())
+    }
+
+    // --- Unique names ---
+
+    @Test
+    fun `register rejects a different hook with the same name`() {
+        val composite = DefaultHookPipeline(listOf(RecordingHook("dup")))
+
+        assertFailsWith<HookDuplicateException> {
+            composite.register(RecordingHook("dup"))
+        }
+
+        assertEquals(listOf("dup"), composite.getHooks().map { it.name })
+    }
+
+    @Test
+    fun `register is idempotent for the same instance`() {
+        val hook = RecordingHook("same")
+        val composite = DefaultHookPipeline()
+
+        composite.register(hook)
+        composite.register(hook)
+
+        assertEquals(listOf("same"), composite.getHooks().map { it.name })
     }
 
     // --- Fan-out: void callbacks ---
