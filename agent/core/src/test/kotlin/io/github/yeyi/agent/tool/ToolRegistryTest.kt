@@ -96,7 +96,7 @@ class ToolRegistryTest {
     @Test
     fun `default get reports not found when candidate enumeration conflicts`() {
         // 组合表的冲突校验在 all() 上；异常与本次查找无关，不应改写 not found 结论。
-        val registry = readOnlyRegistry { throw ToolDuplicateException("dup", listOf("dup")) }
+        val registry = readOnlyRegistry { throw IllegalStateException("Duplicate tool name: 'dup'") }
 
         val error = assertFailsWith<AgentException.ToolNotFound> { registry.get("missing") }
 

@@ -5,7 +5,6 @@ import io.github.yeyi.agent.llm.ChatMessage
 import io.github.yeyi.agent.llm.ChatResponse
 import io.github.yeyi.agent.llm.FinishReason
 import io.github.yeyi.agent.tool.Tool
-import io.github.yeyi.agent.tool.ToolDuplicateException
 import io.github.yeyi.agent.tool.ToolExecutionContext
 import io.github.yeyi.agent.tool.ToolExecutionResult
 import io.github.yeyi.agent.tool.ToolParameters
@@ -321,12 +320,14 @@ class AgentBuilderTest {
     fun `tools(registry) fails fast when a local tool and the registry share a name`() {
         val external = ToolRegistry().apply { register(namedTool("dup")) }
 
-        assertFailsWith<ToolDuplicateException> {
+        val error = assertFailsWith<IllegalStateException> {
             agent {
                 llmProvider(fakeProvider())
                 tool(namedTool("dup"))
                 tools(external)
             }
         }
+
+        assertTrue("Duplicate tool name: 'dup'" in error.message.orEmpty(), error.message)
     }
 }
