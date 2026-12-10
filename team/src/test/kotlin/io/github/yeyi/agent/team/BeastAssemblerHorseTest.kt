@@ -11,6 +11,7 @@ import io.github.yeyi.agent.llm.ChatRequest
 import io.github.yeyi.agent.llm.ChatResponse
 import io.github.yeyi.agent.llm.FinishReason
 import io.github.yeyi.agent.llm.ToolCall
+import io.github.yeyi.agent.memory.MemoryEntry
 import io.github.yeyi.agent.memory.Summary
 import io.github.yeyi.agent.memory.shared.SharedMemoryConfig
 import io.github.yeyi.agent.skill.Skill
@@ -78,8 +79,12 @@ private class RecordingWorkerHook : AgentHook {
     val toolNames: MutableSet<String> = mutableSetOf()
     val afterToolNames: MutableList<String> = mutableListOf()
 
-    override suspend fun beforeMemoryCompress(context: AgentContext, summaries: List<Summary>) = Unit
-    override suspend fun afterMemoryCompress(context: AgentContext, summaries: List<Summary>) = Unit
+    override suspend fun beforeMemoryCompress(context: AgentContext) = Unit
+    override suspend fun afterMemoryCompress(
+        context: AgentContext,
+        summary: Summary?,
+        compressed: List<MemoryEntry>,
+    ) = Unit
     override suspend fun beforeLlmCall(context: AgentContext, request: ChatRequest): ChatRequest {
         llmCalls++
         agentIds += context.agentId

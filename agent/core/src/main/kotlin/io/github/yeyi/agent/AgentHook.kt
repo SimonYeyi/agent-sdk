@@ -4,6 +4,7 @@ import io.github.yeyi.agent.llm.ChatRequest
 import io.github.yeyi.agent.llm.ChatResponse
 import io.github.yeyi.agent.llm.ToolCall
 import io.github.yeyi.agent.log.log
+import io.github.yeyi.agent.memory.MemoryEntry
 import io.github.yeyi.agent.memory.Summary
 import io.github.yeyi.agent.tool.ToolExecutionResult
 
@@ -15,7 +16,9 @@ import io.github.yeyi.agent.tool.ToolExecutionResult
  * 2. Hook 不应阻塞/sleep,可能影响 agent 延迟
  * 3. Hook 不能修改 memory([AgentContext.memory] 是只读包装器,调用 add/clear 会抛异常)
  * 4. 调用顺序: beforeLlmCall → afterLlmResponse → (beforeToolCall → afterToolCall)* → onRunCompleted
- *    - beforeMemoryCompress → afterMemoryCompress (压缩时,0 或 1 次;未压缩则不触发)
+ *    - beforeMemoryCompress → afterMemoryCompress (压缩或裁剪时,0 或多次;不压缩则不触发)
+ * 5. 记忆压缩的 before 不保证有对应 after：压缩过程中抛出非溢出异常（如摘要生成失败）时，
+ *    只触发 beforeMemoryCompress，afterMemoryCompress 不会执行
  *
  * 工具调用拦截语义(v1.1):
  * - [beforeToolCall] 返回 `null` → 继续走真实工具执行
@@ -45,8 +48,35 @@ import io.github.yeyi.agent.tool.ToolExecutionResult
  *   使用 `hook` 模块的 `HookPipeline` 组合
  */
 public interface AgentHook {
-    public suspend fun beforeMemoryCompress(context: AgentContext, summaries: List<Summary>)
-    public suspend fun afterMemoryCompress(context: AgentContext, summaries: List<Summary>)
+    /**
+     * 记忆即将被压缩或裁剪。
+     *
+     * 此刻尚未决定走哪条路径（摘要压缩 / 工具消息裁剪 / 整轮截断），
+     * 所以不携带任何载荷；本次实际丢失了什么由 [afterMemoryCompress] 交付。
+     * 以本回调开始的这次压缩可能以裁剪结束：压缩过程中上下文溢出会降级为裁剪，
+     * 由 [afterMemoryCompress] 的 summary 是否为 null 体现。
+     */
+    public suspend fun beforeMemoryCompress(context: AgentContext)
+
+    /**
+     * 记忆压缩完成。
+     *
+     * 摘要压缩与工具消息裁剪 / 整轮截断共用这一个回调 —— 裁剪也是一种压缩，只是不产出摘要，
+     * 调用方无需区分类型，只关心「这次压缩掉了什么」。
+     * 当前完整的摘要列表可从 `context.memory.history()` 读取。
+     *
+     * @param summary 本次新生成的摘要。为 null 表示本次因上下文溢出只做了裁剪
+     *   （压缩自身超限降级，或 LLM 调用超限后的直接裁剪）——这是 hook 侧判断
+     *   上下文已溢出的唯一信号
+     * @param compressed 本次被压缩掉的历史条目，按原时间序：被摘要替代的原文、被裁掉的工具消息
+     *   或整轮。摘要列表自身的容量滑出不在此列 —— 旧摘要是压缩产物而非原文，
+     *   其内容已在生成它的那次回调里以 [summary] 交付过
+     */
+    public suspend fun afterMemoryCompress(
+        context: AgentContext,
+        summary: Summary?,
+        compressed: List<MemoryEntry>,
+    )
 
     /**
      * LLM 调用前的请求改写点。
@@ -91,15 +121,13 @@ public interface AgentHook {
  * 标记 `internal` — 仅供 agent 模块内部作为"未挂载 hook"的占位实现
  */
 internal object NoOpAgentHook : AgentHook {
-    override suspend fun beforeMemoryCompress(
-        context: AgentContext,
-        summaries: List<Summary>
-    ) {
+    override suspend fun beforeMemoryCompress(context: AgentContext) {
     }
 
     override suspend fun afterMemoryCompress(
         context: AgentContext,
-        summaries: List<Summary>
+        summary: Summary?,
+        compressed: List<MemoryEntry>,
     ) {
     }
 

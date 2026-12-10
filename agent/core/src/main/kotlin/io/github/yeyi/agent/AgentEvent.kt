@@ -1,6 +1,7 @@
 package io.github.yeyi.agent
 
 import io.github.yeyi.agent.llm.ToolCall
+import io.github.yeyi.agent.memory.MemoryEntry
 import io.github.yeyi.agent.memory.Summary
 import io.github.yeyi.agent.tool.ToolExecutionResult
 import kotlinx.coroutines.CancellationException
@@ -89,9 +90,24 @@ public sealed interface AgentEvent {
      */
     public data class Canceled(public val cause: CancellationException) : AgentEvent
 
-    public data class MemoryCompressing(public val summaries: List<Summary>) : AgentEvent
+    /**
+     * 记忆压缩开始。此时尚未决定走哪条路径，压缩掉的内容由 [MemoryCompressed] 交付；
+     * 压缩过程中上下文溢出会降级为裁剪，因此这次压缩可能以裁剪结束。
+     */
+    public data object MemoryCompressing : AgentEvent
 
-    public data class MemoryCompressed(public val summaries: List<Summary>) : AgentEvent
+    /**
+     * 记忆压缩完成（裁剪也是一种压缩，只是不产出摘要）。
+     *
+     * @param summary 本次新生成的摘要。为 null 表示因上下文溢出只做了裁剪
+     *   （压缩自身超限降级，或 LLM 调用超限后的直接裁剪）
+     * @param compressed 本次被压缩掉的条目（被摘要替代的原文、被裁掉的工具消息或整轮），
+     *   按原时间序；摘要列表自身的容量滑出不在此列
+     */
+    public data class MemoryCompressed(
+        public val summary: Summary?,
+        public val compressed: List<MemoryEntry>,
+    ) : AgentEvent
 
     /**
      * 流式文本增量事件。

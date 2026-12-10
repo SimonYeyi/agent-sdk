@@ -15,6 +15,7 @@ import io.github.yeyi.agent.llm.ToolCall
 import io.github.yeyi.agent.llm.ChatResponseEvent
 import io.github.yeyi.agent.memory.InMemoryMemory
 import io.github.yeyi.agent.memory.Memory
+import io.github.yeyi.agent.memory.MemoryEntry
 import io.github.yeyi.agent.memory.Summary
 import io.github.yeyi.agent.tool.Tool
 import io.github.yeyi.agent.tool.ToolExecutionContext
@@ -301,8 +302,12 @@ class SubagentTest {
         // 否则子 agent 内部的 LLM/工具调用对观测与审批完全不可见。
         val observedAgentIds = mutableListOf<String>()
         val hook = object : AgentHook {
-            override suspend fun beforeMemoryCompress(context: AgentContext, summaries: List<Summary>) = Unit
-            override suspend fun afterMemoryCompress(context: AgentContext, summaries: List<Summary>) = Unit
+            override suspend fun beforeMemoryCompress(context: AgentContext) = Unit
+            override suspend fun afterMemoryCompress(
+                context: AgentContext,
+                summary: Summary?,
+                compressed: List<MemoryEntry>,
+            ) = Unit
             override suspend fun beforeLlmCall(context: AgentContext, request: ChatRequest): ChatRequest {
                 observedAgentIds += context.agentId
                 return request

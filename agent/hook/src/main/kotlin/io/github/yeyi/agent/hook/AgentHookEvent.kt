@@ -4,6 +4,7 @@ import io.github.yeyi.agent.AgentResult
 import io.github.yeyi.agent.llm.ChatRequest
 import io.github.yeyi.agent.llm.ChatResponse
 import io.github.yeyi.agent.llm.ToolCall
+import io.github.yeyi.agent.memory.MemoryEntry
 import io.github.yeyi.agent.memory.Summary
 import io.github.yeyi.agent.tool.ToolExecutionResult
 
@@ -11,14 +12,26 @@ import io.github.yeyi.agent.tool.ToolExecutionResult
  * Agent 生命周期事件。
  */
 public sealed interface AgentHookEvent : HookEvent {
-    /** 内存压缩前触发，summaries 为即将合并的历史摘要列表。 */
-    public data class BeforeMemoryCompress(
-        val summaries: List<Summary>
-    ) : AgentHookEvent
+    /**
+     * 内存压缩前触发。
+     *
+     * 此刻尚未决定走哪条路径（摘要压缩 / 工具消息裁剪 / 整轮截断），故不携带载荷；
+     * 本次实际压缩掉了什么由 [AfterMemoryCompress] 交付。
+     * 压缩过程中上下文溢出会降级为裁剪，因此这次压缩可能以裁剪结束。
+     */
+    public data object BeforeMemoryCompress : AgentHookEvent
 
-    /** 内存压缩完成后触发，summaries 为压缩后的新摘要。 */
+    /**
+     * 内存压缩完成后触发（裁剪也是一种压缩，只是不产出摘要）。
+     *
+     * @param summary 本次新生成的摘要。为 null 表示因上下文溢出只做了裁剪
+     *   （压缩自身超限降级，或 LLM 调用超限后的直接裁剪）
+     * @param compressed 本次被压缩掉的条目（被摘要替代的原文、被裁掉的工具消息或整轮），
+     *   按原时间序；摘要列表自身的容量滑出不在此列
+     */
     public data class AfterMemoryCompress(
-        val summaries: List<Summary>
+        val summary: Summary?,
+        val compressed: List<MemoryEntry>,
     ) : AgentHookEvent
 
     /** 每次 LLM 调用前触发。 */

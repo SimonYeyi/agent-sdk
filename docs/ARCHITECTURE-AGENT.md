@@ -165,8 +165,8 @@ AgentEvent (sealed interface)
 ├── ToolCallEnd(callId, result)     — 工具调用结束
 ├── Final(result)                   — 最终结果
 ├── Failed(cause)                   — 执行失败
-├── MemoryCompressing(summaries)    — 内存压缩开始
-└── MemoryCompressed(summaries)     — 内存压缩完成
+├── MemoryCompressing                — 内存压缩开始
+└── MemoryCompressed(summary, compressed) — 内存压缩完成（裁剪也是一种压缩，此时 summary 为 null）
 ```
 
 ## 9. AgentBuilder DSL
@@ -233,8 +233,9 @@ public sealed class HookResult {
 
 ```kotlin
 AgentHookEvent (sealed interface)
-├── BeforeMemoryCompress(summaries)
-├── AfterMemoryCompress(summaries)
+├── BeforeMemoryCompress
+├── AfterMemoryCompress(summary, compressed)   // summary 为本次新生成的摘要，裁剪路径为 null；
+│                                              // compressed 为本次被压缩掉的条目
 ├── BeforeLlmCall(request)
 ├── AfterLlmResponse(response)
 ├── BeforeToolCall(toolCall)          // 返回非 null → 短路执行

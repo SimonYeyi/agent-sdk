@@ -6,6 +6,7 @@ import io.github.yeyi.agent.AgentResult
 import io.github.yeyi.agent.llm.ChatRequest
 import io.github.yeyi.agent.llm.ChatResponse
 import io.github.yeyi.agent.llm.ToolCall
+import io.github.yeyi.agent.memory.MemoryEntry
 import io.github.yeyi.agent.memory.Summary
 import io.github.yeyi.agent.tool.ToolExecutionResult
 
@@ -17,9 +18,13 @@ import io.github.yeyi.agent.tool.ToolExecutionResult
  * 另写记录型实现，不要往这里加状态。
  */
 public object FakeAgentHook : AgentHook {
-    override suspend fun beforeMemoryCompress(context: AgentContext, summaries: List<Summary>) = Unit
+    override suspend fun beforeMemoryCompress(context: AgentContext) = Unit
 
-    override suspend fun afterMemoryCompress(context: AgentContext, summaries: List<Summary>) = Unit
+    override suspend fun afterMemoryCompress(
+        context: AgentContext,
+        summary: Summary?,
+        compressed: List<MemoryEntry>,
+    ) = Unit
 
     override suspend fun beforeLlmCall(context: AgentContext, request: ChatRequest): ChatRequest = request
 

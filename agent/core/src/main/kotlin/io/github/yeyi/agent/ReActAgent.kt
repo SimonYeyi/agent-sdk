@@ -11,6 +11,7 @@ import io.github.yeyi.agent.llm.ToolCall
 import io.github.yeyi.agent.llm.Usage
 import io.github.yeyi.agent.log.log
 import io.github.yeyi.agent.memory.Memory
+import io.github.yeyi.agent.memory.MemoryEntry
 import io.github.yeyi.agent.memory.ReadOnlyMemory
 import io.github.yeyi.agent.memory.RepairedMemory
 import io.github.yeyi.agent.memory.RoundsBoundedMemory
@@ -493,7 +494,8 @@ public class ReActAgent internal constructor(
         } catch (e: Throwable) {
             if (e.isContextOverflow().not()) throw e
             log.warn("memory overflow, performing crop", e)
-            memory.crop(withHook = retryCount == 0)
+            // 每轮裁剪都上报：各轮丢的内容不同（先工具消息、后整轮），静默后续轮次会让 hook 以为只裁了一次
+            memory.crop(withHook = true)
             llmCallWithContextOverflowHandle(buildRequest(turn.iterations), turn, retryCount + 1)
         }
     }
@@ -543,14 +545,18 @@ public class ReActAgent internal constructor(
         private val emit: suspend (AgentEvent) -> Unit
     ) : AgentHook by hook {
 
-        override suspend fun beforeMemoryCompress(context: AgentContext, summaries: List<Summary>) {
-            hook.safeInvoke { beforeMemoryCompress(context, summaries) }
-            emit(AgentEvent.MemoryCompressing(summaries))
+        override suspend fun beforeMemoryCompress(context: AgentContext) {
+            hook.safeInvoke { beforeMemoryCompress(context) }
+            emit(AgentEvent.MemoryCompressing)
         }
 
-        override suspend fun afterMemoryCompress(context: AgentContext, summaries: List<Summary>) {
-            hook.safeInvoke { afterMemoryCompress(context, summaries) }
-            emit(AgentEvent.MemoryCompressed(summaries))
+        override suspend fun afterMemoryCompress(
+            context: AgentContext,
+            summary: Summary?,
+            compressed: List<MemoryEntry>,
+        ) {
+            hook.safeInvoke { afterMemoryCompress(context, summary, compressed) }
+            emit(AgentEvent.MemoryCompressed(summary, compressed))
         }
     }
 
