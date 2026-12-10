@@ -365,6 +365,8 @@ Subagent.run(task, context)
   │   ├─ llmProvider = 父 Agent 的 provider
   │   ├─ memory = Subagent.memory ?? InMemoryMemory()
   │   ├─ tools = Subagent.tools ?? 父 Agent 的 tools (过滤 MCP 工具)
+  │   ├─ hook = 父 Agent 的 hook（观测/审批覆盖子 agent 的 LLM 与工具调用）
+  │   ├─ id = "父 agentId/subagent/名字"（从父派生，日志与审批可回溯）
   │   └─ maxIterations = Subagent.maxIterations ?? 父 Agent 的配置
   │
   ├─ 合并 context 到 task
