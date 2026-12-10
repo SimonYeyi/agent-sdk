@@ -53,6 +53,8 @@ class BeastTest {
             subagentRegistry = null,
             toolsetRegistry = null,
             maxIterations = 1, maxMemoryRounds = 5,
+            hook = null,
+            sharedMemoryConfig = null,
         )
 
         val events = mutableListOf<AgentEvent>()
@@ -75,6 +77,8 @@ class BeastTest {
             toolsetRegistry = ToolsetRegistry(),
             maxIterations = 1,
             maxMemoryRounds = 5,
+            hook = null,
+            sharedMemoryConfig = null,
         )
 
         repeat(2) { ox.run(AgentQuery.text("do it")).collect { } }
@@ -88,9 +92,12 @@ class BeastTest {
         val horse = Horse(
             llmProvider = fake,
             persona = AgentPersona("specialist"),
+            toolRegistry = null,
             lazyToolRegistry = null,
             toolsetRegistry = null,
             maxIterations = 1, maxMemoryRounds = 5,
+            hook = null,
+            sharedMemoryConfig = null,
         )
 
         val events = mutableListOf<AgentEvent>()
@@ -121,6 +128,8 @@ class BeastTest {
             lazyToolRegistry = null,
             toolsetRegistry = null,
             maxIterations = 5, maxMemoryRounds = 5,
+            hook = null,
+            sharedMemoryConfig = null,
         )
 
         val events = mutableListOf<AgentEvent>()
@@ -142,6 +151,8 @@ class BeastTest {
             subagentRegistry = null,
             toolsetRegistry = null,
             maxIterations = 1, maxMemoryRounds = 5,
+            hook = null,
+            sharedMemoryConfig = null,
         )
 
         val events = mutableListOf<AgentEvent>()
@@ -169,6 +180,8 @@ class BeastTest {
             subagentRegistry = null,
             toolsetRegistry = null,
             maxIterations = 1, maxMemoryRounds = 5,
+            hook = null,
+            sharedMemoryConfig = null,
         )
 
         val events = mutableListOf<AgentEvent>()
@@ -191,6 +204,8 @@ class BeastTest {
             subagentRegistry = null,
             toolsetRegistry = null,
             maxIterations = 1, maxMemoryRounds = 5,
+            hook = null,
+            sharedMemoryConfig = null,
         )
 
         // runTest 的 cancellation 会在 collect 完成后注入, 这里只验证不抛非预期异常.

@@ -43,6 +43,8 @@ class PastureDagTest {
         val bb = BulletinBoard()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val assembler = BeastAssembler(
+            hook = null,
+            sharedMemory = null,
             llmProvider = FakeLlmProvider(nonStreamResponses = makeResponses(responseCount)),
             toolRegistry = null,
             lazyToolRegistry = null,
@@ -223,6 +225,8 @@ class PastureDagTest {
         val bb = BulletinBoard()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val assembler = BeastAssembler(
+            hook = null,
+            sharedMemory = null,
             llmProvider = slowLlm,
             toolRegistry = null,
             lazyToolRegistry = null,
@@ -284,6 +288,8 @@ class PastureDagTest {
         val bb = BulletinBoard()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val assembler = BeastAssembler(
+            hook = null,
+            sharedMemory = null,
             llmProvider = slowLlm,
             toolRegistry = null,
             lazyToolRegistry = null,

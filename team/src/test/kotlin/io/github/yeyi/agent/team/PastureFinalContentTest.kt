@@ -66,6 +66,8 @@ class PastureFinalContentTest {
         val fake = FakeLlmProvider(nonStreamResponses = llmResponses())
         val lazyToolReg = LazyToolRegistry().apply { register(LazyTool(CardTool)) }
         val assembler = BeastAssembler(
+            hook = null,
+            sharedMemory = null,
             llmProvider = fake,
             toolRegistry = null,
             lazyToolRegistry = lazyToolReg,
@@ -150,6 +152,8 @@ class PastureFinalContentTest {
             register(LazyTool(CardTool))
         }
         val assembler = BeastAssembler(
+            hook = null,
+            sharedMemory = null,
             llmProvider = fake,
             toolRegistry = null,
             lazyToolRegistry = lazyToolReg,
@@ -191,6 +195,8 @@ class PastureFinalContentTest {
             )
         )
         val assembler = BeastAssembler(
+            hook = null,
+            sharedMemory = null,
             llmProvider = fake,
             toolRegistry = null,
             lazyToolRegistry = LazyToolRegistry(),

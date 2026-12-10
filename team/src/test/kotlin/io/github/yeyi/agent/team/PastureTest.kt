@@ -94,6 +94,8 @@ class PastureTest {
         val bb = BulletinBoard()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val assembler = BeastAssembler(
+            hook = null,
+            sharedMemory = null,
             llmProvider = FakeLlmProvider(nonStreamResponses = llmResponses),
             toolRegistry = null,
             lazyToolRegistry = lazyToolReg,
@@ -237,6 +239,8 @@ class PastureCanceledTerminalTest {
     private fun setup(bb: BulletinBoard): CoroutineScope {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val assembler = BeastAssembler(
+            hook = null,
+            sharedMemory = null,
             llmProvider = CancelingLlm(),
             toolRegistry = null,
             lazyToolRegistry = null,
@@ -291,6 +295,8 @@ class PastureCancellationTest {
         val bb = BulletinBoard()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val assembler = BeastAssembler(
+            hook = null,
+            sharedMemory = null,
             llmProvider = FakeLlmProvider(nonStreamResponses = listOf(PASTURE_FINAL)),
             toolRegistry = null,
             lazyToolRegistry = null,
@@ -354,6 +360,8 @@ class PastureCancellationTest {
                 }
         }
         val assembler = BeastAssembler(
+            hook = null,
+            sharedMemory = null,
             llmProvider = slowLlm,
             toolRegistry = null,
             lazyToolRegistry = null,
