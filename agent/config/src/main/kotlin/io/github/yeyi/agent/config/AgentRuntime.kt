@@ -256,10 +256,11 @@ public class AgentRuntime(
      * 也能塞入名单外实例，此不变式即被破坏。
      *
      * **LLM 单槽契约**：[llmProviders] 同样传全新表，但 scope 侧是单实例槽而非私有表，
-     * 不做增删——按各 scope 定义 Ref 名查新表：命中即写入槽，不做身份比较（赋同一实例是
-     * 无害 no-op；下一轮请求经 [AgentScope.llmProvider] 返回的转发对象生效）；查无该名字
-     * 保持旧实例不摘槽——LLM 是运行必需组件，全局移除不跟随，agent 继续用旧实例；
-     * Defined（内联独享）不跟随全局表。
+     * 不做增删——按各 scope 定义查新表：`Ref` 按名命中、定义未指定 provider（null）
+     * 则取新表默认（[LlmProviderRegistry.getDefault]，注册顺序第一个）；命中即写入槽，
+     * 不做身份比较（赋同一实例是无害 no-op；下一轮请求经 [AgentScope.llmProvider] 返回的
+     * 转发对象生效）；查无该名字/默认时保持旧实例不摘槽——LLM 是运行必需组件，全局移除
+     * 不跟随，agent 继续用旧实例；`Defined`（内联独享）不跟随全局表。
      * LLM 无连接资源，旧表无需退役回收。
      *
      * **[hooks] 表**：与其它表同构——resolve 时复制私有副本，换表后按 name 做引用级
@@ -365,16 +366,22 @@ public class AgentRuntime(
         }
 
         // LLM 单槽通道：scope 侧是单实例槽（AgentScope.llmProvider）而非私有表，不走
-        // 表 diff——替换 runtime 表后按各 scope 定义 Ref 名查新表，命中即写入槽（不做
+        // 表 diff——替换 runtime 表后按各 scope 定义查新表，命中即写入槽（不做
         // 身份比较，赋同一实例是无害 no-op；下一轮请求经转发对象生效）；查无该名字时
         // 保持旧实例不摘槽——LLM 是运行必需组件，全局移除不跟随，agent 继续用旧实例；
         // Defined（内联独享）不跟随全局表。
+        // 定义未指定 provider（null）时跟随新表的默认（注册顺序第一个），与 resolve 侧的
+        // 缺省语义一致——否则 update 后默认槽停在旧实例，新旧 agent 会用上不同模型。
         llmProviders?.let { newTable ->
             llmProviderRegistry = newTable
             snapshot.forEach { scope ->
-                val ref = scope.definition.provider as? AgentDefinition.LlmProvider.Ref
-                    ?: return@forEach
-                scope.llmProvider = newTable.getOrNull(ref.name) ?: return@forEach
+                val newLlmProvider = when (val definition = scope.definition.provider) {
+                    is AgentDefinition.LlmProvider.Ref -> newTable.getOrNull(definition.name)
+                    null -> newTable.getDefault()
+                    // Defined 是内联独享实例，不参与全局表
+                    is AgentDefinition.LlmProvider.Defined -> null
+                }
+                scope.llmProvider = newLlmProvider ?: return@forEach
             }
         }
 

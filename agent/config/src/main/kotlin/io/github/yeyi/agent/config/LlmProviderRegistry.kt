@@ -39,6 +39,18 @@ public class LlmProviderRegistry {
     public fun get(name: String): LlmProvider =
         getOrNull(name) ?: throw NoSuchElementException("LlmProvider with name '$name' not found")
 
+    /**
+     * 取默认 provider —— 注册顺序的第一个（[copy] 保序）。
+     *
+     * 默认是**顺序契约**而非名字契约：未指定 provider 的 [AgentDefinition] 在 resolve 时
+     * 回退到这里，因此注册顺序即优先级，谁先注册谁当默认。
+     * [unregister] 摘掉当前默认会让默认顺延到下一个（或变回 null）。
+     *
+     * 空表返回 null，由调用方决定如何失败：LLM 是运行必需组件，resolve 侧对「无默认」
+     *  fail-fast，而不是在注册表里抛。
+     */
+    public fun getDefault(): LlmProvider? = providers.values.firstOrNull()
+
     /** 返回已注册的所有 [LlmProvider]（注册顺序快照）。 */
     public fun all(): List<LlmProvider> = providers.values.toList()
 

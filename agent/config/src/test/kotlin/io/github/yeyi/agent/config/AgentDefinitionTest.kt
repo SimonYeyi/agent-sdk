@@ -1,10 +1,11 @@
 package io.github.yeyi.agent.config
 
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AgentDefinitionTest {
@@ -366,6 +367,18 @@ class AgentDefinitionTest {
         val decoded = json.decodeFromString<AgentDefinition>(jsonStr)
         assertEquals(AgentDefinition.LlmProvider.Ref("my-gpt"), decoded.provider)
         assertEquals(listOf("getWeather"), decoded.tools)
+    }
+
+    @Test
+    fun `provider defaults to null and round trips when omitted`() {
+        val definition = AgentDefinition(name = "defaultAgent")
+        assertNull(definition.provider)
+
+        val jsonStr = json.encodeToString(definition)
+        assertFalse(jsonStr.contains("\"provider\""), "缺省 provider 不写入 JSON")
+
+        // 省略字段反序列化回来仍是 null（缺省 = runtime 全局表的默认）
+        assertNull(json.decodeFromString<AgentDefinition>(jsonStr).provider)
     }
 
     @Test
