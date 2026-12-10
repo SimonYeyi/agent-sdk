@@ -146,10 +146,13 @@ internal object AgentResolver {
 
     /**
      * 解析 LLM provider：引用形态（[AgentDefinition.LlmProvider.Ref]）从 runtime 全局注册表按名
-     * 关联实例（按引用共享）；完整形态（[AgentDefinition.LlmProvider.Defined]）直接构造运行时实例。
+     * 关联实例（按引用共享）；完整形态（[AgentDefinition.LlmProvider.Defined]）直接构造运行时实例；
+     * 缺省（provider 为 null）取全局表的默认——注册顺序第一个（[LlmProviderRegistry.getDefault]），
+     * 这是契约本身，不告警。
      *
-     * LLM 是单实例（scope 持有单个 provider），引用未命中即 fail-fast —— 与 MCP 的「名单先声明、
-     * 全局后注册，未命中只告警」不同：agent 必须有 LLM 才能运行，无法留空待补。
+     * LLM 是单实例（scope 持有单个 provider），引用未命中、或缺省时全局表为空即 fail-fast ——
+     * 与 MCP 的「名单先声明、全局后注册，未命中只告警」不同：agent 必须有 LLM 才能运行，
+     * 无法留空待补。
      */
     private fun resolveProvider(runtime: AgentRuntime, definition: AgentDefinition): LlmProvider {
         return when (val provider = definition.provider) {
@@ -158,6 +161,11 @@ internal object AgentResolver {
                     ?: throw NoSuchElementException("Runtime LlmProvider not found: ${provider.name}")
 
             is AgentDefinition.LlmProvider.Defined -> provider.toLlmProvider()
+
+            null -> runtime.llmProviderRegistry?.getDefault()
+                ?: throw NoSuchElementException(
+                    "Definition '${definition.name}' omits provider and runtime has no LlmProvider to default to"
+                )
         }
     }
 

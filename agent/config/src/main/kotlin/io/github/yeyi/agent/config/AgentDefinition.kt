@@ -39,8 +39,12 @@ public data class AgentDefinition(
      * - [LlmProvider.Ref]：引用形态，只含名字，从 [AgentRuntime.llmProviderRegistry]
      *   关联同名全局实例（按引用共享）；
      * - [LlmProvider.Defined]：完整形态，内联厂商配置，本 agent 独享实例。
+     *
+     * null（缺省）表示使用 runtime 全局表的默认——注册顺序第一个
+     * （[LlmProviderRegistry.getDefault]）。缺省不是「无 LLM」：全局表为空时 resolve
+     * 仍 fail-fast。要指定默认是谁，就把该实例最先注册进全局表。
      */
-    val provider: LlmProvider,
+    val provider: LlmProvider? = null,
     val maxIterations: Int = 20,
     val maxMemoryRounds: Int = 20,
     /**

@@ -467,6 +467,51 @@ class AgentResolverTest {
     }
 
     @Test
+    fun `resolve falls back to the runtime default provider when the definition omits it`() = runTest {
+        val first = MarkerLlm("first", "first")
+        val second = MarkerLlm("second", "second")
+        val runtime = AgentRuntime(
+            llmProviderRegistry = LlmProviderRegistry().apply {
+                register(first)
+                register(second)
+            }
+        )
+
+        val scope = runtime.resolveWithoutAdd(createTestDefinition().copy(provider = null))
+
+        assertEquals("first", scope.llmProvider.name)
+        assertEquals("first", scope.llmProvider.chat(ChatRequest(messages = listOf())).message.content)
+    }
+
+    @Test
+    fun `resolve fails fast when the definition omits provider and runtime has none`() = runTest {
+        // 无全局表
+        assertFailsWith<NoSuchElementException> {
+            AgentRuntime().resolveWithoutAdd(createTestDefinition().copy(provider = null))
+        }
+        // 有表但为空：同样无默认可用
+        assertFailsWith<NoSuchElementException> {
+            AgentRuntime(llmProviderRegistry = LlmProviderRegistry())
+                .resolveWithoutAdd(createTestDefinition().copy(provider = null))
+        }
+    }
+
+    @Test
+    fun `update rewrites the default slot for a definition without provider`() = runTest {
+        val oldLlm = MarkerLlm("default", "old")
+        val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply { register(oldLlm) })
+        val scope = runtime.resolveWithoutAdd(createTestDefinition().copy(provider = null))
+        assertEquals("old", scope.llmProvider.chat(ChatRequest(messages = listOf())).message.content)
+
+        val newLlm = MarkerLlm("default", "new")
+        runtime.update(llmProviders = LlmProviderRegistry().apply { register(newLlm) })
+        runtime.add(scope)
+
+        // 缺省 provider 的 scope 跟随新表默认，否则新旧 agent 会用上不同模型
+        assertEquals("new", scope.llmProvider.chat(ChatRequest(messages = listOf())).message.content)
+    }
+
+    @Test
     fun `resolve with specific tools filters correctly`() = runTest {
         val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
             register(createTool("weather"))

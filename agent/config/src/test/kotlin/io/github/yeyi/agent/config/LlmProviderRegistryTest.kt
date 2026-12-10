@@ -100,6 +100,39 @@ class LlmProviderRegistryTest {
     }
 
     @Test
+    fun `getDefault returns the first registered provider`() {
+        val registry = LlmProviderRegistry()
+        val a = StubProvider("a")
+        val b = StubProvider("b")
+
+        registry.register(a)
+        registry.register(b)
+
+        assertSame(a, registry.getDefault())
+    }
+
+    @Test
+    fun `getDefault returns null for an empty registry`() {
+        assertNull(LlmProviderRegistry().getDefault())
+    }
+
+    @Test
+    fun `getDefault follows registration order across copy and unregister`() {
+        val registry = LlmProviderRegistry()
+        val a = StubProvider("a")
+        val b = StubProvider("b")
+        registry.register(a)
+        registry.register(b)
+
+        // copy 保序：默认仍是原来第一个
+        assertSame(a, registry.copy().getDefault())
+
+        // 摘掉当前默认，默认顺延到下一个
+        registry.unregister("a")
+        assertSame(b, registry.getDefault())
+    }
+
+    @Test
     fun `copy shares instances but keeps independent containers`() {
         val registry = LlmProviderRegistry()
         val provider = StubProvider("gpt")
