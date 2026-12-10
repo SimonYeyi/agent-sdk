@@ -32,9 +32,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.nio.file.Path
 
 class BossViewModel(
-    private val sessionManager: SessionManager
+    private val sessionManager: SessionManager,
+    /** 跨会话共享记忆目录：固定 app 私有路径，不随 session 切换。 */
+    private val sharedMemoryDir: Path,
 ) : ViewModel() {
 
     private companion object {
@@ -100,7 +103,7 @@ class BossViewModel(
             }
             restoreConversation(session)
             // 配置驱动 spawn：session.memory 作为 Boss 记忆，文本聊天与语音共享同一实例。
-            val agent = CockpitAgent.create(session.uniqueKey, session.memory)
+            val agent = CockpitAgent.create(session.uniqueKey, session.memory, sharedMemoryDir)
             _boss.value = agent
             wireCollectors(agent)
         }
@@ -236,7 +239,7 @@ class BossViewModel(
                     ACCOUNT_ID, SESSION_NAME, AgentReference(CockpitAgent.NAME), SESSION_ID
                 )
             }
-            val agent = CockpitAgent.create(newSession.uniqueKey, newSession.memory)
+            val agent = CockpitAgent.create(newSession.uniqueKey, newSession.memory, sharedMemoryDir)
             _boss.value = agent
             wireCollectors(agent)
         }
@@ -411,10 +414,13 @@ class BossViewModel(
         _boss.value?.shutdown()
     }
 
-    class Factory(private val sessionManager: SessionManager) : ViewModelProvider.Factory {
+    class Factory(
+        private val sessionManager: SessionManager,
+        private val sharedMemoryDir: Path,
+    ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return BossViewModel(sessionManager) as T
+            return BossViewModel(sessionManager, sharedMemoryDir) as T
         }
     }
 }

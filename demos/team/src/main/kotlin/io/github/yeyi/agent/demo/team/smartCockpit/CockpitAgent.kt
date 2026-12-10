@@ -6,6 +6,7 @@ import io.github.yeyi.agent.config.AgentRuntime
 import io.github.yeyi.agent.demo.team.BuildConfig
 import io.github.yeyi.agent.genui.tool.GenUiTool
 import io.github.yeyi.agent.memory.Memory
+import io.github.yeyi.agent.memory.shared.SharedMemoryConfig
 import io.github.yeyi.agent.skill.SkillRegistry
 import io.github.yeyi.agent.subagent.SubagentRegistry
 import io.github.yeyi.agent.team.BossAgent
@@ -14,13 +15,14 @@ import io.github.yeyi.agent.tool.ToolRegistry
 import io.github.yeyi.agent.tool.lazy_loading.LazyTool
 import io.github.yeyi.agent.tool.lazy_loading.LazyToolRegistry
 import io.github.yeyi.agent.toolset.ToolsetRegistry
+import java.nio.file.Path
 
 /**
  * Smart Cockpit BossAgent — 配置驱动 spawn 模型。
  *
  * 配置与运行时分离：
  * - [definition] 声明完整 [AgentDefinition]（persona / provider / 能力名称列表），注册进 [AgentRegistry]
- * - [runtime] 组装运行时上下文 [AgentRuntime]：注册表全集（记忆由 spawn 参数单独传入，来自 session 持久化）
+ * - [runtime] 组装运行时上下文 [AgentRuntime]：注册表全集 + 共享记忆目录（会话记忆由 spawn 参数单独传入，来自 session 持久化）
  * - [create] 通过 [spawnBoss] 构建 [BossAgent]，供文本聊天与全双工语音共享同一实例
  */
 object CockpitAgent {
@@ -48,8 +50,10 @@ object CockpitAgent {
         subagents = listOf("media_expert", "navigation_expert"),
     )
 
-    /** 运行时上下文：注册表全集。记忆由 spawn 参数单独传入。 */
-    private fun runtime(): AgentRuntime = AgentRuntime(
+    /**
+     * 运行时上下文：注册表全集。会话记忆由 spawn 参数单独传入；共享记忆落 app 私有固定目录。
+     */
+    private fun runtime(sharedMemoryDir: Path): AgentRuntime = AgentRuntime(
         // 产卡工具随 agent 构造：卡片内嵌工具结果 metadata，随事件流实时送达渲染、
         // 随记忆链路持久化恢复，无运行期路由。
         toolRegistry = ToolRegistry().apply {
@@ -76,6 +80,9 @@ object CockpitAgent {
             register(CockpitSubagents.MediaExpertSubagent())
             register(CockpitSubagents.NavigationExpertSubagent())
         },
+        // 固定目录（不按 session 分）：同一目录在进程内落到同一个 loader，boss 与它派出的
+        // worker 读写同一份跨会话记忆。
+        sharedMemory = SharedMemoryConfig(sharedMemoryDir),
     )
 
     /**
@@ -83,12 +90,13 @@ object CockpitAgent {
      *
      * @param agentId agent 身份标识，通常取 session.uniqueKey
      * @param memory 会话记忆（持久化 Memory 时重启可续聊）
+     * @param sharedMemoryDir 跨会话共享记忆目录（app 私有目录下的固定路径，所有会话共用）
      */
-    fun create(agentId: String, memory: Memory): BossAgent {
+    fun create(agentId: String, memory: Memory, sharedMemoryDir: Path): BossAgent {
         val definition = requireNotNull(registry.getOrNull(NAME)) {
             "CockpitAgent definition not registered"
         }
-        return definition.spawnBoss(agentId, memory, runtime())
+        return definition.spawnBoss(agentId, memory, runtime(sharedMemoryDir))
     }
 
     private fun providerFromBuildConfig(): AgentDefinition.LlmProvider {

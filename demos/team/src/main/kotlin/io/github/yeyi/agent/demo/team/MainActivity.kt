@@ -29,9 +29,12 @@ class MainActivity : ComponentActivity() {
                     val context = LocalContext.current
                     // 会话持久化根目录：filesDir/agent/sessions/{accountId}/{sessionId}/
                     val sessionManager = remember { SessionManager(context.filesDir) }
+                    // 跨会话共享记忆目录：app 私有固定路径（不按 session 分），所有会话与
+                    // boss 派出的 worker 共用同一份
+                    val sharedMemoryDir = remember { context.filesDir.resolve("shared-memory").toPath() }
 
                     val viewModel: BossViewModel = viewModel(
-                        factory = BossViewModel.Factory(sessionManager)
+                        factory = BossViewModel.Factory(sessionManager, sharedMemoryDir)
                     )
 
                     val taskGroups by viewModel.taskGroups.collectAsState()
