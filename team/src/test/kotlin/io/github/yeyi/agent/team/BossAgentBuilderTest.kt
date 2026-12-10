@@ -36,6 +36,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import java.nio.file.Files
+import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -43,12 +44,14 @@ class BossAgentBuilderTest {
 
     private class RecordingHook : AgentHook {
         var llmCalls: Int = 0
+        val observedAgentIds: MutableSet<String> = mutableSetOf()
         val toolNames: MutableSet<String> = mutableSetOf()
 
         override suspend fun beforeMemoryCompress(context: AgentContext, summaries: List<Summary>) = Unit
         override suspend fun afterMemoryCompress(context: AgentContext, summaries: List<Summary>) = Unit
         override suspend fun beforeLlmCall(context: AgentContext, request: ChatRequest): ChatRequest {
             llmCalls++
+            observedAgentIds += context.agentId
             toolNames += request.tools.map { it.name }
             return request
         }
@@ -63,6 +66,14 @@ class BossAgentBuilderTest {
         ): ToolExecutionResult = result
         override suspend fun onRunCompleted(context: AgentContext, result: AgentResult) = Unit
         override suspend fun onRunFailed(context: AgentContext, cause: Throwable) = Unit
+    }
+
+    private val echoTool = object : Tool {
+        override val name: String = "echo"
+        override val description: String = "echo"
+        override val parametersSchema: ToolParameters = ToolParameters.Empty
+        override suspend fun execute(arguments: JsonElement, context: ToolExecutionContext): ToolExecutionResult =
+            ToolExecutionResult.success("echoed")
     }
 
     @Test
@@ -109,6 +120,90 @@ class BossAgentBuilderTest {
         boss.run(AgentQuery.text("hello")).toList()
 
         assertEquals(1, recordingHook.llmCalls)
+        boss.shutdown()
+    }
+
+    @Test
+    fun `boss id is generated when not set`() = runTest {
+        val hook = RecordingHook()
+        val boss = bossAgent {
+            llmProvider(
+                FakeLlmProvider(
+                    nonStreamResponses = listOf(
+                        ChatResponse(
+                            message = ChatMessage.Assistant(content = "test"),
+                            finishReason = FinishReason.Stop,
+                        )
+                    )
+                )
+            )
+            memory(InMemoryMemory(), 20)
+            hook(hook)
+            maxIterations(1)
+        }
+
+        boss.run(AgentQuery.text("hello")).toList()
+
+        // worker 的 agentId 从 boss id 派生，它必须恒有值：没显式设置也要生一个 UUID
+        val bossId = hook.observedAgentIds.single()
+        assertEquals(bossId, UUID.fromString(bossId).toString())
+        boss.shutdown()
+    }
+
+    @Test
+    fun `worker agent ids are derived from the boss id`() = runBlocking {
+        val provider = FakeLlmProvider(
+            nonStreamResponses = listOf(
+                ChatResponse(
+                    message = ChatMessage.Assistant(
+                        content = "",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "c1",
+                                name = "publish_task",
+                                arguments = buildJsonObject {
+                                    put("query", "run echo")
+                                    putJsonArray("tasks") {
+                                        add(buildJsonObject {
+                                            put("ref", "t1")
+                                            put("selection", buildJsonObject {
+                                                put("type", "tool")
+                                                put("name", "echo")
+                                            })
+                                            put("task", "say hello")
+                                        })
+                                    }
+                                },
+                            )
+                        ),
+                    ),
+                    finishReason = FinishReason.ToolCalls,
+                ),
+                ChatResponse(message = ChatMessage.Assistant(content = "已派发"), finishReason = FinishReason.Stop),
+                ChatResponse(message = ChatMessage.Assistant(content = "worker done"), finishReason = FinishReason.Stop),
+                ChatResponse(message = ChatMessage.Assistant(content = "ok"), finishReason = FinishReason.Stop),
+            )
+        )
+        val hook = RecordingHook()
+        val boss = bossAgent {
+            id("boss-x")
+            llmProvider(provider)
+            memory(InMemoryMemory(), 20)
+            lazyTools(LazyToolRegistry().apply { register(LazyTool(echoTool)) })
+            hook(hook)
+            maxIterations(5)
+        }
+
+        // tasksState 不回放（replay = 0）：先以 UNDISPATCHED 建订阅，再跑用户轮
+        val workerTerminated = async(start = CoroutineStart.UNDISPATCHED) {
+            withTimeout(10_000) { boss.tasksState.first { it.terminated } }
+        }
+        boss.run(AgentQuery.text("帮我跑 echo")).toList()
+        val taskId = workerTerminated.await().tasks.single().taskId
+
+        // 同一个 bossId 既给 boss 也给每个 worker：worker 的 agentId 由 bossId 与 taskId 派生，
+        // 而不是另一个独立 UUID（否则日志对不回会话与任务）
+        assertEquals(setOf("boss-x", "boss-x/worker/$taskId"), hook.observedAgentIds)
         boss.shutdown()
     }
 
@@ -197,13 +292,6 @@ class BossAgentBuilderTest {
 
     @Test
     fun `boss shared memory config reaches dispatched workers`() = runBlocking {
-        val echoTool = object : Tool {
-            override val name: String = "echo"
-            override val description: String = "echo"
-            override val parametersSchema: ToolParameters = ToolParameters.Empty
-            override suspend fun execute(arguments: JsonElement, context: ToolExecutionContext): ToolExecutionResult =
-                ToolExecutionResult.success("echoed")
-        }
         val provider = FakeLlmProvider(
             nonStreamResponses = listOf(
                 ChatResponse(

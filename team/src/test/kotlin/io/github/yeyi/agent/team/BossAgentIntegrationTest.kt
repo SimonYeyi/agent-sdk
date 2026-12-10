@@ -91,6 +91,7 @@ class BossAgentIntegrationTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
         val assembler = BeastAssembler(
+            bossId = "test-boss",
             hook = null,
             sharedMemory = null,
             llmProvider = FakeLlmProvider(nonStreamResponses = listOf(BEAST_FINAL)),
@@ -160,6 +161,7 @@ class BossAgentIntegrationTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
         val assembler = BeastAssembler(
+            bossId = "test-boss",
             hook = null,
             sharedMemory = null,
             llmProvider = FakeLlmProvider(nonStreamResponses = listOf(BEAST_FINAL, BEAST_FINAL)),

@@ -14,6 +14,8 @@ import io.github.yeyi.agent.tool.lazy_loading.copy
 import io.github.yeyi.agent.toolset.ToolsetRegistry
 
 internal class BeastAssembler(
+    /** boss 的 agentId；worker 的 id 由它派生，见 [assemble]。 */
+    private val bossId: String,
     private val llmProvider: LlmProvider,
     private val maxMemoryRounds: Int,
     private val maxIterations: Int,
@@ -27,11 +29,14 @@ internal class BeastAssembler(
     private val sharedMemory: SharedMemoryConfig?,
 ) {
 
-    suspend fun assemble(selection: Selection): Beast {
+    suspend fun assemble(selection: Selection, taskId: String): Beast {
+        // 身份从 boss 派生：每次派发一个独立 worker，hook / 审批日志里的 agentId
+        // 既能回溯到哪个 boss 会话，也能对上具体任务，而不是一次性 UUID。
+        val agentId = "$bossId/worker/$taskId"
         return try {
-            assembleHorse(selection)
+            assembleHorse(selection, agentId)
         } catch (_: SelectionUnavailable) {
-            buildOx()
+            buildOx(agentId)
         }
     }
 
@@ -43,7 +48,7 @@ internal class BeastAssembler(
      */
     private class SelectionUnavailable(message: String) : IllegalStateException(message)
 
-    private suspend fun assembleHorse(selection: Selection): Horse {
+    private suspend fun assembleHorse(selection: Selection, agentId: String): Horse {
         var role: String? = null
         var instructions: String? = null
         var tools: List<Tool>? = null
@@ -98,6 +103,7 @@ internal class BeastAssembler(
         }
 
         return Horse(
+            agentId = agentId,
             persona = persona,
             llmProvider = llmProvider,
             maxMemoryRounds = maxMemoryRounds,
@@ -110,7 +116,8 @@ internal class BeastAssembler(
         )
     }
 
-    private fun buildOx(): Ox = Ox(
+    private fun buildOx(agentId: String): Ox = Ox(
+        agentId = agentId,
         persona = basePersona(),
         llmProvider = llmProvider,
         maxMemoryRounds = maxMemoryRounds,

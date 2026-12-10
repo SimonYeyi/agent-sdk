@@ -45,6 +45,7 @@ class BeastTest {
     fun `Ox run emits Final when LLM returns Final response`() = runTest {
         val fake = FakeLlmProvider(nonStreamResponses = listOf(FINAL_RESPONSE))
         val ox = Ox(
+            agentId = "boss/worker/test",
             llmProvider = fake,
             persona = AgentPersona("test"),
             toolRegistry = null,
@@ -68,6 +69,7 @@ class BeastTest {
         val fake = FakeLlmProvider(nonStreamResponses = List(2) { FINAL_RESPONSE })
         val lazyToolReg = LazyToolRegistry().apply { register(LazyTool(EchoTool)) }
         val ox = Ox(
+            agentId = "boss/worker/test",
             llmProvider = fake,
             persona = AgentPersona("test"),
             toolRegistry = null,
@@ -90,6 +92,7 @@ class BeastTest {
     fun `Horse run emits Final when LLM returns Final response`() = runTest {
         val fake = FakeLlmProvider(nonStreamResponses = listOf(FINAL_RESPONSE))
         val horse = Horse(
+            agentId = "boss/worker/test",
             llmProvider = fake,
             persona = AgentPersona("specialist"),
             toolRegistry = null,
@@ -122,6 +125,7 @@ class BeastTest {
         val fake = FakeLlmProvider(nonStreamResponses = listOf(toolCallResponse, finalResponse))
         val toolReg = ToolRegistry().apply { register(EchoTool) }
         val horse = Horse(
+            agentId = "boss/worker/test",
             llmProvider = fake,
             persona = AgentPersona("specialist"),
             toolRegistry = toolReg,
@@ -143,6 +147,7 @@ class BeastTest {
     fun `Ox run with no registries still works (Empty registries)`() = runTest {
         val fake = FakeLlmProvider(nonStreamResponses = listOf(FINAL_RESPONSE))
         val ox = Ox(
+            agentId = "boss/worker/test",
             llmProvider = fake,
             persona = AgentPersona(""),
             toolRegistry = null,
@@ -172,6 +177,7 @@ class BeastTest {
             }
         }
         val ox = Ox(
+            agentId = "boss/worker/test",
             llmProvider = failingFake,
             persona = AgentPersona(""),
             toolRegistry = null,
@@ -196,6 +202,7 @@ class BeastTest {
     fun `Ox run cancels cleanly when scope cancels`() = runTest {
         val blockingFake = FakeLlmProvider(nonStreamResponses = listOf(FINAL_RESPONSE))
         val ox = Ox(
+            agentId = "boss/worker/test",
             llmProvider = blockingFake,
             persona = AgentPersona(""),
             toolRegistry = null,

@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
+import java.util.UUID
 
 public class BossAgentBuilder internal constructor() {
     private var id0: String? = null
@@ -54,7 +55,11 @@ public class BossAgentBuilder internal constructor() {
     """.trimIndent()
 
     /**
-     * 注入 agent 身份标识
+     * 注入 agent 身份标识。
+     *
+     * 不设置时 [build] 生成一个 UUID——它是 parent id：worker 的 agentId 由它派生
+     * （`<bossId>/worker/<taskId>`），因此即使不显式设置，worker 的事件也能回溯到
+     * 本次 boss 实例。
      */
     public fun id(value: String) {
         id0 = value
@@ -180,8 +185,13 @@ public class BossAgentBuilder internal constructor() {
         val bulletinBoard = BulletinBoard()
         val bossScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+        // worker 的 id 从这里派生，所以它必须始终有值：没显式设置也要生一个，
+        // 否则 worker 的 agentId 会退化成「null/worker/<taskId>」。
+        val bossId = id0 ?: UUID.randomUUID().toString()
+
         // Beast 直接使用调用方的共享池：boss 的编排工具在本地层，从不写入这里。
         val assembler = BeastAssembler(
+            bossId = bossId,
             llmProvider = llm,
             maxMemoryRounds = maxMemoryRounds0,
             maxIterations = maxIterations0,
@@ -199,7 +209,7 @@ public class BossAgentBuilder internal constructor() {
             assembler = assembler,
             scope = bossScope,
         )
-        val boss = buildBoss(mem, llm, bulletinBoard, bossScope, onShutdown0)
+        val boss = buildBoss(bossId, mem, llm, bulletinBoard, bossScope, onShutdown0)
 
         // 短阻塞当前线程, 等订阅 collector 就位 (attach/observe 内部用 onSubscription +
         // CompletableDeferred 同步等到自己的 collector 注册, 几 ms 完成).
@@ -213,6 +223,7 @@ public class BossAgentBuilder internal constructor() {
     }
 
     private fun buildBoss(
+        bossId: String,
         memory: Memory,
         llmProvider: LlmProvider,
         bulletinBoard: BulletinBoard,
@@ -255,7 +266,7 @@ public class BossAgentBuilder internal constructor() {
         val cancelTask = CancelTaskTool(bulletinBoard)
 
         val innerAgent = agent {
-            id0?.let { id(it) }
+            id(bossId)
             persona(persona)
             llmProvider(llmProvider)
             memory(memory, maxMemoryRounds0)

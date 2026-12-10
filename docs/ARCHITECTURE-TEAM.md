@@ -301,7 +301,7 @@ internal class Ox internal constructor(...) : Beast {
 ### 6.3 Beast 装配 (BeastAssembler)
 
 ```
-BeastAssembler.assemble(selection)
+BeastAssembler.assemble(selection, taskId)
   │
   ├─ Selection.Tool        → Horse (单工具)
   ├─ Selection.Toolset     → Horse (工具集内所有工具)
@@ -310,10 +310,12 @@ BeastAssembler.assemble(selection)
   ├─ Selection.Subagent    → Horse (Subagent.tools)
   │                           └─ 要求 subagent.tools != null
   │
-  └─ 以上都 catch IllegalStateException → Ox (完整 Agent)
+  └─ 能力未找到抛 SelectionUnavailable → catch 后降级为 Ox (完整 Agent)
 ```
 
-**Horse → Ox 降级**：`assemble()` 通过 `try { assembleHorse(selection) } catch (_: IllegalStateException) { buildOx() }` 实现降级。当 Horse 装配因工具未找到、Selecion 非法等抛出 `IllegalStateException` 时，自动降级为 Ox（完整 Agent 副本）。这意味着即使某个 Selection 配置有误，Boss 的任务仍能执行，只是代价更高。
+**Horse → Ox 降级**：`assemble()` 通过 `try { assembleHorse(selection, agentId) } catch (_: SelectionUnavailable) { buildOx(agentId) }` 实现降级。当 Horse 装配因工具未找到、Selecion 非法等抛出 `SelectionUnavailable` 时，自动降级为 Ox（完整 Agent 副本）。这意味着即使某个 Selection 配置有误，Boss 的任务仍能执行，只是代价更高。
+
+**worker 身份**：每个 worker 的 agentId 为 `<bossId>/worker/<taskId>`。`bossId` 由 `BossAgentBuilder` 保证恒有值（未显式 `id()` 时生成 UUID），因此 hook / 审批日志里的 agentId 既能回溯到 boss 会话，也能对上具体任务。
 
 **extractTools()**：通过正则匹配从 Skill 文本中提取工具名，自动绑定到 Horse。匹配规则为 `\b<name>\b` 全词匹配，防止"fetcher"命中"fetch"。工具来源按优先级：toolRegistry → toolsetRegistry → skillRegistry.allTools()。
 
