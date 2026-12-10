@@ -22,7 +22,7 @@ import kotlin.reflect.KClass
  */
 public interface Hook {
     /**
-     * Hook 唯一名称：在流水线内作为唯一键（重名注册抛 [HookDuplicateException]），同时用于日志。
+     * Hook 唯一名称：在流水线内作为唯一键（重名注册抛 [IllegalArgumentException]），同时用于日志。
      *
      * 默认实现取类简单名，因此要求实现类非匿名、且同一流水线内同类最多一个实例；需要多个
      * 同类实例（如两个不同 approver 的 ApprovalHook）或匿名实现时必须显式 override。

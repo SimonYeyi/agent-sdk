@@ -1,7 +1,6 @@
 package io.github.yeyi.agent.team
 
 import io.github.yeyi.agent.tool.Tool
-import io.github.yeyi.agent.tool.ToolDuplicateException
 import io.github.yeyi.agent.tool.ToolExecutionContext
 import io.github.yeyi.agent.tool.ToolExecutionResult
 import io.github.yeyi.agent.tool.ToolParameters
@@ -11,6 +10,7 @@ import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 private const val OK = "ok"
 
@@ -64,7 +64,9 @@ class BossToolRegistryTest {
         val view = BossToolRegistry(shared)
         view.register(testTool("dup"))
 
-        assertFailsWith<ToolDuplicateException> { view.all() }
+        val error = assertFailsWith<IllegalStateException> { view.all() }
+
+        assertTrue("Duplicate tool name: 'dup'" in error.message.orEmpty(), error.message)
     }
 
     @Test

@@ -149,10 +149,11 @@ class DefaultHookPipelineTest {
     fun `register rejects a different hook with the same name`() {
         val composite = DefaultHookPipeline(listOf(RecordingHook("dup")))
 
-        assertFailsWith<HookDuplicateException> {
+        val error = assertFailsWith<IllegalArgumentException> {
             composite.register(RecordingHook("dup"))
         }
 
+        assertTrue("already registered" in error.message.orEmpty(), error.message)
         assertEquals(listOf("dup"), composite.getHooks().map { it.name })
     }
 

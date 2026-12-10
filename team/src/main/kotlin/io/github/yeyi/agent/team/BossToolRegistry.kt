@@ -2,7 +2,6 @@ package io.github.yeyi.agent.team
 
 import io.github.yeyi.agent.AgentException
 import io.github.yeyi.agent.tool.Tool
-import io.github.yeyi.agent.tool.ToolDuplicateException
 import io.github.yeyi.agent.tool.ToolExecutionContext
 import io.github.yeyi.agent.tool.ToolExecutionResult
 import io.github.yeyi.agent.tool.ToolRegistry
@@ -15,7 +14,7 @@ import kotlinx.serialization.json.JsonElement
  * "完全可用"的普通工具池，可直接交给 worker 与其他 agent，不需要下游再做过滤或剔除。
  *
  * [all] 每次现算（本地层在前、共享池在后），之后向 [shared] 注册的工具在 boss 的
- * 下一轮请求即可见。两层同名不同实例只在 [all] 时抛 [ToolDuplicateException]；
+ * 下一轮请求即可见。两层同名不同实例只在 [all] 时抛 [IllegalStateException]；
  * [getOrNull] 与 [dispatch] 不做冲突校验，按本地优先取单个工具——运行时每轮先 [all]
  * 生成工具菜单，因此冲突总在派发前暴露。
  */
@@ -28,7 +27,7 @@ internal class BossToolRegistry(private val shared: ToolRegistry? = null) : Tool
     }
 
     override fun all(): List<Tool> {
-        // 借用默认表的 register 契约（同名不同实例抛 ToolDuplicateException、同一实例幂等、
+        // 借用默认表的 register 契约（同名不同实例抛 IllegalStateException、同一实例幂等、
         // 保持插入顺序），不必在这里重复实现合并规则。
         return ToolRegistry().apply {
             register(local.all() + (shared?.all() ?: emptyList()))

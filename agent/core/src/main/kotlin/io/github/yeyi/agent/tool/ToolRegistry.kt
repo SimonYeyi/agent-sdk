@@ -20,9 +20,9 @@ import kotlinx.serialization.json.JsonElement
 public interface ToolRegistry {
 
     /**
-     * Register a single [tool]. Throws [ToolDuplicateException] if a tool with the
-     * same name is already registered, since a duplicate would make LLM-dispatched
-     * tool calls ambiguous.
+     * Register a single [tool]. Throws [IllegalStateException] if a different instance with
+     * the same name is already registered, since a duplicate would make LLM-dispatched tool
+     * calls ambiguous. Registering the same instance again is a no-op.
      */
     public fun register(tool: Tool)
 
@@ -117,7 +117,11 @@ private class DefaultToolRegistry : ToolRegistry {
         synchronized(byName) {
             val existing = byName[tool.name]
             if (existing === tool) return
-            if (existing != null) throw ToolDuplicateException(tool.name, byName.keys.toList())
+            if (existing != null) {
+                throw IllegalStateException(
+                    "Duplicate tool name: '${tool.name}'. Existing: ${byName.keys.toList()}"
+                )
+            }
             byName[tool.name] = tool
         }
     }

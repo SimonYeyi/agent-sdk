@@ -17,7 +17,7 @@ public interface HookPipeline : AgentHook {
      * 注册一个 hook。
      *
      * [Hook.name] 在流水线内是唯一键：与已注册 hook 同名但不同实例时抛
-     * [HookDuplicateException]；同一实例重复注册是幂等的。config 层按 name 在新旧表之间
+     * [IllegalArgumentException]；同一实例重复注册是幂等的。config 层按 name 在新旧表之间
      * 做差异同步，依赖这一约束。
      */
     public fun register(hook: Hook)
@@ -37,11 +37,3 @@ public interface HookPipeline : AgentHook {
     /** 获取订阅指定事件类型的 hooks */
     public fun getHooks(eventClass: KClass<out HookEvent>): List<Hook>
 }
-
-/**
- * 向 [HookPipeline.register] 注册与已存在 hook 同名、但实例不同的 hook 时抛出。
- *
- * [Hook.name] 在流水线内是唯一键：config 层的表同步按 name 计算差异（新增/删除/替换），
- * 依赖这一约束。同一实例重复注册不会抛异常。
- */
-public class HookDuplicateException(message: String) : IllegalArgumentException(message)

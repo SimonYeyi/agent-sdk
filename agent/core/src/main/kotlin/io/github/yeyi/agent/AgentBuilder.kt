@@ -27,7 +27,7 @@ import java.util.UUID
  * ## Validation
  *
  * - [llmProvider] must be set before calling [build]; otherwise [IllegalArgumentException] is thrown.
- * - Registering two tools with the same name throws [io.github.yeyi.agent.tool.ToolDuplicateException]
+ * - Registering two different tools with the same name throws [IllegalStateException]
  *   at registration time (including when [tools] adopts an external registry whose contents
  *   conflict with builder-local tools).
  *
@@ -117,7 +117,7 @@ public class AgentBuilder {
      *
      * 因此构建后向该表增删工具，下一轮请求即可见。接管意味着写入会出现在传入实例上：
      * 若它被多个 agent 共享，需要隔离时由配置方传入 `ToolRegistry.copy()` 出的副本。
-     * 与已注册工具重名时立即抛 [io.github.yeyi.agent.tool.ToolDuplicateException]。
+     * 与已注册工具重名时立即抛 [IllegalStateException]。
      */
     public fun tools(registry: ToolRegistry) {
         registry.register(toolRegistry.all())
@@ -185,7 +185,7 @@ public class AgentBuilder {
      * per agent if their instructions must not mix. Plugins are installed on every `build()`, so a
      * plugin registering a fresh tool instance fails the second build with
      * [AgentPlugin.InstallException]. The cause is whatever the plugin hit — typically
-     * [io.github.yeyi.agent.tool.ToolDuplicateException], but also plugin assembly conflicts
+     * [IllegalStateException] from a duplicate tool name, but also plugin assembly conflicts
      * (e.g. binding an already-used registry). One builder is meant to be built once; use a fresh
      * builder for an independent agent.
      *
