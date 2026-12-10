@@ -1,11 +1,17 @@
 package io.github.yeyi.agent.team
 
+import io.github.yeyi.agent.AgentContext
+import io.github.yeyi.agent.AgentHook
 import io.github.yeyi.agent.AgentPersona
 import io.github.yeyi.agent.AgentQuery
+import io.github.yeyi.agent.AgentResult
 import io.github.yeyi.agent.fakes.FakeLlmProvider
 import io.github.yeyi.agent.llm.ChatMessage
+import io.github.yeyi.agent.llm.ChatRequest
 import io.github.yeyi.agent.llm.ChatResponse
 import io.github.yeyi.agent.llm.FinishReason
+import io.github.yeyi.agent.llm.ToolCall
+import io.github.yeyi.agent.memory.Summary
 import io.github.yeyi.agent.memory.shared.SharedMemoryConfig
 import io.github.yeyi.agent.skill.Skill
 import io.github.yeyi.agent.skill.SkillRegistry
@@ -23,6 +29,7 @@ import io.github.yeyi.agent.toolset.ToolsetRegistry
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import org.junit.Test
 import java.nio.file.Files
 import kotlin.test.assertEquals
@@ -63,6 +70,39 @@ private fun fakeSubagent(name: String, subagentTools: List<Tool>?) = object : Su
     override suspend fun load(): String = "subagent instruction for $name"
 }
 
+private class RecordingWorkerHook : AgentHook {
+    var llmCalls: Int = 0
+    val toolNames: MutableSet<String> = mutableSetOf()
+    val afterToolNames: MutableList<String> = mutableListOf()
+
+    override suspend fun beforeMemoryCompress(context: AgentContext, summaries: List<Summary>) = Unit
+    override suspend fun afterMemoryCompress(context: AgentContext, summaries: List<Summary>) = Unit
+    override suspend fun beforeLlmCall(context: AgentContext, request: ChatRequest): ChatRequest {
+        llmCalls++
+        return request
+    }
+
+    override suspend fun afterLlmResponse(context: AgentContext, response: ChatResponse) = Unit
+    override suspend fun beforeToolCall(context: AgentContext, call: ToolCall): ToolExecutionResult? {
+        toolNames += call.name
+        return null
+    }
+
+    override suspend fun afterToolCall(
+        context: AgentContext,
+        call: ToolCall,
+        result: ToolExecutionResult,
+        synthetic: Boolean,
+        durationMs: Long,
+    ): ToolExecutionResult {
+        afterToolNames += call.name
+        return result
+    }
+
+    override suspend fun onRunCompleted(context: AgentContext, result: AgentResult) = Unit
+    override suspend fun onRunFailed(context: AgentContext, cause: Throwable) = Unit
+}
+
 /**
  * 验证 BeastAssembler assembleHorse 时，根据不同 Selection 类型正确组装 Horse。
  *
@@ -80,6 +120,8 @@ class BeastAssemblerHorseTest {
         skillRegistry: SkillRegistry? = null,
         subagentRegistry: SubagentRegistry? = null,
         sharedMemory: SharedMemoryConfig? = null,
+        hook: AgentHook? = null,
+        maxIterations: Int = 1,
         llmProvider: FakeLlmProvider = FakeLlmProvider(nonStreamResponses = listOf(FINAL_RESPONSE)),
     ): BeastAssembler = BeastAssembler(
         llmProvider = llmProvider,
@@ -88,8 +130,9 @@ class BeastAssemblerHorseTest {
         toolsetRegistry = toolsetRegistry,
         skillRegistry = skillRegistry,
         subagentRegistry = subagentRegistry,
+        hook = hook,
         sharedMemory = sharedMemory,
-        maxIterations = 1,
+        maxIterations = maxIterations,
         maxMemoryRounds = 5,
     )
 
@@ -458,6 +501,36 @@ class BeastAssemblerHorseTest {
 
         assertEquals("你是一个牛马，需努力完成任务，不可弄虚作假", persona.role)
         assertTrue(persona.toString().contains("analyzer instructions"), "persona: $persona")
+    }
+
+    @Test
+    fun workerHookObservesWorkerLlmAndToolCalls() = runBlocking<Unit> {
+        // worker 自己不做 hook 配置：boss 传入的 hook 必须真的挂到 Horse 上，否则 worker
+        // 的 LLM/工具调用对观测与审批完全不可见。
+        val toolCallResponse = ChatResponse(
+            message = ChatMessage.Assistant(
+                content = "",
+                toolCalls = listOf(ToolCall(id = "c1", name = "echo", arguments = JsonObject(emptyMap()))),
+            ),
+            usage = null,
+            finishReason = FinishReason.ToolCalls,
+        )
+        val hook = RecordingWorkerHook()
+        val lazyToolReg = LazyToolRegistry().apply { register(LazyTool(fakeTool("echo"))) }
+        val assembler = makeAssembler(
+            lazyToolRegistry = lazyToolReg,
+            hook = hook,
+            maxIterations = 2,
+            llmProvider = FakeLlmProvider(nonStreamResponses = listOf(toolCallResponse, FINAL_RESPONSE)),
+        )
+
+        val beast = assembler.assemble(Selection.Tool("echo"))
+        beast.run(AgentQuery.text("hi")).toList()
+        beast.shutdown()
+
+        assertEquals(2, hook.llmCalls, "worker 的两轮 LLM 调用都应经过 hook")
+        assertEquals(setOf("echo"), hook.toolNames)
+        assertEquals(listOf("echo"), hook.afterToolNames)
     }
 
     private fun personaOf(beast: Beast): AgentPersona =

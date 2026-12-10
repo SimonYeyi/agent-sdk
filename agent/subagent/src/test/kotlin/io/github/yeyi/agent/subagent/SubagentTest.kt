@@ -1,7 +1,9 @@
 package io.github.yeyi.agent.subagent
 
 import io.github.yeyi.agent.AgentContext
+import io.github.yeyi.agent.AgentHook
 import io.github.yeyi.agent.AgentPersona
+import io.github.yeyi.agent.AgentResult
 import io.github.yeyi.agent.fakes.testAgentContext
 import io.github.yeyi.agent.llm.ChatMessage
 import io.github.yeyi.agent.llm.ChatRequest
@@ -9,9 +11,11 @@ import io.github.yeyi.agent.llm.ChatResponse
 import io.github.yeyi.agent.llm.ContentPart
 import io.github.yeyi.agent.llm.FinishReason
 import io.github.yeyi.agent.llm.LlmProvider
+import io.github.yeyi.agent.llm.ToolCall
 import io.github.yeyi.agent.llm.ChatResponseEvent
 import io.github.yeyi.agent.memory.InMemoryMemory
 import io.github.yeyi.agent.memory.Memory
+import io.github.yeyi.agent.memory.Summary
 import io.github.yeyi.agent.tool.Tool
 import io.github.yeyi.agent.tool.ToolExecutionContext
 import io.github.yeyi.agent.tool.ToolExecutionResult
@@ -28,6 +32,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotEquals
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -290,6 +295,46 @@ class SubagentTest {
             messages.any { it is ChatMessage.User && (it.parts.firstOrNull() as? ContentPart.Text)?.text == "x" },
             "sub-agent must use the supplied memory (got ${messages.size} messages, contents=${messages.map { it::class.simpleName }})"
         )
+    }
+
+    @Test
+    fun `activate forwards the parent agent hook to the sub-agent`() = runTest {
+        // 子 agent 自己不做 hook 配置：只能从 agentContext 继承父 agent 的 hook，
+        // 否则子 agent 内部的 LLM/工具调用对观测与审批完全不可见。
+        val observedAgentIds = mutableListOf<String>()
+        val hook = object : AgentHook {
+            override suspend fun beforeMemoryCompress(context: AgentContext, summaries: List<Summary>) = Unit
+            override suspend fun afterMemoryCompress(context: AgentContext, summaries: List<Summary>) = Unit
+            override suspend fun beforeLlmCall(context: AgentContext, request: ChatRequest): ChatRequest {
+                observedAgentIds += context.agentId
+                return request
+            }
+
+            override suspend fun afterLlmResponse(context: AgentContext, response: ChatResponse) = Unit
+            override suspend fun beforeToolCall(context: AgentContext, call: ToolCall): ToolExecutionResult? = null
+            override suspend fun afterToolCall(
+                context: AgentContext,
+                call: ToolCall,
+                result: ToolExecutionResult,
+                synthetic: Boolean,
+                durationMs: Long,
+            ): ToolExecutionResult = result
+
+            override suspend fun onRunCompleted(context: AgentContext, result: AgentResult) = Unit
+            override suspend fun onRunFailed(context: AgentContext, cause: Throwable) = Unit
+        }
+        val llm = StubLlmProvider()
+        val parent = testAgentContext(
+            agentId = "main-agent",
+            persona = AgentPersona("main"),
+            llmProvider = llm,
+            hook = hook,
+        )
+
+        StubSubagent("coder").activate(SubagentTask("x"), SubagentContext(parent))
+
+        assertEquals(1, observedAgentIds.size, "子 agent 的 LLM 调用应经过父 agent 的 hook")
+        assertNotEquals("main-agent", observedAgentIds.single(), "事件应来自子 agent 自己的上下文")
     }
 
     @Test

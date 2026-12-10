@@ -183,6 +183,8 @@ public class BossAgentBuilder internal constructor() {
             toolsetRegistry = toolsetRegistry0,
             skillRegistry = skillRegistry0,
             subagentRegistry = subagentRegistry0,
+            // worker 与 boss 同一套 hook：worker 的 LLM/工具调用同样可观测、可拦截
+            hook = hook0,
             // worker 与 boss 安装同一配置：同一目录共享同一份记忆
             sharedMemory = sharedMemory0,
         )

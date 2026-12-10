@@ -15,6 +15,7 @@ import io.github.yeyi.agent.tool.Tool
  * @param maxMemoryRounds memory 保留的最大 user 消息轮次
  * @param llmProvider 当前 agent 使用的 LLM provider，供 hooks 与 delegate tool 访问
  * @param tools agent tools
+ * @param hook 当前 agent 挂载的 hook
  * @param metadata 扩展数据，hooks 可自由写入供后续 hooks 使用
  */
 public class AgentContext(
@@ -26,6 +27,7 @@ public class AgentContext(
     public val maxMemoryRounds: Int,
     public val llmProvider: LlmProvider,
     public val tools: List<Tool>,
+    public val hook: AgentHook,
     public val metadata: MutableMap<String, String> = mutableMapOf(),
 ) {
     override fun toString(): String = buildString {

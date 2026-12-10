@@ -1,7 +1,9 @@
 package io.github.yeyi.agent.fakes
 
 import io.github.yeyi.agent.AgentContext
+import io.github.yeyi.agent.AgentHook
 import io.github.yeyi.agent.AgentPersona
+import io.github.yeyi.agent.NoOpAgentHook
 import io.github.yeyi.agent.llm.LlmProvider
 import io.github.yeyi.agent.memory.InMemoryMemory
 import io.github.yeyi.agent.memory.Memory
@@ -21,6 +23,7 @@ fun testAgentContext(
     maxMemoryRounds: Int = 20,
     llmProvider: LlmProvider = FakeLlmProvider(),
     tools: List<Tool> = emptyList(),
+    hook: AgentHook = NoOpAgentHook,
     metadata: MutableMap<String, String> = mutableMapOf(),
 ): AgentContext = AgentContext(
     agentId = agentId,
@@ -31,5 +34,6 @@ fun testAgentContext(
     maxMemoryRounds = maxMemoryRounds,
     llmProvider = llmProvider,
     tools = tools,
+    hook = hook,
     metadata = metadata,
 )
