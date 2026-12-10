@@ -24,8 +24,6 @@ internal class BeastAssembler(
     /** 跨会话共享记忆；与 boss 传同一目录即共享同一份记忆。null 表示 worker 不安装。 */
     private val sharedMemory: SharedMemoryConfig? = null,
 ) {
-    private val basePersona: AgentPersona
-        get() = AgentPersona("你是一个牛马，需努力完成任务，不可弄虚作假").personality("寡言少语")
 
     suspend fun assemble(selection: Selection): Beast {
         return try {
@@ -44,6 +42,7 @@ internal class BeastAssembler(
     private class SelectionUnavailable(message: String) : IllegalStateException(message)
 
     private suspend fun assembleHorse(selection: Selection): Horse {
+        var role: String? = null
         var instructions: String? = null
         var tools: List<Tool>? = null
 
@@ -73,14 +72,12 @@ internal class BeastAssembler(
             is Selection.Subagent -> {
                 val subagent = subagentRegistry?.all()?.firstOrNull { it.name == selection.name }
                     ?: unavailable()
-                instructions = subagent.load()
+                role = subagent.load()
                 tools = subagent.tools
             }
         }
 
-        val persona = basePersona.apply {
-            instructions?.let { instructions(instructions) }
-        }
+        val persona = basePersona(role, instructions)
 
         val toolRegistry: ToolRegistry?
         val lazyToolRegistry: LazyToolRegistry?
@@ -99,20 +96,20 @@ internal class BeastAssembler(
         }
 
         return Horse(
-            llmProvider,
-            persona,
-            maxMemoryRounds,
-            maxIterations,
-            toolRegistry,
-            lazyToolRegistry,
-            toolsetRegistry,
-            sharedMemory,
+            persona = persona,
+            llmProvider = llmProvider,
+            maxMemoryRounds = maxMemoryRounds,
+            maxIterations = maxIterations,
+            toolRegistry = toolRegistry,
+            lazyToolRegistry = lazyToolRegistry,
+            toolsetRegistry = toolsetRegistry,
+            sharedMemoryConfig = sharedMemory,
         )
     }
 
     private fun buildOx(): Ox = Ox(
+        persona = basePersona(),
         llmProvider = llmProvider,
-        persona = basePersona,
         maxMemoryRounds = maxMemoryRounds,
         maxIterations = maxIterations,
         toolRegistry = toolRegistry?.copy(),
@@ -122,4 +119,16 @@ internal class BeastAssembler(
         subagentRegistry = subagentRegistry,
         sharedMemoryConfig = sharedMemory,
     )
+
+    /**
+     * 按 selection 拼装人设。
+     *
+     * [role] 来自 subagent 的 `load()`：它就是完整的人设文本，因此**替换**默认的「牛马」角色，
+     * 不再叠加，否则同一段任务说明会出现两次。
+     * [instructions] 来自 skill 的 `load()`：叠加在角色之上，作为行为要求。
+     */
+    private fun basePersona(role: String? = null, instructions: String? = null): AgentPersona =
+        AgentPersona(role ?: "你是一个牛马，需努力完成任务，不可弄虚作假")
+            .personality("寡言少语")
+            .apply { instructions?.let { instructions(it) } }
 }
