@@ -166,7 +166,9 @@ internal class Pasture(
         //    派发打满 64 张时整池自锁。Default 与 IO 是两个独立限流器,阻塞只占用计算线程,
         //    不构成等待环。
         val beast: Beast =
-            withContext(Dispatchers.Default) { assembler.assemble(node.assignment.selection) }
+            withContext(Dispatchers.Default) {
+                assembler.assemble(node.assignment.selection, taskId)
+            }
 
         // 3) launch job
         val job = scope.launch {

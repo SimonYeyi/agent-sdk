@@ -35,6 +35,8 @@ import kotlinx.coroutines.flow.Flow
 internal interface Beast : Agent, Agent.Shutdownable
 
 internal class Ox internal constructor(
+    /** 派生自 boss 的 agentId：`<bossId>/worker/<taskId>`，hook / 审批日志可回溯到任务。 */
+    private val agentId: String,
     private val persona: AgentPersona,
     private val llmProvider: LlmProvider,
     private val maxMemoryRounds: Int,
@@ -48,6 +50,7 @@ internal class Ox internal constructor(
     private val sharedMemoryConfig: SharedMemoryConfig?,
 ) : Beast {
     private val inner: Agent = agent {
+        id(agentId)
         persona(this@Ox.persona)
         llmProvider(llmProvider)
         memory(InMemoryMemory(), maxMemoryRounds)
@@ -67,6 +70,8 @@ internal class Ox internal constructor(
 }
 
 internal class Horse internal constructor(
+    /** 派生自 boss 的 agentId：`<bossId>/worker/<taskId>`，hook / 审批日志可回溯到任务。 */
+    private val agentId: String,
     private val persona: AgentPersona,
     private val llmProvider: LlmProvider,
     private val maxMemoryRounds: Int,
@@ -78,6 +83,7 @@ internal class Horse internal constructor(
     private val sharedMemoryConfig: SharedMemoryConfig?,
 ) : Beast {
     private val inner: Agent = agent {
+        id(agentId)
         persona(this@Horse.persona)
         llmProvider(llmProvider)
         memory(InMemoryMemory(), maxMemoryRounds)

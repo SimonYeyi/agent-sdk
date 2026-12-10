@@ -112,6 +112,7 @@ class BossAgentDagIntegrationTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
         val assembler = BeastAssembler(
+            bossId = "test-boss",
             hook = null,
             sharedMemory = null,
             llmProvider = FakeLlmProvider(nonStreamResponses = beastResponses),
@@ -271,6 +272,7 @@ class BossAgentDagIntegrationTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
         val assembler = BeastAssembler(
+            bossId = "test-boss",
             hook = null,
             sharedMemory = null,
             llmProvider = FakeLlmProvider(nonStreamResponses = listOf(BEAST_FINAL)),
@@ -327,6 +329,7 @@ class BossAgentDagIntegrationTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
         val assembler = BeastAssembler(
+            bossId = "test-boss",
             hook = null,
             sharedMemory = null,
             llmProvider = failingLlm,
@@ -469,6 +472,7 @@ class BossAgentDagIntegrationTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
         val assembler = BeastAssembler(
+            bossId = "test-boss",
             hook = null,
             sharedMemory = null,
             llmProvider = FakeLlmProvider(nonStreamResponses = listOf(BEAST_FINAL)),
@@ -654,6 +658,7 @@ class BossAgentDagIntegrationTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
         val assembler = BeastAssembler(
+            bossId = "test-boss",
             hook = null,
             sharedMemory = null,
             llmProvider = FakeLlmProvider(nonStreamResponses = listOf(BEAST_FINAL)),

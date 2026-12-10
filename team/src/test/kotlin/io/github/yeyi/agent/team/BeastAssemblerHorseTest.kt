@@ -40,6 +40,8 @@ import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+private const val TEST_BOSS_ID = "test-boss"
+
 private val FINAL_RESPONSE = ChatResponse(
     message = ChatMessage.Assistant(content = "done", toolCalls = emptyList()),
     usage = null,
@@ -72,6 +74,7 @@ private fun fakeSubagent(name: String, subagentTools: List<Tool>?) = object : Su
 
 private class RecordingWorkerHook : AgentHook {
     var llmCalls: Int = 0
+    val agentIds: MutableSet<String> = mutableSetOf()
     val toolNames: MutableSet<String> = mutableSetOf()
     val afterToolNames: MutableList<String> = mutableListOf()
 
@@ -79,6 +82,7 @@ private class RecordingWorkerHook : AgentHook {
     override suspend fun afterMemoryCompress(context: AgentContext, summaries: List<Summary>) = Unit
     override suspend fun beforeLlmCall(context: AgentContext, request: ChatRequest): ChatRequest {
         llmCalls++
+        agentIds += context.agentId
         return request
     }
 
@@ -124,6 +128,7 @@ class BeastAssemblerHorseTest {
         maxIterations: Int = 1,
         llmProvider: FakeLlmProvider = FakeLlmProvider(nonStreamResponses = listOf(FINAL_RESPONSE)),
     ): BeastAssembler = BeastAssembler(
+        bossId = TEST_BOSS_ID,
         llmProvider = llmProvider,
         toolRegistry = toolRegistry,
         lazyToolRegistry = lazyToolRegistry,
@@ -137,7 +142,7 @@ class BeastAssemblerHorseTest {
     )
 
     private fun getHorseRegistries(assembler: BeastAssembler, selection: Selection): Triple<ToolRegistry?, LazyToolRegistry?, ToolsetRegistry?> {
-        val horse = runBlocking { assembler.assemble(selection) }
+        val horse = runBlocking { assembler.assemble(selection, "task-1") }
         assertTrue(horse is Horse, "expected Horse")
         val h = horse as Horse
         val toolRegField = Horse::class.java.getDeclaredField("toolRegistry")
@@ -172,7 +177,7 @@ class BeastAssemblerHorseTest {
     fun toolSelectionNotFoundReturnsOx() = runBlocking {
         val lazyToolReg = LazyToolRegistry().apply { register(LazyTool(fakeTool("echo"))) }
         val assembler = makeAssembler(lazyToolRegistry = lazyToolReg)
-        val beast = assembler.assemble(Selection.Tool("nonexistent"))
+        val beast = assembler.assemble(Selection.Tool("nonexistent"), "task-1")
         assertTrue(beast is Ox, "expected Ox when tool not found")
     }
 
@@ -211,7 +216,7 @@ class BeastAssemblerHorseTest {
             skillRegistry = skillReg,
         )
         runBlocking {
-            val horse = assembler.assemble(Selection.Skill("search"))
+            val horse = assembler.assemble(Selection.Skill("search"), "task-1")
             assertTrue(horse is Horse)
             val h = horse as Horse
             val toolRegField = Horse::class.java.getDeclaredField("toolRegistry")
@@ -245,7 +250,7 @@ class BeastAssemblerHorseTest {
             skillRegistry = skillReg,
         )
         runBlocking {
-            val horse = assembler.assemble(Selection.Skill("analyzer"))
+            val horse = assembler.assemble(Selection.Skill("analyzer"), "task-1")
             assertTrue(horse is Horse)
             val h = horse as Horse
             val toolRegField = Horse::class.java.getDeclaredField("toolRegistry")
@@ -267,7 +272,7 @@ class BeastAssemblerHorseTest {
             register(fakeSkill("search", standalone = true, loadResult = ""))
         }
         val assembler = makeAssembler(skillRegistry = skillReg)
-        val beast = assembler.assemble(Selection.Skill("nonexistent"))
+        val beast = assembler.assemble(Selection.Skill("nonexistent"), "task-1")
         assertTrue(beast is Ox, "expected Ox when skill not found")
     }
 
@@ -303,7 +308,7 @@ class BeastAssemblerHorseTest {
             subagentRegistry = subagentReg,
         )
         runBlocking {
-            val horse = assembler.assemble(Selection.Subagent("helper"))
+            val horse = assembler.assemble(Selection.Subagent("helper"), "task-1")
             assertTrue(horse is Horse)
             val h = horse as Horse
             val toolRegField = Horse::class.java.getDeclaredField("toolRegistry")
@@ -324,7 +329,7 @@ class BeastAssemblerHorseTest {
             register(fakeSubagent("reviewer", subagentTools = null))
         }
         val assembler = makeAssembler(subagentRegistry = subagentReg)
-        val beast = assembler.assemble(Selection.Subagent("nonexistent"))
+        val beast = assembler.assemble(Selection.Subagent("nonexistent"), "task-1")
         assertTrue(beast is Ox, "expected Ox when subagent not found")
     }
 
@@ -334,7 +339,7 @@ class BeastAssemblerHorseTest {
             register(Toolset("weather", "weather tools").apply { add(fakeTool("get_weather")) })
         }
         val assembler = makeAssembler(toolsetRegistry = toolsetReg)
-        val beast = assembler.assemble(Selection.Toolset("nonexistent"))
+        val beast = assembler.assemble(Selection.Toolset("nonexistent"), "task-1")
         assertTrue(beast is Ox, "expected Ox when toolset not found")
     }
 
@@ -360,7 +365,7 @@ class BeastAssemblerHorseTest {
             assertTrue(nextHorseTools!!.all().any { it.name == "late_tool" })
 
             // Ox：组装失败回退时同样拿到共享池快照
-            val ox = assembler.assemble(Selection.Skill("missing")) as Ox
+            val ox = assembler.assemble(Selection.Skill("missing"), "task-1") as Ox
             val oxTools = Ox::class.java.getDeclaredField("toolRegistry")
                 .apply { isAccessible = true }
                 .get(ox) as ToolRegistry
@@ -380,8 +385,8 @@ class BeastAssemblerHorseTest {
         }
         val assembler = makeAssembler(lazyToolRegistry = shared, skillRegistry = skillReg)
 
-        val first = assembler.assemble(Selection.Skill("analyzer"))
-        val second = assembler.assemble(Selection.Skill("analyzer"))
+        val first = assembler.assemble(Selection.Skill("analyzer"), "task-1")
+        val second = assembler.assemble(Selection.Skill("analyzer"), "task-1")
 
         assertTrue(first is Horse && second is Horse, "both beasts should be Horse")
         assertNotSame(lazyTableOf(first), lazyTableOf(second))
@@ -401,7 +406,7 @@ class BeastAssemblerHorseTest {
         val assembler = makeAssembler(skillRegistry = skillReg)
 
         val error = assertFailsWith<IllegalStateException> {
-            runBlocking { assembler.assemble(Selection.Skill("broken")) }
+            runBlocking { assembler.assemble(Selection.Skill("broken"), "task-1") }
         }
 
         assertEquals("load boom", error.message)
@@ -420,7 +425,7 @@ class BeastAssemblerHorseTest {
             llmProvider = provider,
         )
 
-        val beast = assembler.assemble(Selection.Skill("analyzer"))
+        val beast = assembler.assemble(Selection.Skill("analyzer"), "task-1")
         beast.run(AgentQuery.text("do it")).toList()
         beast.shutdown()
 
@@ -439,7 +444,7 @@ class BeastAssemblerHorseTest {
             llmProvider = provider,
         )
 
-        val beast = assembler.assemble(Selection.Tool("missing"))
+        val beast = assembler.assemble(Selection.Tool("missing"), "task-1")
         assertTrue(beast is Ox, "expected Ox fallback")
         beast.run(AgentQuery.text("do it")).toList()
         beast.shutdown()
@@ -468,7 +473,7 @@ class BeastAssemblerHorseTest {
             llmProvider = provider,
         )
 
-        val beast = assembler.assemble(Selection.Skill("analyzer"))
+        val beast = assembler.assemble(Selection.Skill("analyzer"), "task-1")
         beast.run(AgentQuery.text("do it")).toList()
         beast.shutdown()
 
@@ -484,7 +489,7 @@ class BeastAssemblerHorseTest {
         }
         val assembler = makeAssembler(subagentRegistry = subagentReg)
 
-        val persona = personaOf(assembler.assemble(Selection.Subagent("reviewer")))
+        val persona = personaOf(assembler.assemble(Selection.Subagent("reviewer"), "task-1"))
 
         assertEquals("subagent instruction for reviewer", persona.role)
         assertFalse(persona.toString().contains("牛马"), "persona: $persona")
@@ -497,7 +502,7 @@ class BeastAssemblerHorseTest {
         }
         val assembler = makeAssembler(skillRegistry = skillReg)
 
-        val persona = personaOf(assembler.assemble(Selection.Skill("analyzer")))
+        val persona = personaOf(assembler.assemble(Selection.Skill("analyzer"), "task-1"))
 
         assertEquals("你是一个牛马，需努力完成任务，不可弄虚作假", persona.role)
         assertTrue(persona.toString().contains("analyzer instructions"), "persona: $persona")
@@ -524,13 +529,40 @@ class BeastAssemblerHorseTest {
             llmProvider = FakeLlmProvider(nonStreamResponses = listOf(toolCallResponse, FINAL_RESPONSE)),
         )
 
-        val beast = assembler.assemble(Selection.Tool("echo"))
+        val beast = assembler.assemble(Selection.Tool("echo"), "task-1")
         beast.run(AgentQuery.text("hi")).toList()
         beast.shutdown()
 
         assertEquals(2, hook.llmCalls, "worker 的两轮 LLM 调用都应经过 hook")
         assertEquals(setOf("echo"), hook.toolNames)
         assertEquals(listOf("echo"), hook.afterToolNames)
+    }
+
+    @Test
+    fun workerAgentIdIsDerivedFromBossAndTask() = runBlocking<Unit> {
+        // worker 的 agentId 从 boss 派生：hook / 审批日志据此回溯到 boss 会话与具体任务，
+        // 而不是一个一次性 UUID。Horse 与 Ox 降级共用同一条派生规则。
+        val hook = RecordingWorkerHook()
+        val lazyToolReg = LazyToolRegistry().apply { register(LazyTool(fakeTool("echo"))) }
+        val assembler = makeAssembler(
+            lazyToolRegistry = lazyToolReg,
+            hook = hook,
+            llmProvider = FakeLlmProvider(nonStreamResponses = List(2) { FINAL_RESPONSE }),
+        )
+
+        val horse = assembler.assemble(Selection.Tool("echo"), "task-42")
+        horse.run(AgentQuery.text("hi")).toList()
+        horse.shutdown()
+
+        val ox = assembler.assemble(Selection.Tool("missing"), "task-43")
+        assertTrue(ox is Ox, "expected Ox fallback")
+        ox.run(AgentQuery.text("hi")).toList()
+        ox.shutdown()
+
+        assertEquals(
+            setOf("$TEST_BOSS_ID/worker/task-42", "$TEST_BOSS_ID/worker/task-43"),
+            hook.agentIds,
+        )
     }
 
     private fun personaOf(beast: Beast): AgentPersona =
