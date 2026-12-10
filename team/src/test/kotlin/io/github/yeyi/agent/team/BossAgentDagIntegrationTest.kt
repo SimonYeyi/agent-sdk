@@ -112,6 +112,8 @@ class BossAgentDagIntegrationTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
         val assembler = BeastAssembler(
+            hook = null,
+            sharedMemory = null,
             llmProvider = FakeLlmProvider(nonStreamResponses = beastResponses),
             toolRegistry = null,
             lazyToolRegistry = LazyToolRegistry().apply { register(LazyTool(EchoTool)) },
@@ -269,6 +271,8 @@ class BossAgentDagIntegrationTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
         val assembler = BeastAssembler(
+            hook = null,
+            sharedMemory = null,
             llmProvider = FakeLlmProvider(nonStreamResponses = listOf(BEAST_FINAL)),
             toolRegistry = null,
             lazyToolRegistry = LazyToolRegistry().apply { register(LazyTool(EchoTool)) },
@@ -323,6 +327,8 @@ class BossAgentDagIntegrationTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
         val assembler = BeastAssembler(
+            hook = null,
+            sharedMemory = null,
             llmProvider = failingLlm,
             toolRegistry = null,
             lazyToolRegistry = LazyToolRegistry().apply { register(LazyTool(EchoTool)) },
@@ -463,6 +469,8 @@ class BossAgentDagIntegrationTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
         val assembler = BeastAssembler(
+            hook = null,
+            sharedMemory = null,
             llmProvider = FakeLlmProvider(nonStreamResponses = listOf(BEAST_FINAL)),
             toolRegistry = null,
             lazyToolRegistry = LazyToolRegistry().apply { register(LazyTool(EchoTool)) },
@@ -646,6 +654,8 @@ class BossAgentDagIntegrationTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
         val assembler = BeastAssembler(
+            hook = null,
+            sharedMemory = null,
             llmProvider = FakeLlmProvider(nonStreamResponses = listOf(BEAST_FINAL)),
             toolRegistry = null,
             lazyToolRegistry = LazyToolRegistry().apply { register(LazyTool(EchoTool)) },

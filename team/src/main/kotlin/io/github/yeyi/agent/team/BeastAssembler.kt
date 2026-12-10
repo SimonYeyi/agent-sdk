@@ -22,9 +22,9 @@ internal class BeastAssembler(
     private val toolsetRegistry: ToolsetRegistry?,
     private val skillRegistry: SkillRegistry?,
     private val subagentRegistry: SubagentRegistry?,
-    private val hook: AgentHook? = null,
+    private val hook: AgentHook?,
     /** 跨会话共享记忆；与 boss 传同一目录即共享同一份记忆。null 表示 worker 不安装。 */
-    private val sharedMemory: SharedMemoryConfig? = null,
+    private val sharedMemory: SharedMemoryConfig?,
 ) {
 
     suspend fun assemble(selection: Selection): Beast {

@@ -44,8 +44,8 @@ internal class Ox internal constructor(
     private val toolsetRegistry: ToolsetRegistry?,
     private val skillRegistry: SkillRegistry?,
     private val subagentRegistry: SubagentRegistry?,
-    private val hook: AgentHook? = null,
-    private val sharedMemoryConfig: SharedMemoryConfig? = null,
+    private val hook: AgentHook?,
+    private val sharedMemoryConfig: SharedMemoryConfig?,
 ) : Beast {
     private val inner: Agent = agent {
         persona(this@Ox.persona)
@@ -71,11 +71,11 @@ internal class Horse internal constructor(
     private val llmProvider: LlmProvider,
     private val maxMemoryRounds: Int,
     private val maxIterations: Int,
-    private val toolRegistry: ToolRegistry? = null,
-    private val lazyToolRegistry: LazyToolRegistry? = null,
-    private val toolsetRegistry: ToolsetRegistry? = null,
-    private val hook: AgentHook? = null,
-    private val sharedMemoryConfig: SharedMemoryConfig? = null,
+    private val toolRegistry: ToolRegistry?,
+    private val lazyToolRegistry: LazyToolRegistry?,
+    private val toolsetRegistry: ToolsetRegistry?,
+    private val hook: AgentHook?,
+    private val sharedMemoryConfig: SharedMemoryConfig?,
 ) : Beast {
     private val inner: Agent = agent {
         persona(this@Horse.persona)
