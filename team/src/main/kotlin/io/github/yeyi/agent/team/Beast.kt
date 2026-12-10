@@ -2,6 +2,7 @@ package io.github.yeyi.agent.team
 
 import io.github.yeyi.agent.Agent
 import io.github.yeyi.agent.AgentEvent
+import io.github.yeyi.agent.AgentHook
 import io.github.yeyi.agent.AgentPersona
 import io.github.yeyi.agent.AgentQuery
 import io.github.yeyi.agent.agent
@@ -43,6 +44,7 @@ internal class Ox internal constructor(
     private val toolsetRegistry: ToolsetRegistry?,
     private val skillRegistry: SkillRegistry?,
     private val subagentRegistry: SubagentRegistry?,
+    private val hook: AgentHook? = null,
     private val sharedMemoryConfig: SharedMemoryConfig? = null,
 ) : Beast {
     private val inner: Agent = agent {
@@ -55,6 +57,7 @@ internal class Ox internal constructor(
         toolsetRegistry?.let { toolsets(it) }
         skillRegistry?.let { skills(it) }
         subagentRegistry?.let { subagents(it) }
+        hook?.let { hook(it) }
         sharedMemoryConfig?.let { sharedMemory(it) }
     }
 
@@ -71,6 +74,7 @@ internal class Horse internal constructor(
     private val toolRegistry: ToolRegistry? = null,
     private val lazyToolRegistry: LazyToolRegistry? = null,
     private val toolsetRegistry: ToolsetRegistry? = null,
+    private val hook: AgentHook? = null,
     private val sharedMemoryConfig: SharedMemoryConfig? = null,
 ) : Beast {
     private val inner: Agent = agent {
@@ -81,6 +85,7 @@ internal class Horse internal constructor(
         toolRegistry?.let { tools(it) }
         lazyToolRegistry?.let { lazyTools(it) }
         toolsetRegistry?.let { toolsets(it) }
+        hook?.let { hook(it) }
         sharedMemoryConfig?.let { sharedMemory(it) }
     }
 

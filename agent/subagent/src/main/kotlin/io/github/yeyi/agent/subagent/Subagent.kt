@@ -51,6 +51,9 @@ public interface Subagent : Capability<SubagentTask, SubagentContext> {
         val sub = agent {
             persona(AgentPersona(instruction).personality("寡言少语"))
             llmProvider(context.agentContext.llmProvider)
+            // 随主 agent 的上下文透传：子 agent 的工具调用与 LLM 调用同样落在父 agent 的
+            // 观测/审批范围内，否则这个黑盒里跑什么没人知道。
+            hook(context.agentContext.hook)
             memory(memory, context.agentContext.maxMemoryRounds)
             maxIterations(maxIterations ?: context.agentContext.maxIterations)
             tools(resolvedTools)
