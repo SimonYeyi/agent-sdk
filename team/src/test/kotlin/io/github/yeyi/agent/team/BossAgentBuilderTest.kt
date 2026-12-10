@@ -13,6 +13,7 @@ import io.github.yeyi.agent.llm.ChatResponse
 import io.github.yeyi.agent.llm.FinishReason
 import io.github.yeyi.agent.llm.ToolCall
 import io.github.yeyi.agent.memory.InMemoryMemory
+import io.github.yeyi.agent.memory.MemoryEntry
 import io.github.yeyi.agent.memory.Summary
 import io.github.yeyi.agent.memory.shared.SharedMemoryConfig
 import io.github.yeyi.agent.tool.Tool
@@ -47,8 +48,12 @@ class BossAgentBuilderTest {
         val observedAgentIds: MutableSet<String> = mutableSetOf()
         val toolNames: MutableSet<String> = mutableSetOf()
 
-        override suspend fun beforeMemoryCompress(context: AgentContext, summaries: List<Summary>) = Unit
-        override suspend fun afterMemoryCompress(context: AgentContext, summaries: List<Summary>) = Unit
+        override suspend fun beforeMemoryCompress(context: AgentContext) = Unit
+        override suspend fun afterMemoryCompress(
+            context: AgentContext,
+            summary: Summary?,
+            compressed: List<MemoryEntry>,
+        ) = Unit
         override suspend fun beforeLlmCall(context: AgentContext, request: ChatRequest): ChatRequest {
             llmCalls++
             observedAgentIds += context.agentId

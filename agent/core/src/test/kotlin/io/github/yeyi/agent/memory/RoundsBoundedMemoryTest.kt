@@ -25,7 +25,6 @@ import kotlinx.serialization.json.jsonObject
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 private fun ChatMessage.contentOrFirstText(): String = when (this) {
@@ -498,19 +497,19 @@ class RoundsBoundedMemoryTest {
             maxRounds = 2,
         )
         val events = mutableListOf<String>()
+        val compressedTexts = mutableListOf<String>()
         val hook = object : EmptyAgentHook() {
-            override suspend fun beforeMemoryCompress(
-                context: AgentContext,
-                summaries: List<Summary>
-            ) {
-                events += "before(${summaries.size})"
+            override suspend fun beforeMemoryCompress(context: AgentContext) {
+                events += "before"
             }
 
             override suspend fun afterMemoryCompress(
                 context: AgentContext,
-                summaries: List<Summary>
+                summary: Summary?,
+                compressed: List<MemoryEntry>,
             ) {
-                events += "after(${summaries.size})"
+                events += "after(${summary?.content})"
+                compressedTexts += compressed.map { it.message.contentOrFirstText() }
             }
         }
         memory.attachHook(
@@ -524,7 +523,9 @@ class RoundsBoundedMemoryTest {
             memory.add(ChatMessage.Assistant(content = "a$i"))
         }
 
-        assertEquals(listOf("before(0)", "after(1)"), events)
+        // 压缩窗口内是前两轮：被摘要替代的原文必须原样交付给 after
+        assertEquals(listOf("before", "after(s1)"), events)
+        assertEquals(listOf("u1", "a1", "u2", "a2"), compressedTexts)
     }
 
     @Test
@@ -537,16 +538,14 @@ class RoundsBoundedMemoryTest {
         var beforeCalls = 0
         var afterCalls = 0
         val hook = object : EmptyAgentHook() {
-            override suspend fun beforeMemoryCompress(
-                context: AgentContext,
-                summaries: List<Summary>
-            ) {
+            override suspend fun beforeMemoryCompress(context: AgentContext) {
                 beforeCalls++
             }
 
             override suspend fun afterMemoryCompress(
                 context: AgentContext,
-                summaries: List<Summary>
+                summary: Summary?,
+                compressed: List<MemoryEntry>,
             ) {
                 afterCalls++
             }
@@ -567,7 +566,7 @@ class RoundsBoundedMemoryTest {
     }
 
     @Test
-    fun `hook receives snapshot not live reference across compressions`() = runTest {
+    fun `each compression reports only its own dropped entries`() = runTest {
         val llmProvider = FakeLlmProvider(
             nonStreamResponses = (1..5).map {
                 ChatResponse(
@@ -581,13 +580,14 @@ class RoundsBoundedMemoryTest {
             llmProvider = llmProvider,
             maxRounds = 2,
         )
-        val afterSnapshots = mutableListOf<List<Summary>>()
+        val afterCompressed = mutableListOf<List<MemoryEntry>>()
         val hook = object : EmptyAgentHook() {
             override suspend fun afterMemoryCompress(
                 context: AgentContext,
-                summaries: List<Summary>
+                summary: Summary?,
+                compressed: List<MemoryEntry>,
             ) {
-                afterSnapshots += summaries
+                afterCompressed += compressed
             }
         }
         memory.attachHook(
@@ -601,23 +601,10 @@ class RoundsBoundedMemoryTest {
             memory.add(ChatMessage.Assistant(content = "a$i"))
         }
 
-        // 多次压缩后,首张快照的大小与内容不应被后续压缩 mutate。
-        // 若 RBM 传入可变引用,这里首张快照的 size 会比首次捕获时更大、content 也会不同。
-        assertTrue(afterSnapshots.size >= 2, "test requires multiple compressions")
-        val firstSnapshot = afterSnapshots[0]
-        val firstSize = firstSnapshot.size
-        val firstContent = firstSnapshot.map { it.content }.toList()
-
-        // 后续压缩不应改变已捕获的 firstSnapshot
+        // 每次压缩只交付本次被摘要替代的原文：后一次不能把前一次交付的 compressed 撑大。
         assertEquals(
-            firstSize,
-            firstSnapshot.size,
-            "first snapshot size must not change after later compressions"
-        )
-        assertEquals(
-            firstContent,
-            firstSnapshot.map { it.content },
-            "first snapshot content must not change"
+            listOf(listOf("u1", "a1", "u2", "a2"), listOf("u3", "a3", "u4", "a4")),
+            afterCompressed.map { batch -> batch.map { it.message.contentOrFirstText() } },
         )
     }
 
@@ -677,35 +664,6 @@ class RoundsBoundedMemoryTest {
         val summaryMessages = history.map { it.message }.filterIsInstance<ChatMessage.System>()
         assertEquals(1, summaryMessages.size, "Should have exactly one summary message")
         assertTrue(summaryMessages[0].content.contains("summary1"), "Summary should contain the generated summary")
-    }
-
-    @Test
-    fun `cropToolMessages returns false when nothing to remove`() = runTest {
-        val memory = RoundsBoundedMemory(
-            underlying = InMemoryMemory(),
-            llmProvider = FakeLlmProvider(),
-            maxRounds = 20,
-        )
-        memory.attachHook(
-            EmptyAgentHook(),
-            testAgentContext(
-                memory = ReadOnlyMemory(memory),
-            )
-        )
-
-        // All messages within retain window (maxRounds=20), no compression happens
-        memory.add(ChatMessage.User(listOf(ContentPart.Text("u1"))))
-        memory.add(ChatMessage.Assistant(content = "a1"))
-        memory.add(ChatMessage.User(listOf(ContentPart.Text("u2"))))
-        memory.add(ChatMessage.Assistant(content = "a2"))
-
-        val history = memory.history()
-        // No tool messages at all
-        val hasToolMessages = history.any {
-            it.message is ChatMessage.Assistant && it.message.toolCalls.isNotEmpty()
-        } || history.any { it.message is ChatMessage.ToolResult }
-
-        assertFalse(hasToolMessages, "setup: should not have tool messages")
     }
 
     @Test
@@ -793,21 +751,19 @@ class RoundsBoundedMemoryTest {
             llmProvider = llmProvider,
             maxRounds = 5,
         )
-        val beforeCalls = mutableListOf<Int>()
-        val afterCalls = mutableListOf<Int>()
+        var beforeCalls = 0
+        val afterCompressed = mutableListOf<List<MemoryEntry>>()
         val hook = object : EmptyAgentHook() {
-            override suspend fun beforeMemoryCompress(
-                context: AgentContext,
-                summaries: List<Summary>
-            ) {
-                beforeCalls.add(summaries.size)
+            override suspend fun beforeMemoryCompress(context: AgentContext) {
+                beforeCalls++
             }
 
             override suspend fun afterMemoryCompress(
                 context: AgentContext,
-                summaries: List<Summary>
+                summary: Summary?,
+                compressed: List<MemoryEntry>,
             ) {
-                afterCalls.add(summaries.size)
+                afterCompressed += compressed
             }
         }
         memory.attachHook(
@@ -834,8 +790,160 @@ class RoundsBoundedMemoryTest {
         }
 
         // Verify hooks are called when compression happens
-        assertTrue(beforeCalls.isNotEmpty(), "beforeMemoryCompress should be called")
-        assertTrue(afterCalls.isNotEmpty(), "afterMemoryCompress should be called")
+        assertTrue(beforeCalls > 0, "beforeMemoryCompress should be called")
+        assertTrue(afterCompressed.isNotEmpty(), "afterMemoryCompress should be called")
+        // 压缩窗口里是整轮原文，必须逐条交付（不能只给条数）
+        assertTrue(
+            afterCompressed.all { batch -> batch.isNotEmpty() },
+            "every report must carry the compressed entries",
+        )
+    }
+
+    @Test
+    fun `crop reports the compressed tool messages to after hook`() = runTest {
+        val memory = RoundsBoundedMemory(
+            underlying = InMemoryMemory(),
+            llmProvider = FakeLlmProvider(),
+            maxRounds = 10,
+        )
+        val newSummaries = mutableListOf<Summary?>()
+        val afterCompressed = mutableListOf<List<MemoryEntry>>()
+        val hook = object : EmptyAgentHook() {
+            override suspend fun afterMemoryCompress(
+                context: AgentContext,
+                summary: Summary?,
+                compressed: List<MemoryEntry>,
+            ) {
+                newSummaries += summary
+                afterCompressed += compressed
+            }
+        }
+        memory.attachHook(
+            hook,
+            testAgentContext(
+                memory = ReadOnlyMemory(memory),
+            )
+        )
+
+        // maxRounds=10 → retainWindow=3，6 轮不触发自动压缩；前 3 轮落在压缩窗口内
+        (1..6).forEach { i ->
+            memory.add(ChatMessage.User(listOf(ContentPart.Text("u$i"))))
+            memory.add(
+                ChatMessage.Assistant(
+                    content = "a$i",
+                    toolCalls = listOf(ToolCall("c$i", "tool", JsonNull))
+                )
+            )
+            memory.add(ChatMessage.ToolResult("c$i", "tool", listOf(ContentPart.Text("r$i"))))
+        }
+
+        memory.crop(withHook = true)
+
+        // 裁剪也算压缩：没有新摘要，但被裁掉的工具消息必须逐条交付
+        assertEquals(listOf<Summary?>(null), newSummaries)
+        assertEquals(
+            listOf(listOf("a1", "r1", "a2", "r2", "a3", "r3")),
+            afterCompressed.map { batch -> batch.map { it.message.contentOrFirstText() } },
+        )
+        val remaining = memory.history().map { it.message.contentOrFirstText() }
+        assertTrue(
+            remaining.none { it in setOf("a1", "r1", "a2", "r2", "a3", "r3") },
+            "被裁掉的条目不应再留在记忆里: $remaining",
+        )
+    }
+
+    @Test
+    fun `truncate reports the compressed rounds to after hook`() = runTest {
+        val memory = RoundsBoundedMemory(
+            underlying = InMemoryMemory(),
+            llmProvider = FakeLlmProvider(),
+            maxRounds = 20,
+        )
+        val afterCompressed = mutableListOf<List<MemoryEntry>>()
+        val hook = object : EmptyAgentHook() {
+            override suspend fun afterMemoryCompress(
+                context: AgentContext,
+                summary: Summary?,
+                compressed: List<MemoryEntry>,
+            ) {
+                afterCompressed += compressed
+            }
+        }
+        memory.attachHook(
+            hook,
+            testAgentContext(
+                memory = ReadOnlyMemory(memory),
+            )
+        )
+
+        (1..15).forEach { i ->
+            memory.add(ChatMessage.User(listOf(ContentPart.Text("u$i"))))
+            memory.add(ChatMessage.Assistant(content = "a$i"))
+        }
+
+        memory.crop(withHook = true)
+
+        // 无工具消息 → 第一层删不动，退到 truncate(0.3)：15 轮去 4 留 11，被去的 4 轮原样交付
+        assertEquals(
+            listOf(listOf("u1", "a1", "u2", "a2", "u3", "a3", "u4", "a4")),
+            afterCompressed.map { batch -> batch.map { it.message.contentOrFirstText() } },
+        )
+    }
+
+    @Test
+    fun `compression overflow degrades to crop and reports it in the same after hook`() = runTest {
+        // 压缩 LLM 自己超限时退到裁剪：只开一次 before/after，
+        // after 的 summary 为 null、compressed 是真实被裁掉的工具消息。
+        val provider = object : LlmProvider {
+            override val name: String = "always-overflow"
+            override suspend fun chat(request: ChatRequest): ChatResponse {
+                throw AgentException.ContextOverflow("context length exceeded")
+            }
+
+            override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> = emptyFlow()
+        }
+        val memory = RoundsBoundedMemory(
+            underlying = InMemoryMemory(),
+            llmProvider = provider,
+            maxRounds = 3,
+        )
+        val newSummaries = mutableListOf<Summary?>()
+        val afterCompressed = mutableListOf<List<MemoryEntry>>()
+        val hook = object : EmptyAgentHook() {
+            override suspend fun afterMemoryCompress(
+                context: AgentContext,
+                summary: Summary?,
+                compressed: List<MemoryEntry>,
+            ) {
+                newSummaries += summary
+                afterCompressed += compressed
+            }
+        }
+        memory.attachHook(
+            hook,
+            testAgentContext(
+                memory = ReadOnlyMemory(memory),
+            )
+        )
+
+        (1..3).forEach { i ->
+            memory.add(ChatMessage.User(listOf(ContentPart.Text("u$i"))))
+            memory.add(
+                ChatMessage.Assistant(
+                    content = "a$i",
+                    toolCalls = listOf(ToolCall("c$i", "tool", JsonNull))
+                )
+            )
+            memory.add(ChatMessage.ToolResult("c$i", "tool", listOf(ContentPart.Text("r$i"))))
+        }
+        // 第 4 轮触发压缩 → 摘要调用超限 → 降级裁剪
+        memory.add(ChatMessage.User(listOf(ContentPart.Text("u4"))))
+
+        assertEquals(listOf<Summary?>(null), newSummaries)
+        assertEquals(
+            listOf(listOf("a1", "r1", "a2", "r2", "a3", "r3")),
+            afterCompressed.map { batch -> batch.map { it.message.contentOrFirstText() } },
+        )
     }
 
     @Test
@@ -916,7 +1024,7 @@ class RoundsBoundedMemoryTest {
 
     @Test
     fun `crop removes tool messages from compress window`() = runTest {
-        // Directly test crop - first layer: cropToolMessages
+        // Directly test crop - first layer: dropToolMessages
         // Provide LLM responses for the add() calls that trigger compress
         val llmProvider = FakeLlmProvider(
             nonStreamResponses = (1..10).map {
@@ -972,8 +1080,8 @@ class RoundsBoundedMemoryTest {
     }
 
     @Test
-    fun `crop truncates when tool removal returns false`() = runTest {
-        // Test second layer: when cropToolMessages returns false,
+    fun `crop truncates when no tool messages to drop`() = runTest {
+        // Test second layer: when dropToolMessages returns empty,
         // truncate should be called
         val llmProvider = FakeLlmProvider(
             nonStreamResponses = (1..20).map {
@@ -993,7 +1101,7 @@ class RoundsBoundedMemoryTest {
         )
 
         // Add 15 rounds without tool messages
-        // No tool messages in compress window -> cropToolMessages returns false
+        // No tool messages in compress window -> dropToolMessages returns empty
         // -> truncate should be called
         (1..15).forEach { i ->
             memory.add(ChatMessage.User(listOf(ContentPart.Text("u$i"))))
@@ -1164,7 +1272,7 @@ class RoundsBoundedMemoryTest {
     fun `truncate removes 30 percent of rounds when called directly`() = runTest {
         // This tests truncate indirectly through crop
         // Since truncate is private, we test it via the scenario that triggers it:
-        // When cropToolMessages has nothing to remove, truncation kicks in
+        // When dropToolMessages has nothing to drop, truncation kicks in
         val llmProvider = FakeLlmProvider(
             nonStreamResponses = (1..5).map {
                 ChatResponse(ChatMessage.Assistant(content = "s$it"), finishReason = FinishReason.Stop)
@@ -1272,7 +1380,7 @@ class RoundsBoundedMemoryTest {
     }
 
     @Test
-    fun `after hook snapshot reflects eviction at capacity`() = runTest {
+    fun `after hook reports only compressed history at summary capacity`() = runTest {
         val llmProvider = FakeLlmProvider(
             nonStreamResponses = (1..15).map {
                 ChatResponse(ChatMessage.Assistant(content = "summary$it"), finishReason = FinishReason.Stop)
@@ -1283,13 +1391,16 @@ class RoundsBoundedMemoryTest {
             llmProvider = llmProvider,
             maxRounds = 1,
         )
-        val afterSnapshots = mutableListOf<List<Summary>>()
+        val newSummaries = mutableListOf<String?>()
+        val afterCompressed = mutableListOf<List<MemoryEntry>>()
         val hook = object : EmptyAgentHook() {
             override suspend fun afterMemoryCompress(
                 context: AgentContext,
-                summaries: List<Summary>
+                summary: Summary?,
+                compressed: List<MemoryEntry>,
             ) {
-                afterSnapshots += summaries
+                newSummaries += summary?.content
+                afterCompressed += compressed
             }
         }
         memory.attachHook(
@@ -1304,11 +1415,18 @@ class RoundsBoundedMemoryTest {
             memory.add(ChatMessage.Assistant(content = "a$i"))
         }
 
-        // 11 次事件：after 快照长度 1..10 后封顶；第 11 次的快照已滑出 summary1
-        assertEquals(List(10) { it + 1 } + 10, afterSnapshots.map { it.size })
-        val last = afterSnapshots.last()
-        assertEquals("summary2", last.first().content)
-        assertEquals("summary11", last.last().content)
+        // 11 次事件：每次只带本次新生成的摘要；摘要条数 1..10 后封顶，第 11 次滑出最旧的 summary1
+        assertEquals((1..11).map { "summary$it" }, newSummaries.map { it.orEmpty() })
+        assertEquals(11, afterCompressed.size)
+        // 摘要滑出属摘要列表自身的容量回收，不随 compressed 上报（旧摘要已在生成它的那一次交付过）
+        assertTrue(
+            afterCompressed.none { batch -> batch.any { it.label == "summary" } },
+            "任何一次压缩都不以 compressed 交付旧摘要",
+        )
+        assertEquals(
+            listOf("u11", "a11"),
+            afterCompressed.last().map { it.message.contentOrFirstText() },
+        )
     }
 
     @Test

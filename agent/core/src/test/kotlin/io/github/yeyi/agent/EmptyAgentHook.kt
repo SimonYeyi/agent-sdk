@@ -3,6 +3,7 @@ package io.github.yeyi.agent
 import io.github.yeyi.agent.llm.ChatRequest
 import io.github.yeyi.agent.llm.ChatResponse
 import io.github.yeyi.agent.llm.ToolCall
+import io.github.yeyi.agent.memory.MemoryEntry
 import io.github.yeyi.agent.memory.Summary
 import io.github.yeyi.agent.tool.ToolExecutionResult
 
@@ -13,15 +14,13 @@ import io.github.yeyi.agent.tool.ToolExecutionResult
  * 避免在每个 `object : AgentHook` 处重复 6 个空 override。
  */
 internal open class EmptyAgentHook : AgentHook {
-    override suspend fun beforeMemoryCompress(
-        context: AgentContext,
-        summaries: List<Summary>,
-    ) {
+    override suspend fun beforeMemoryCompress(context: AgentContext) {
     }
 
     override suspend fun afterMemoryCompress(
         context: AgentContext,
-        summaries: List<Summary>,
+        summary: Summary?,
+        compressed: List<MemoryEntry>,
     ) {
     }
 

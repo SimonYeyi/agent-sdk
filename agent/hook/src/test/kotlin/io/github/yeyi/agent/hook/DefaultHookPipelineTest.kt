@@ -10,6 +10,7 @@ import io.github.yeyi.agent.llm.ContentPart
 import io.github.yeyi.agent.llm.FinishReason
 import io.github.yeyi.agent.llm.ToolCall
 import io.github.yeyi.agent.llm.text
+import io.github.yeyi.agent.memory.MemoryEntry
 import io.github.yeyi.agent.memory.Summary
 import io.github.yeyi.agent.tool.ToolExecutionResult
 import kotlinx.coroutines.CancellationException
@@ -482,9 +483,9 @@ class DefaultHookPipelineTest {
         val a = RecordingHook("a")
         val b = RecordingHook("b")
         val composite = DefaultHookPipeline(listOf(a, b))
-        val summaries = listOf(Summary("sum1"), Summary("sum2"))
-        composite.beforeMemoryCompress(context(1), summaries)
-        composite.afterMemoryCompress(context(1), summaries)
+        val compressed = listOf(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("u1")))))
+        composite.beforeMemoryCompress(context(1))
+        composite.afterMemoryCompress(context(1), Summary("sum1"), compressed)
         assertEquals(
             listOf(
                 "a:beforeMemoryCompress",
@@ -533,7 +534,7 @@ class DefaultHookPipelineTest {
         val composite = DefaultHookPipeline(listOf(parentHook))
         composite.beforeLlmCall(context(1), request)
         composite.afterLlmResponse(context(1), emptyResponse())
-        composite.beforeMemoryCompress(context(1), emptyList())
+        composite.beforeMemoryCompress(context(1))
         assertEquals(
             listOf("BeforeLlmCall", "AfterLlmResponse", "BeforeMemoryCompress"),
             parentHook.recorded

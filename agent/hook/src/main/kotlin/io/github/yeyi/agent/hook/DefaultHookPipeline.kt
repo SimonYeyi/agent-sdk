@@ -6,6 +6,7 @@ import io.github.yeyi.agent.AgentHook
 import io.github.yeyi.agent.llm.ChatRequest
 import io.github.yeyi.agent.llm.ChatResponse
 import io.github.yeyi.agent.llm.ToolCall
+import io.github.yeyi.agent.memory.MemoryEntry
 import io.github.yeyi.agent.memory.Summary
 import io.github.yeyi.agent.tool.ToolExecutionResult
 import kotlin.reflect.KClass
@@ -111,12 +112,16 @@ internal class DefaultHookPipeline(
 
     // ==================== AgentHook 实现（委托给 run） ====================
 
-    override suspend fun beforeMemoryCompress(context: AgentContext, summaries: List<Summary>) {
-        run(AgentHookEvent.BeforeMemoryCompress(summaries), HookContext(context))
+    override suspend fun beforeMemoryCompress(context: AgentContext) {
+        run(AgentHookEvent.BeforeMemoryCompress, HookContext(context))
     }
 
-    override suspend fun afterMemoryCompress(context: AgentContext, summaries: List<Summary>) {
-        run(AgentHookEvent.AfterMemoryCompress(summaries), HookContext(context))
+    override suspend fun afterMemoryCompress(
+        context: AgentContext,
+        summary: Summary?,
+        compressed: List<MemoryEntry>,
+    ) {
+        run(AgentHookEvent.AfterMemoryCompress(summary, compressed), HookContext(context))
     }
 
     override suspend fun beforeLlmCall(
