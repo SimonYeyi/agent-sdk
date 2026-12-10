@@ -66,6 +66,17 @@ class SharedMemorySaveToolTest {
     ): SharedMemorySaveTool =
         SharedMemorySaveTool(loader, maxFileCharSize, provider)
 
+    // ---------- 工具描述 ----------
+
+    @Test
+    fun `the description carries what to remember and what not to`() = runTest {
+        val text = tool(SharedMemoryLoader.create(FakeSharedMemoryStore(), 5)).description
+
+        // 触发清单与排除项从 guide 搬到这里:模型要调 save 时,描述就在眼前
+        assertTrue("用户的个人信息" in text, text)
+        assertTrue("不要记" in text, text)
+    }
+
     // ---------- 新建 / 追加 ----------
 
     @Test

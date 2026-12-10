@@ -131,6 +131,16 @@ class SharedMemoryPluginTest {
     }
 
     @Test
+    fun `the guidance points at the save tool instead of listing what to remember`() {
+        val (context, _) = install(FakeSharedMemoryStore())
+
+        // 该记什么/不要记什么只写在 save 描述里:guide 只提醒时机并指向工具
+        val text = context.persona.toString()
+        assertTrue("该工具描述" in text, text)
+        assertFalse("用户的个人信息" in text, text)
+    }
+
+    @Test
     fun `install creates an empty user template when user md is missing`() {
         val store = FakeSharedMemoryStore()
 
