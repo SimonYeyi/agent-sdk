@@ -40,7 +40,9 @@ import java.util.WeakHashMap
  * 二者没有「不提供」概念，恒存在（默认空表，空表即无工具 / 无 hooks），因此没有 null 态。
  * MCP 与其它通道同受此约束（runtime 无表 → 该 agent 无 MCP 能力），只是非空名单为承载
  * 内联条目恒建私有表、引用名可由 [update] 补入，属实现细节（见 [mcpRegistry]）。LLM 是
- * 单槽而非表：Ref 形态在全局表为 null 时 resolve 直接失败，不存在「不提供」的可用形态。
+ * 单槽而非表：Ref 形态在全局表为 null 时 resolve 直接失败，不存在「不提供」的可用形态；
+ * 定义省略 provider（null）时 resolve 取全局表默认（[LlmProviderRegistry.getDefault]，
+ * 注册顺序第一个），[update] 换表后跟随新表默认，无默认可选时才失败。
  *
  * scope 的关联显式管理：[AgentScope.spawn] 组装时把 scope 登记进本 runtime（[add]），
  * 产物 shutdown 时自动移出（[remove]）——登记是强持有，跟随产物生命周期，
@@ -78,7 +80,7 @@ import java.util.WeakHashMap
  *   私有表（承载完整形态条目），引用名可由 [update] 补入
  * @param llmProviderRegistry 全局 LLM provider 注册表；[AgentDefinition.LlmProvider.Ref]
  *   引用条目在 resolve 时按 name 关联实例，[update] 重载时按同名替换落到已跟踪 scope
- *   （含未 spawn）的槽
+ *   （含未 spawn）的槽；定义省略 provider 时取本表默认（注册顺序第一个）
  * @param hookPipeline 运行时观察/介入 hook 的基础表，恒存在（默认空表，空表即无 hooks）；
  *   resolve 时每个 scope 复制一份私有流水线，[update] 按 name 同步差异
  * @param sharedMemory 跨会话共享记忆配置；null 表示不安装该插件（所有 agent 都没有共享
@@ -130,10 +132,11 @@ public class AgentRuntime(
     /**
      * 全局 LLM provider 注册表；[AgentDefinition.LlmProvider.Ref] 引用条目在 resolve 时按
      * name 关联同名实例（按引用共享）。scope 侧是单实例槽（[AgentScope.llmProvider]）而非
-     * 私有表：[update] 重载本表时按各 scope 的 Ref 名做同名替换，查无该名字时保持旧实例
-     * （LLM 是运行必需组件，移除不跟随）。槽的 setter 为 internal，写入入口仅 [update]——
-     * 定义里的 Ref 名是准绳。为 null 时 Ref 形态在 resolve 即失败（LLM 无「不提供」的
-     * 可用形态）；Defined（内联）不依赖本表。
+     * 私有表：[update] 重载本表时按各 scope 定义查新表——Ref 按名替换，定义省略 provider
+     * 则跟本表默认（[LlmProviderRegistry.getDefault]），查无时保持旧实例（LLM 是运行必需
+     * 组件，移除不跟随）。槽的 setter 为 internal，写入入口仅 [update]。本身为 null 时
+     * Ref 与缺省两种形态在 resolve 即失败（LLM 无「不提供」的可用形态）；Defined（内联）
+     * 不依赖本表。
      */
     public var llmProviderRegistry: LlmProviderRegistry? = llmProviderRegistry
         private set

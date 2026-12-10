@@ -87,6 +87,13 @@ public class BossAgentBuilder internal constructor() {
         modalityAdapter0 = adapter
     }
 
+    /**
+     * 运行时观察/介入 hook；同一个实例同时挂到 boss 与每个 worker（每次派发新建）。
+     *
+     * 按引用共享：boss 与 worker 的 LLM 调用、工具调用都会经过它，审批拒绝（如
+     * ApprovalHook）同样作用于 worker 的工具调用。因此传入实例需支持并发使用；需要按
+     * agent 隔离时传 `HookPipeline.copy()`，也不要在高频派发期间对同一实例 register。
+     */
     public fun hook(value: AgentHook) {
         hook0 = value
     }

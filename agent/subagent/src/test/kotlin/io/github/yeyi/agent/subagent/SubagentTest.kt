@@ -30,9 +30,7 @@ import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
-import kotlin.test.assertNotEquals
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -334,7 +332,10 @@ class SubagentTest {
         StubSubagent("coder").activate(SubagentTask("x"), SubagentContext(parent))
 
         assertEquals(1, observedAgentIds.size, "子 agent 的 LLM 调用应经过父 agent 的 hook")
-        assertNotEquals("main-agent", observedAgentIds.single(), "事件应来自子 agent 自己的上下文")
+        assertEquals(
+            "main-agent/subagent/coder", observedAgentIds.single(),
+            "子 agent 的 agentId 由父 agentId 派生，日志与审批可回溯",
+        )
     }
 
     @Test

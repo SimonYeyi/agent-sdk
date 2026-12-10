@@ -49,6 +49,9 @@ public interface Subagent : Capability<SubagentTask, SubagentContext> {
         val instruction = load()
 
         val sub = agent {
+            // 身份从父派生：hook / 审批日志里的 agentId 能回溯到父会话与具体 subagent，
+            // 而不是一个一次性 UUID。
+            id("${context.agentContext.agentId}/subagent/$name")
             persona(AgentPersona(instruction).personality("寡言少语"))
             llmProvider(context.agentContext.llmProvider)
             // 随主 agent 的上下文透传：子 agent 的工具调用与 LLM 调用同样落在父 agent 的
