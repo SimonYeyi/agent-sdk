@@ -34,8 +34,8 @@ import kotlinx.coroutines.flow.Flow
 internal interface Beast : Agent, Agent.Shutdownable
 
 internal class Ox internal constructor(
-    private val llmProvider: LlmProvider,
     private val persona: AgentPersona,
+    private val llmProvider: LlmProvider,
     private val maxMemoryRounds: Int,
     private val maxIterations: Int,
     private val toolRegistry: ToolRegistry?,
@@ -64,8 +64,8 @@ internal class Ox internal constructor(
 }
 
 internal class Horse internal constructor(
-    private val llmProvider: LlmProvider,
     private val persona: AgentPersona,
+    private val llmProvider: LlmProvider,
     private val maxMemoryRounds: Int,
     private val maxIterations: Int,
     private val toolRegistry: ToolRegistry? = null,

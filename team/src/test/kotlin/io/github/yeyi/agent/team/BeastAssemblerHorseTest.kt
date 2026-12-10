@@ -1,5 +1,6 @@
 package io.github.yeyi.agent.team
 
+import io.github.yeyi.agent.AgentPersona
 import io.github.yeyi.agent.AgentQuery
 import io.github.yeyi.agent.fakes.FakeLlmProvider
 import io.github.yeyi.agent.llm.ChatMessage
@@ -26,6 +27,7 @@ import org.junit.Test
 import java.nio.file.Files
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
 import kotlin.test.assertNull
@@ -430,6 +432,38 @@ class BeastAssemblerHorseTest {
         val loadTool = provider.recordedRequests.first().tools.single { it.name == "load_shared_memory" }
         assertTrue("travel" in loadTool.description, "load tool description: ${loadTool.description}")
     }
+
+    @Test
+    fun subagentLoadReplacesDefaultRole() = runBlocking<Unit> {
+        // subagent 的 load() 已是完整人设：走 role 整体替换，不能与默认「牛马」叠加。
+        val subagentReg = SubagentRegistry().apply {
+            register(fakeSubagent("reviewer", subagentTools = null))
+        }
+        val assembler = makeAssembler(subagentRegistry = subagentReg)
+
+        val persona = personaOf(assembler.assemble(Selection.Subagent("reviewer")))
+
+        assertEquals("subagent instruction for reviewer", persona.role)
+        assertFalse(persona.toString().contains("牛马"), "persona: $persona")
+    }
+
+    @Test
+    fun skillLoadKeepsDefaultRoleAsInstructions() = runBlocking<Unit> {
+        val skillReg = SkillRegistry().apply {
+            register(fakeSkill("analyzer", standalone = false, loadResult = "analyzer instructions"))
+        }
+        val assembler = makeAssembler(skillRegistry = skillReg)
+
+        val persona = personaOf(assembler.assemble(Selection.Skill("analyzer")))
+
+        assertEquals("你是一个牛马，需努力完成任务，不可弄虚作假", persona.role)
+        assertTrue(persona.toString().contains("analyzer instructions"), "persona: $persona")
+    }
+
+    private fun personaOf(beast: Beast): AgentPersona =
+        Horse::class.java.getDeclaredField("persona")
+            .apply { isAccessible = true }
+            .get(beast) as AgentPersona
 
     private fun lazyTableOf(beast: Beast): LazyToolRegistry? =
         Horse::class.java.getDeclaredField("lazyToolRegistry")
