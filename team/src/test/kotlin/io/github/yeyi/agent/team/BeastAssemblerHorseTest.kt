@@ -504,6 +504,7 @@ class BeastAssemblerHorseTest {
 
     @Test
     fun skillLoadKeepsDefaultRoleAsInstructions() = runBlocking<Unit> {
+        // skill 的 load() 不替换 role，只作为 instructions 叠加在默认执行器约束之上。
         val skillReg = SkillRegistry().apply {
             register(fakeSkill("analyzer", standalone = false, loadResult = "analyzer instructions"))
         }
@@ -511,7 +512,11 @@ class BeastAssemblerHorseTest {
 
         val persona = personaOf(assembler.assemble(Selection.Skill("analyzer"), "task-1"))
 
-        assertEquals("你是一个牛马，需努力完成任务，不可弄虚作假", persona.role)
+        assertEquals("", persona.role)
+        assertTrue(
+            persona.toString().contains("你作为一个任务执行器，务必调用工具完成任务，仅口头回复视为任务失败"),
+            "persona: $persona",
+        )
         assertTrue(persona.toString().contains("analyzer instructions"), "persona: $persona")
     }
 

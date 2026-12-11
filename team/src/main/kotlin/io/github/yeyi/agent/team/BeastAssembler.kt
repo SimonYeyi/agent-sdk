@@ -139,7 +139,8 @@ internal class BeastAssembler(
      * [instructions] 来自 skill 的 `load()`：叠加在角色之上，作为行为要求。
      */
     private fun basePersona(role: String? = null, instructions: String? = null): AgentPersona =
-        AgentPersona(role ?: "你是一个牛马，需努力完成任务，不可弄虚作假")
+        AgentPersona(role ?: "")
             .personality("寡言少语")
+            .instructions("你作为一个任务执行器，务必调用工具完成任务，仅口头回复视为任务失败")
             .apply { instructions?.let { instructions(it) } }
 }
