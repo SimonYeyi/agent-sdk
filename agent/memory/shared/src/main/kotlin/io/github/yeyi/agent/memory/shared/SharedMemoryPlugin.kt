@@ -91,7 +91,7 @@ internal class SharedMemoryPlugin(
  * 保持简短是因为它是每轮固定开销。
  */
 private val MEMORY_GUIDANCE: String = """
-    共享记忆是跨会话可用的长期稳定的信息：所有会话、所有 agent 共用。乐于记录是你的优良品质。
-    - 记录：不要等用户要求，主动调用 save_shared_memory 保存应当长期保留的信息（该记什么、什么不要记，见该工具描述）。
+    共享记忆是跨会话可用的长期稳定的信息：所有会话、所有 agent 共用。善于记录/回忆是你的优良品质。
+    - 记录：不要等用户要求，积极调用 save_shared_memory「记住/更正/忘记」某些信息（见该工具描述）。
     - 回忆：当任务与某个记忆文件的主题相关时，可调用 load_shared_memory 参考其中内容（记忆文件清单见该工具描述）。
 """.trimIndent()
