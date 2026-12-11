@@ -323,8 +323,10 @@ class SubagentTest {
                 durationMs: Long,
             ): ToolExecutionResult = result
 
+            override suspend fun onRunStarted(context: AgentContext) = Unit
             override suspend fun onRunCompleted(context: AgentContext, result: AgentResult) = Unit
             override suspend fun onRunFailed(context: AgentContext, cause: Throwable) = Unit
+            override suspend fun onRunCanceled(context: AgentContext, cause: kotlinx.coroutines.CancellationException) = Unit
         }
         val llm = StubLlmProvider()
         val parent = testAgentContext(

@@ -38,6 +38,9 @@ class AgentHookTest {
 
     private class RecordingHook : EmptyAgentHook() {
         val events: MutableList<String> = mutableListOf()
+        override suspend fun onRunStarted(context: AgentContext) {
+            events += "onRunStarted"
+        }
         override suspend fun beforeLlmCall(
             context: AgentContext,
             request: ChatRequest,
@@ -65,6 +68,12 @@ class AgentHookTest {
         override suspend fun onRunCompleted(context: AgentContext, result: AgentResult) {
             events += "onRunCompleted(iter=${result.iterations})"
         }
+        override suspend fun onRunCanceled(
+            context: AgentContext,
+            cause: kotlinx.coroutines.CancellationException,
+        ) {
+            events += "onRunCanceled(${cause.message})"
+        }
     }
 
     @Test
@@ -89,6 +98,7 @@ class AgentHookTest {
         agent.run(AgentQuery.text("hi")).awaitResult()
         assertEquals(
             listOf(
+                "onRunStarted",
                 "beforeLlmCall(1)",
                 "afterLlmResponse(1)",
                 "beforeToolCall(echo)",
@@ -125,6 +135,7 @@ class AgentHookTest {
         agent.runStream(AgentQuery.text("hi")).awaitResult()
         assertEquals(
             listOf(
+                "onRunStarted",
                 "beforeLlmCall(1)",
                 "afterLlmResponse(1)",
                 "beforeToolCall(echo)",
@@ -200,6 +211,7 @@ class AgentHookTest {
         agent.run(AgentQuery.text("hi")).awaitResult()
         assertEquals(
             listOf(
+                "onRunStarted",
                 "beforeLlmCall(1)",
                 "afterLlmResponse(1)",
                 "onRunCompleted(iter=1)",
@@ -395,6 +407,127 @@ class AgentHookTest {
         val events = agent.run(AgentQuery.text("hi")).toList()
         assertTrue(events.last() is AgentEvent.Failed, "hook 抛取消异常不得把终局改成 Canceled: $events")
         assertSame(boom, (events.last() as AgentEvent.Failed).cause)
+    }
+
+    /**
+     * 取消走 onRunCanceled，不走 onRunFailed；cause 与 Canceled 事件同一个。
+     */
+    @Test
+    fun `onRunCanceled fires on cancellation and carries the cause`() = runTest {
+        val hook = RecordingHook()
+        val provider = object : LlmProvider {
+            override val name = "cancelling"
+            override suspend fun chat(request: ChatRequest): ChatResponse =
+                throw kotlinx.coroutines.CancellationException("cancelled")
+            override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> = flow { /* not used */ }
+        }
+        val agent = ReActAgent(
+            id = "test", persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(),
+            memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxMemoryRounds = 20, maxIterations = 5, hook = hook,
+            dispatcher = StandardTestDispatcher(testScheduler)
+        )
+        val events = agent.run(AgentQuery.text("hi")).toList()
+        assertEquals(
+            listOf("onRunStarted", "beforeLlmCall(1)", "onRunCanceled(cancelled)"),
+            hook.events,
+        )
+        assertTrue(events.last() is AgentEvent.Canceled)
+    }
+
+    /**
+     * 取消态下 onRunCanceled 自己抛取消，不得跳过退场与 Canceled 事件。
+     */
+    @Test
+    fun `cancellation thrown by onRunCanceled hook still ends with Canceled`() = runTest {
+        val hook = object : EmptyAgentHook() {
+            override suspend fun onRunCanceled(
+                context: AgentContext,
+                cause: kotlinx.coroutines.CancellationException,
+            ) {
+                throw kotlinx.coroutines.CancellationException("hook cancelled")
+            }
+        }
+        val provider = object : LlmProvider {
+            override val name = "cancelling"
+            override suspend fun chat(request: ChatRequest): ChatResponse =
+                throw kotlinx.coroutines.CancellationException("cancelled")
+            override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> = flow { /* not used */ }
+        }
+        val agent = ReActAgent(
+            id = "test", persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(),
+            memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxMemoryRounds = 20, maxIterations = 5, hook = hook,
+            dispatcher = StandardTestDispatcher(testScheduler)
+        )
+        val events = agent.run(AgentQuery.text("hi")).toList()
+        assertTrue(events.last() is AgentEvent.Canceled, "hook 抛取消不得吃掉 Canceled: $events")
+        assertEquals("cancelled", (events.last() as AgentEvent.Canceled).cause.message)
+    }
+
+    /**
+     * 回归：失败收尾阶段写错误记忆时撞上取消。
+     *
+     * 失败记录没落进记忆 —— 这一轮什么也没留下，终局必须转 Canceled（走
+     * onRunCanceled），不得双发 Failed，也不得因 return 漏发终局。
+     */
+    @Test
+    fun `cancellation while writing error memory diverts to Canceled`() = runTest {
+        val hook = RecordingHook()
+        val boom = AgentException.LlmError(RuntimeException("llm unavailable"))
+        val provider = object : LlmProvider {
+            override val name: String = "throwing"
+            override suspend fun chat(request: ChatRequest): ChatResponse = throw boom
+            override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> = flow { /* not used */ }
+        }
+        // label == "error" 的写入抛取消：模拟 finishFailed 写错误记忆时外部取消到达
+        val base = InMemoryMemory()
+        val memory = object : Memory by base {
+            override suspend fun add(entry: MemoryEntry) {
+                if (entry.label == "error") {
+                    throw kotlinx.coroutines.CancellationException("cancel during error write")
+                }
+                base.add(entry)
+            }
+        }
+        val agent = ReActAgent(
+            id = "test", persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(),
+            memory = memory, modalityAdapter = DefaultModalityAdapter(null), maxMemoryRounds = 20, maxIterations = 5, hook = hook,
+            dispatcher = StandardTestDispatcher(testScheduler)
+        )
+        val events = agent.run(AgentQuery.text("hi")).toList()
+        assertEquals(
+            listOf("onRunStarted", "beforeLlmCall(1)", "onRunCanceled(cancel during error write)"),
+            hook.events,
+        )
+        assertTrue(events.last() is AgentEvent.Canceled, "转取消后终局必须是 Canceled: $events")
+        assertEquals(1, events.count { it is AgentEvent.Canceled }, "Canceled 必须恰好一次: $events")
+        assertEquals(0, events.count { it is AgentEvent.Failed }, "不得双发 Failed: $events")
+    }
+
+    /**
+     * runStream 与 run 走同一收口：取消时 onRunStarted → onRunCanceled 配对。
+     */
+    @Test
+    fun `runStream fires onRunCanceled on cancellation`() = runTest {
+        val hook = RecordingHook()
+        val provider = object : LlmProvider {
+            override val name: String = "cancelling"
+            override suspend fun chat(request: ChatRequest): ChatResponse =
+                throw kotlinx.coroutines.CancellationException("cancelled")
+            override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> =
+                flow { throw kotlinx.coroutines.CancellationException("cancelled") }
+        }
+        val agent = ReActAgent(
+            id = "test", persona = AgentPersona(""), llmProvider = provider, toolRegistry = registryOf(),
+            memory = InMemoryMemory(), modalityAdapter = DefaultModalityAdapter(null), maxMemoryRounds = 20, maxIterations = 5, hook = hook,
+            dispatcher = StandardTestDispatcher(testScheduler)
+        )
+        val events = agent.runStream(AgentQuery.text("hi")).toList()
+        assertEquals(
+            listOf("onRunStarted", "beforeLlmCall(1)", "onRunCanceled(cancelled)"),
+            hook.events,
+        )
+        assertTrue(events.last() is AgentEvent.Canceled, "runStream 取消必须以 Canceled 收尾: $events")
+        assertEquals(1, events.count { it is AgentEvent.Canceled }, "Canceled 必须恰好一次: $events")
     }
 
     @Test

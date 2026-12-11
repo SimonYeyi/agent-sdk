@@ -9,6 +9,7 @@ import io.github.yeyi.agent.llm.ToolCall
 import io.github.yeyi.agent.memory.MemoryEntry
 import io.github.yeyi.agent.memory.Summary
 import io.github.yeyi.agent.tool.ToolExecutionResult
+import kotlinx.coroutines.CancellationException
 import kotlin.reflect.KClass
 
 /**
@@ -163,12 +164,20 @@ internal class DefaultHookPipeline(
         }
     }
 
+    override suspend fun onRunStarted(context: AgentContext) {
+        run(AgentHookEvent.RunStarted, HookContext(context))
+    }
+
     override suspend fun onRunCompleted(context: AgentContext, result: AgentResult) {
         run(AgentHookEvent.RunCompleted(result), HookContext(context))
     }
 
     override suspend fun onRunFailed(context: AgentContext, cause: Throwable) {
         run(AgentHookEvent.RunFailed(cause), HookContext(context))
+    }
+
+    override suspend fun onRunCanceled(context: AgentContext, cause: CancellationException) {
+        run(AgentHookEvent.RunCanceled(cause), HookContext(context))
     }
 }
 

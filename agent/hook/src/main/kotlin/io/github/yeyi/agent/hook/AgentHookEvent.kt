@@ -7,6 +7,7 @@ import io.github.yeyi.agent.llm.ToolCall
 import io.github.yeyi.agent.memory.MemoryEntry
 import io.github.yeyi.agent.memory.Summary
 import io.github.yeyi.agent.tool.ToolExecutionResult
+import kotlinx.coroutines.CancellationException
 
 /**
  * Agent 生命周期事件。
@@ -68,6 +69,9 @@ public sealed interface AgentHookEvent : HookEvent {
             copy(result = newResult as ToolExecutionResult)
     }
 
+    /** Agent 一轮 run 开始时触发。 */
+    public data object RunStarted : AgentHookEvent
+
     /** Agent 成功完成时触发，对应 [AgentResult] 正常返回。 */
     public data class RunCompleted(
         val result: AgentResult
@@ -76,5 +80,16 @@ public sealed interface AgentHookEvent : HookEvent {
     /** Agent 执行失败时触发，error 为触发失败的原始异常。 */
     public data class RunFailed(
         val error: Throwable
+    ) : AgentHookEvent
+
+    /**
+     * Agent 一轮 run 被取消时触发。
+     *
+     * 与本事件同批回调在 NonCancellable 上下文中执行，应尽快返回，避免延迟终端事件。
+     *
+     * @param cause 取消异常，与 [io.github.yeyi.agent.AgentEvent.Canceled] 携带的是同一个
+     */
+    public data class RunCanceled(
+        val cause: CancellationException
     ) : AgentHookEvent
 }

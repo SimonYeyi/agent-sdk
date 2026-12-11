@@ -7,6 +7,7 @@ import io.github.yeyi.agent.log.log
 import io.github.yeyi.agent.memory.MemoryEntry
 import io.github.yeyi.agent.memory.Summary
 import io.github.yeyi.agent.tool.ToolExecutionResult
+import kotlinx.coroutines.CancellationException
 
 /**
  * Agent 生命周期回调。不提供默认实现（包括参数），保证下游正确感知修改。
@@ -15,10 +16,22 @@ import io.github.yeyi.agent.tool.ToolExecutionResult
  * 1. Hook 抛异常不影响主流程,会被 SDK 吞掉并 log
  * 2. Hook 不应阻塞/sleep,可能影响 agent 延迟
  * 3. Hook 不能修改 memory([AgentContext.memory] 是只读包装器,调用 add/clear 会抛异常)
- * 4. 调用顺序: beforeLlmCall → afterLlmResponse → (beforeToolCall → afterToolCall)* → onRunCompleted
+ * 4. 调用顺序: onRunStarted → beforeLlmCall → afterLlmResponse → (beforeToolCall → afterToolCall)*
+ *    → onRunCompleted / onRunFailed / onRunCanceled 三选一
  *    - beforeMemoryCompress → afterMemoryCompress (压缩或裁剪时,0 或多次;不压缩则不触发)
- * 5. 记忆压缩的 before 不保证有对应 after：压缩过程中抛出非溢出异常（如摘要生成失败）时，
- *    只触发 beforeMemoryCompress，afterMemoryCompress 不会执行
+ *    - 与事件流的相对位置（指 Agent 内部的调用/入队顺序，不是收集方的观察顺序）：开始事件先入队
+ *      再调 before hook，结束事件在 after hook 返回后才入队，携带其最终结果 ——
+ *      [AgentEvent.ToolCallStart] → beforeToolCall → 执行 → afterToolCall → [AgentEvent.ToolCallEnd]；
+ *      [AgentEvent.MemoryCompressing] → beforeMemoryCompress → afterMemoryCompress →
+ *      [AgentEvent.MemoryCompressed]；整轮同理：[AgentEvent.Initial] → onRunStarted 开场，
+ *      onRunCompleted / onRunFailed / onRunCanceled 之后发 [AgentEvent.Final] /
+ *      [AgentEvent.Failed] / [AgentEvent.Canceled] 收尾。事件经通道异步投递，
+ *      收集方的观察时刻取决于调度 —— 需要与执行严格同步的语义时用 hook，不要依赖事件的到达时机
+ * 5. before 不保证有对应 after：执行中途抛异常时，已触发的 before 不会跟随 after，
+ *    异常统一由 onRunFailed 收口，取消由 [onRunCanceled] 收口。例如：beforeLlmCall 之后
+ *    LLM 调用抛非溢出异常、beforeMemoryCompress 之后摘要生成抛异常。工具是例外 ——
+ *    工具执行的异常会被 ToolRegistry 转为 isError 结果，afterToolCall 与 ToolCallEnd
+ *    仍会执行，只有取消才跳过
  *
  * 工具调用拦截语义(v1.1):
  * - [beforeToolCall] 返回 `null` → 继续走真实工具执行
@@ -32,16 +45,23 @@ import io.github.yeyi.agent.tool.ToolExecutionResult
  * 错误语义:
  * - onRunFailed 在主流程 emit `Failed` 事件前调用;cause 为触发失败的原始 [Throwable]
  *   (可能是 [AgentException] 家族成员,也可能是任意其他异常,由调用方自行判型)
- * - onRunFailed 不接收 CancellationException(由结构化并发保证)
+ * - onRunFailed 不接收 CancellationException(由结构化并发保证),取消走 [onRunCanceled]
  * - 工具执行错误若被 SDK 转换为 ToolExecutionResult(isError=true)不会触发 onRunFailed;只有真正
  *   抛出的异常才会触发
  *
+ * 取消语义:
+ * - onRunCanceled 接收取消异常,在 [AgentEvent.Canceled] 发出前调用;与 [onRunCompleted] /
+ *   [onRunFailed] 三选一
+ * - 本回调在 NonCancellable 上下文中执行: hook 内的挂起点不会因取消被打断,但此时 run
+ *   已结束,应尽快返回,避免延迟 Canceled 事件送达
+ * - 执行体从未启动(LAZY job 在派发前被取消)时只发 Canceled 事件,不触发本回调
+ *
  * 终止语义:
+ * - onRunStarted 与三终态构成完整生命周期:[onRunStarted] 一次,终态三选一一次
  * - onRunCompleted 仅在成功完成时触发(对应 AgentResult 正常返回)
- * - 若需保证终止埋点,使用调用方的 try/finally 包装 agent.run,或依赖 onRunFailed 处理失败路径
  *
  * v1 实现范围:
- * - 仅 `run` 路径触发上述回调;`runStream` 在 v1.x 中暂不触发 hook(由 v1.1 任务补齐)
+ * - `run` 与 `runStream` 均触发上述回调
  *
  * 接入方式:
  * - ReActAgent 构造器只接受单个 [AgentHook](默认 agent 模块内部的空实现);如需挂载多个 hook,
@@ -110,9 +130,24 @@ public interface AgentHook {
         durationMs: Long,
     ): ToolExecutionResult
 
+    /**
+     * 一轮 run 开始 —— 在本轮任何实际工作之前触发,适合开 tracing span、初始化
+     * MDC / 计时器这类需要与执行严格同步的准备动作。
+     *
+     * 事件侧对应 [AgentEvent.Initial]: Initial 先入队,本回调随后执行。
+     */
+    public suspend fun onRunStarted(context: AgentContext)
+
     public suspend fun onRunCompleted(context: AgentContext, result: AgentResult)
 
     public suspend fun onRunFailed(context: AgentContext, cause: Throwable)
+
+    /**
+     * 一轮 run 被取消 —— 与 [onRunCompleted] / [onRunFailed] 三选一。
+     *
+     * @param cause 取消异常,与 [AgentEvent.Canceled] 携带的是同一个
+     */
+    public suspend fun onRunCanceled(context: AgentContext, cause: CancellationException)
 }
 
 /**
@@ -155,6 +190,9 @@ internal object NoOpAgentHook : AgentHook {
         durationMs: Long
     ): ToolExecutionResult = result
 
+    override suspend fun onRunStarted(context: AgentContext) {
+    }
+
     override suspend fun onRunCompleted(
         context: AgentContext,
         result: AgentResult
@@ -164,6 +202,12 @@ internal object NoOpAgentHook : AgentHook {
     override suspend fun onRunFailed(
         context: AgentContext,
         cause: Throwable
+    ) {
+    }
+
+    override suspend fun onRunCanceled(
+        context: AgentContext,
+        cause: CancellationException
     ) {
     }
 }

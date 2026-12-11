@@ -27,6 +27,11 @@ import kotlinx.coroutines.CancellationException
  * - 一次 run(Stream) 可能包含多个 [ToolCallExplanation] → [ToolCallStart] → [ToolCallEnd] 事件循环（多轮工具调用）
  * - 一个 [ToolCallExplanation] 后面可能跟着多个 [ToolCallStart] → [ToolCallEnd] 事件对（一次调用多个工具）
  * - 在途指令被消费（写入记忆）时会在轮次中途发出 [Steering]（位置不定，取决于指令何时被检查点消费）
+ * - 配对与异常：事件流只保证终局三选一（[Final] / [Failed] / [Canceled]）一定送达。
+ *   [ToolCallStart] / [ToolCallEnd] 正常路径下恒闭合 —— 工具执行抛出的异常会被转为
+ *   isError 结果走完本对，只有取消才会留下未闭合的 Start；[MemoryCompressing] /
+ *   [MemoryCompressed] 在异常路径上不保证闭合 —— 压缩中途抛异常（如摘要生成失败）时，
+ *   已发出的 MemoryCompressing 不会再跟随 MemoryCompressed，本次 run 以 [Failed] 收尾
  */
 public sealed interface AgentEvent {
     /** 用户输入事件,首次循环前发出 */
