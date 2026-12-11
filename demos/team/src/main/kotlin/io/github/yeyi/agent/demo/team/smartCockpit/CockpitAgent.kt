@@ -5,6 +5,7 @@ import io.github.yeyi.agent.config.AgentRegistry
 import io.github.yeyi.agent.config.AgentRuntime
 import io.github.yeyi.agent.demo.team.BuildConfig
 import io.github.yeyi.agent.genui.tool.GenUiTool
+import io.github.yeyi.agent.hook.HookPipeline
 import io.github.yeyi.agent.memory.Memory
 import io.github.yeyi.agent.memory.shared.SharedMemoryConfig
 import io.github.yeyi.agent.skill.SkillRegistry
@@ -80,6 +81,9 @@ object CockpitAgent {
             register(CockpitSubagents.MediaExpertSubagent())
             register(CockpitSubagents.NavigationExpertSubagent())
         },
+        // 日志 hook：resolve 时每个 scope 各拿一份私有副本，boss 与它派出的 worker 都挂上，
+        // 工具/LLM 调用可按 agentId 回溯。
+        hookPipeline = HookPipeline(logging = true),
         // 固定目录（不按 session 分）：同一目录在进程内落到同一个 loader，boss 与它派出的
         // worker 读写同一份跨会话记忆。
         sharedMemory = SharedMemoryConfig(sharedMemoryDir),
