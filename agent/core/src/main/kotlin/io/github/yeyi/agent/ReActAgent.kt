@@ -213,42 +213,9 @@ public class ReActAgent internal constructor(
             try {
                 loop(turn)
             } catch (e: CancellationException) {
-                // 取消：修复孤儿记忆后以 Canceled 事件送达（NonCancellable 屏蔽取消态）。
-                withContext(NonCancellable) {
-                    // 修复失败只记日志：终局事件优先，不能因修复异常丢掉它。
-                    runCatching { RepairedMemory.repairOrphans(memory, RepairedMemory.CANCELLED) }
-                        .getOrElse { log.warn("repair orphans on cancel failed", it) }
-                    // 先还槽、后发终局事件：终局事件发出即代表回合已结束、槽位已还，
-                    // 收集方收到 Canceled 即可立即开下一轮。
-                    retireTurn(turn)
-                    turn.events.emit(AgentEvent.Canceled(e))
-                }
+                finishCanceled(turn, e)
             } catch (e: Throwable) {
-                // 错误伪装成 Assistant 消息写入记忆：错误发生在助手侧执行链路，模型第二轮
-                // 看到的是「我上一轮输出了错误」，可据此重试/澄清；UI 按 "error" label 渲染错误气泡。
-                // 写入失败只记日志：终局事件优先，不能因写记忆失败丢掉它。
-                try {
-                    ChatMessage.Assistant(e.message ?: e.toString()).addToMemory(memory, "error")
-                } catch (t: CancellationException) {
-                    // 取消优先于失败：写记忆时撞上取消 → 失败记录没落进记忆，
-                    // 这一轮什么也没留下 → 以 Canceled 收尾。
-                    throw t
-                } catch (t: Throwable) {
-                    log.warn("write error message to memory failed", t)
-                }
-                // 失败记录已落进记忆 → 这一轮留下了失败的事实 → 终局必须是 Failed：
-                // hook 处的取消（hook 体内的挂起点被取消投递）不覆盖已成立的失败。
-                // hook 必须在 retireTurn 之前调 —— 若挪到 retireTurn 之后，
-                // 终局兜底的判据（槽位仍是本轮）不成立，终局事件一个都不发。
-                try {
-                    hook.safeInvoke { onRunFailed(turn.iterationContext, e) }
-                } catch (t: CancellationException) {
-                    // 终局事件优先：吞掉这次取消，Failed 仍要送达
-                    // （emit 走无界缓冲，不挂起、不看取消态）。
-                    log.warn("onRunFailed hook cancelled", t)
-                }
-                retireTurn(turn)
-                turn.events.emit(AgentEvent.Failed(e))
+                finishFailed(turn, e)
             }
         }
         // 先登记 job、再 CAS 占槽：写 job 先于写槽位，经 activeTurn 观察到轮次的读者
@@ -258,11 +225,10 @@ public class ReActAgent internal constructor(
             job.cancel()
             error("Concurrent run not supported: another run is active, rejected: ${turn.query}")
         }
-        // 终局兜底：终局事件没发出去时补发。两种触发：
-        // - 执行体从未跑起来（LAZY job 在派发前被取消）；
-        // - 终局路径中途抛取消异常外抛（如失败分支写记忆时撞上取消 —— 失败记录
-        //   没落进记忆，这一轮什么也没留下，故以 Canceled 收尾）。
-        // 两种情况下都没有终局事件，收集方将永久挂起。
+        // 终局兜底：执行体从未跑起来（LAZY job 在派发前被取消）时补发 Canceled ——
+        // 此时没有终局事件，收集方将永久挂起。执行体启动后的取消（含失败分支写记忆
+        // 撞取消）都在 finishCanceled 里显式收口，不会走到这里；因此本兜底也不调 hook：
+        // 从未 onRunStarted 的轮次，按配对原则本就不该有终态 hook。
         // 槽位仍是本回合 ⟺ 还没人还过槽 ⟺ 终局事件尚未发出：补发终局 + 还槽；
         // 正常路径槽已还，判别名不成立即跳过，不会双发终局。
         // ⟹ 终局路径必须"先 retireTurn、再发终局事件"：反过来（先还槽、事件还没发
@@ -280,12 +246,73 @@ public class ReActAgent internal constructor(
     }
 
     /**
+     * 取消收口 —— 修复孤儿记忆 → onRunCanceled → 退场 → Canceled 事件。
+     *
+     * 两条来源共用: 执行体抛取消(正常取消路径)、失败分支写错误记忆时撞上取消
+     * (失败记录没落进记忆, 这一轮什么也没留下)。后者不走终局兜底 —— 兜底是同步
+     * 回调, 无法调用 suspend 的 [AgentHook.onRunCanceled]。
+     *
+     * 全程 [NonCancellable]: 取消态下挂起调用会立即抛取消, 收口必须落地。
+     */
+    private suspend fun finishCanceled(turn: AgentTurn, cause: CancellationException) {
+        withContext(NonCancellable) {
+            // 修复失败只记日志：终局事件优先，不能因修复异常丢掉它。
+            runCatching { RepairedMemory.repairOrphans(memory, RepairedMemory.CANCELLED) }
+                .getOrElse { log.warn("repair orphans on cancel failed", it) }
+            // 与失败路径同序：先让 hook 收口，再退场、发终局事件。
+            // 已是取消路径，hook 自身抛出的取消（如清理超时）不构成新信息，静默吞掉。
+            runCatching { hook.safeInvoke { onRunCanceled(turn.iterationContext, cause) } }
+            // 先还槽、后发终局事件：终局事件发出即代表回合已结束、槽位已还，
+            // 收集方收到 Canceled 即可立即开下一轮。
+            retireTurn(turn)
+            turn.events.emit(AgentEvent.Canceled(cause))
+        }
+    }
+
+    /**
+     * 失败收口 —— 错误写入记忆 → onRunFailed → 退场 → Failed 事件。
+     *
+     * 与 [finishCanceled] 对称。写入错误记忆时撞上取消, 改由 [finishCanceled] 收尾
+     * (失败记录没落进记忆, 这一轮什么也没留下)。工具执行错误已被 registry 转成
+     * isError 结果, 不会走到这里。
+     */
+    private suspend fun finishFailed(turn: AgentTurn, cause: Throwable) {
+        // 错误伪装成 Assistant 消息写入记忆：错误发生在助手侧执行链路，模型第二轮
+        // 看到的是「我上一轮输出了错误」，可据此重试/澄清；UI 按 "error" label 渲染错误气泡。
+        // 写入失败只记日志：终局事件优先，不能因写记忆失败丢掉它。
+        try {
+            ChatMessage.Assistant(cause.message ?: cause.toString()).addToMemory(memory, "error")
+        } catch (t: CancellationException) {
+            // 取消优先于失败：写记忆时撞上取消 → 失败记录没落进记忆，
+            // 这一轮什么也没留下 → 以 Canceled 收尾。显式收口而非外抛依赖
+            // 终局兜底：兜底是同步回调，无法调用 suspend 的 onRunCanceled。
+            finishCanceled(turn, t)
+            return
+        } catch (t: Throwable) {
+            log.warn("write error message to memory failed", t)
+        }
+        // 失败记录已落进记忆 → 这一轮留下了失败的事实 → 终局必须是 Failed：
+        // hook 处的取消（hook 体内的挂起点被取消投递）不覆盖已成立的失败。
+        // hook 必须在 retireTurn 之前调 —— 若挪到 retireTurn 之后，
+        // 终局兜底的判据（槽位仍是本轮）不成立，终局事件一个都不发。
+        try {
+            hook.safeInvoke { onRunFailed(turn.iterationContext, cause) }
+        } catch (t: CancellationException) {
+            // 终局事件优先：吞掉这次取消，Failed 仍要送达
+            // （emit 走无界缓冲，不挂起、不看取消态）。
+            log.warn("onRunFailed hook cancelled", t)
+        }
+        retireTurn(turn)
+        turn.events.emit(AgentEvent.Failed(cause))
+    }
+
+    /**
      * 轮次退场 —— 还槽（认人）+ 关信箱。
      *
      * **幂等**，调用多处：
      * - [finalize] 在闸内调它（**发终局事件之前**）—— 投递被挡在闸外，
      *   故 `steer() == false` 蕴含"信箱已关、槽位已空"；
-     * - 取消 / 失败路径在发终局事件之前调它；
+     * - [finishCanceled] / [finishFailed] 在发终局事件之前调它；
      * - 执行体从未启动的兜底路径（见 [runTurn] 的终局兜底分支）调它。
      * 两件事各自幂等（认人 CAS、信箱 close），二次调用无害。
      *
@@ -316,6 +343,9 @@ public class ReActAgent internal constructor(
         turn.iterationContext = buildContext(turn.iterations)
 
         turn.events.emit(AgentEvent.Initial(turn.query))
+
+        // 开始事件先入队、再调 hook（与 ToolCallStart / MemoryCompressing 同一方向）
+        hook.safeInvoke { onRunStarted(turn.iterationContext) }
 
         memory.attachHook(
             MemoryCompressProxyHook(hook) { turn.events.emit(it) },
@@ -546,8 +576,9 @@ public class ReActAgent internal constructor(
     ) : AgentHook by hook {
 
         override suspend fun beforeMemoryCompress(context: AgentContext) {
-            hook.safeInvoke { beforeMemoryCompress(context) }
+            // 事件对包裹 hook 对：开始事件先于 before hook，与 ToolCallStart 一致
             emit(AgentEvent.MemoryCompressing)
+            hook.safeInvoke { beforeMemoryCompress(context) }
         }
 
         override suspend fun afterMemoryCompress(
