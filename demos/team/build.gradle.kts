@@ -45,14 +45,6 @@ android {
         compose = true
         buildConfig = true
     }
-
-    testOptions {
-        unitTests {
-            // Robolectric 需要 Android 资源与 merged manifest（ui-test-manifest 里的
-            // ComponentActivity 声明）才能在 JVM 上跑 Compose 测试
-            isIncludeAndroidResources = true
-        }
-    }
 }
 
 kotlin {
@@ -96,9 +88,4 @@ dependencies {
     testImplementation(libs.kotlin.test.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.junit)
-    // Compose UI 测试：在 JVM 上跑（无需设备/模拟器）
-    testImplementation(libs.compose.ui.test.junit4)
-    testImplementation(libs.robolectric)
-    // createComposeRule 所需 ComponentActivity 的 manifest 声明
-    debugImplementation(libs.compose.ui.test.manifest)
 }
