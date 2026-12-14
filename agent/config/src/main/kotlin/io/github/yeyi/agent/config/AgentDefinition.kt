@@ -36,8 +36,8 @@ public data class AgentDefinition(
     val instructions: String? = null,
     /**
      * LLM provider 配置，两种形态（见 [LlmProvider]）：
-     * - [LlmProvider.Ref]：引用形态，只含名字，从 [AgentRuntime.llmProviderRegistry]
-     *   关联同名全局实例（按引用共享）；
+     * - [LlmProvider.Ref]：引用形态，含名字与可选模型覆盖，从 [AgentRuntime.llmProviderRegistry]
+     *   关联同名全局实例（纯引用按引用共享；带模型覆盖时派生独享实例）；
      * - [LlmProvider.Defined]：完整形态，内联厂商配置，本 agent 独享实例。
      *
      * null（缺省）表示使用 runtime 全局表的默认——注册顺序第一个
@@ -69,9 +69,10 @@ public data class AgentDefinition(
     val mcps: List<Mcp>? = null,
 ) {
     /**
-     * LLM provider 条目 —— 双态：引用（仅名字）或完整（名字 + 厂商配置）。
+     * LLM provider 条目 —— 双态：引用（名字 + 可选模型覆盖）或完整（名字 + 厂商配置）。
      *
-     * JSON 里引用形态是字符串 `"my-gpt"`；完整形态是对象
+     * JSON 里引用形态是字符串 `"my-gpt"` 或 `"my-gpt.gpt-4o"`（以第一个 `.` 分隔名字与
+     * 覆盖模型）；完整形态是对象
      * `{"type": "openai", "name": "my-gpt", "baseUrl": ..., "model": ..., "apiKey": ...}`。
      * 引用条目从 [AgentRuntime.llmProviderRegistry] 关联同名全局配置。
      *
@@ -83,11 +84,32 @@ public data class AgentDefinition(
         /** 条目名字：引用形态即全局注册表里的名字；完整形态为用户自定义别名。 */
         public val name: String
 
-        /** 引用形态：仅名字，关联全局同名配置。JSON 里是字符串。 */
+        /**
+         * 引用形态：关联全局同名配置。
+         *
+         * JSON 里是字符串，格式为 `name` 或 `name.model`，以**第一个 `.`** 为界：
+         * - `name`：只引用全局 provider，不改其模型（[model] 为 null）；
+         * - `name.model`：引用全局 provider 并覆盖模型，`.` 后的整段是 [model]
+         *   （模型名本身可含 `.`，如 `gpt-4.5-preview`、`gemini-1.5-pro`）。
+         *
+         * [name] 是对 [LlmProviderRegistry] 全局同名实例的引用名。字符串形态用 `name.model` 点分隔，
+         * 故「引用名不含 `.`」是点分隔语法的约定，而非运行时约束：注册表不校验 name，含点 name 的
+         * provider 只能编程式引用、无法用字符串引用。反序列化按第一个 `.` 拆出 name 与 model；序列化
+         * 时校验 [name] 不含 `.`（含点引用名序列化后无法无损还原，故 fail-fast）。[model] 非 null 时
+         * resolve 会从全局同名实例派生出仅模型不同的新实例，其余连接配置沿用全局实例。
+         */
         @Serializable
-        public data class Ref(override val name: String) : LlmProvider
+        public data class Ref(
+            override val name: String,
+            val model: String? = null,
+        ) : LlmProvider
 
-        /** 完整形态：名字 + 厂商配置，本 agent 独享实例。JSON 里是带 `type` 判别符的对象。 */
+        /**
+         * 完整形态：名字 + 厂商配置。JSON 里是带 `type` 判别符的对象。
+         *
+         * [name] 经 [toLlmProvider] 组装全局 [LlmProviderRegistry] 时是 [Ref] 的引用名，故与 [Ref] 一样
+         * 不含 `.`（序列化/反序列化时校验）。
+         */
         @OptIn(ExperimentalSerializationApi::class)
         @Serializable
         @JsonClassDiscriminator("type")
@@ -125,8 +147,16 @@ public data class AgentDefinition(
             override fun serialize(encoder: Encoder, value: LlmProvider) {
                 require(encoder is JsonEncoder) { "LlmProvider only supports JSON serialization" }
                 val element = when (value) {
-                    is Ref -> JsonPrimitive(value.name)
-                    is Defined -> encoder.json.encodeToJsonElement(Defined.serializer(), value)
+                    is Ref -> {
+                        requireValidName(value.name)
+                        if (value.model == null) JsonPrimitive(value.name)
+                        else JsonPrimitive("${value.name}.${value.model}")
+                    }
+
+                    is Defined -> {
+                        requireValidName(value.name)
+                        encoder.json.encodeToJsonElement(Defined.serializer(), value)
+                    }
                 }
                 encoder.encodeJsonElement(element)
             }
@@ -135,10 +165,26 @@ public data class AgentDefinition(
                 require(decoder is JsonDecoder) { "LlmProvider only supports JSON deserialization" }
                 val element = decoder.decodeJsonElement()
                 return if (element is JsonPrimitive && element.isString) {
-                    Ref(element.content)
+                    parseRef(element.content)
                 } else {
                     decoder.json.decodeFromJsonElement(Defined.serializer(), element)
+                        .also { requireValidName(it.name) }
                 }
+            }
+
+            /** 校验引用名/定义名不含 `.`（点分隔语法要求，含点无法无损序列化还原）。 */
+            private fun requireValidName(name: String) {
+                require('.' !in name) { "LlmProvider name must not contain '.': '$name'" }
+            }
+
+            /** 解析引用字符串：`name` 或 `name.model`（按第一个 `.` 拆分）。 */
+            private fun parseRef(raw: String): Ref {
+                val dot = raw.indexOf('.')
+                if (dot < 0) return Ref(raw)
+                val name = raw.substring(0, dot)
+                val model = raw.substring(dot + 1)
+                require(model.isNotEmpty()) { "LlmProvider ref model must not be empty: '$raw'" }
+                return Ref(name, model)
             }
         }
     }
@@ -288,5 +334,9 @@ public fun AgentDefinition.Mcp.Defined.toMcp(): Mcp {
  * 共享、连接归 runtime，spawn/shutdown 不关闭。
  * @return [SpawnedAgent]，可通过 [Shutdownable.shutdown] 永久关闭并回收资源
  */
-public fun AgentDefinition.spawn(agentId: String, memory: Memory, runtime: AgentRuntime): SpawnedAgent =
+public fun AgentDefinition.spawn(
+    agentId: String,
+    memory: Memory,
+    runtime: AgentRuntime
+): SpawnedAgent =
     runtime.resolve(this, agentId, memory).spawn()

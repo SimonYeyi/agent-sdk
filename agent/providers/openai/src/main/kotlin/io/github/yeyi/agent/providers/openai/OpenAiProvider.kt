@@ -60,7 +60,10 @@ public class OpenAiProvider(
     private val model: String,
     private val thinking: Boolean = true,
     private val httpConfigure: (HttpClientConfig<*>.() -> Unit)? = null,
-) : LlmProvider {
+) : LlmProvider, LlmProvider.ModelOverridable {
+    override fun withModel(model: String): LlmProvider =
+        OpenAiProvider(name, baseUrl, apiKey, model, thinking, httpConfigure)
+
     private val httpClient: HttpClient by lazy {
         HttpClient(CIO) {
             httpConfigure?.invoke(this)

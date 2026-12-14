@@ -146,9 +146,9 @@ internal object AgentResolver {
 
     /**
      * 解析 LLM provider：引用形态（[AgentDefinition.LlmProvider.Ref]）从 runtime 全局注册表按名
-     * 关联实例（按引用共享）；完整形态（[AgentDefinition.LlmProvider.Defined]）直接构造运行时实例；
-     * 缺省（provider 为 null）取全局表的默认——注册顺序第一个（[LlmProviderRegistry.getDefault]），
-     * 这是契约本身，不告警。
+     * 关联实例（纯引用按引用共享；带模型覆盖时派生仅模型不同的独享实例）；完整形态
+     * （[AgentDefinition.LlmProvider.Defined]）直接构造运行时实例；缺省（provider 为 null）取
+     * 全局表的默认——注册顺序第一个（[LlmProviderRegistry.getDefault]），这是契约本身，不告警。
      *
      * LLM 是单实例（scope 持有单个 provider），引用未命中、或缺省时全局表为空即 fail-fast ——
      * 与 MCP 的「名单先声明、全局后注册，未命中只告警」不同：agent 必须有 LLM 才能运行，
@@ -156,9 +156,11 @@ internal object AgentResolver {
      */
     private fun resolveProvider(runtime: AgentRuntime, definition: AgentDefinition): LlmProvider {
         return when (val provider = definition.provider) {
-            is AgentDefinition.LlmProvider.Ref ->
-                runtime.llmProviderRegistry?.getOrNull(provider.name)
+            is AgentDefinition.LlmProvider.Ref -> {
+                val base = runtime.llmProviderRegistry?.getOrNull(provider.name)
                     ?: throw NoSuchElementException("Runtime LlmProvider not found: ${provider.name}")
+                resolveRefProvider(base, provider.model)
+            }
 
             is AgentDefinition.LlmProvider.Defined -> provider.toLlmProvider()
 
@@ -202,4 +204,18 @@ internal object AgentResolver {
         }
         return resolved
     }
+}
+
+/**
+ * 按 [AgentDefinition.LlmProvider.Ref.model] 从全局实例 [base] 派生最终 [LlmProvider]：
+ * [model] 为 null 时按引用共享 [base]；非 null 时要求 [base] 实现 [LlmProvider.ModelOverridable]，
+ * 派生仅模型不同的新实例（原实例不变），否则 fail-fast。
+ */
+internal fun resolveRefProvider(base: LlmProvider, model: String?): LlmProvider {
+    if (model == null) return base
+    val overridable = base as? LlmProvider.ModelOverridable
+        ?: throw UnsupportedOperationException(
+            "LlmProvider '${base.name}' does not support model override (ModelOverridable)"
+        )
+    return overridable.withModel(model)
 }

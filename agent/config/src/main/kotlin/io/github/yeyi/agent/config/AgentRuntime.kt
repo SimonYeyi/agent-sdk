@@ -259,8 +259,9 @@ public class AgentRuntime(
      * 也能塞入名单外实例，此不变式即被破坏。
      *
      * **LLM 单槽契约**：[llmProviders] 同样传全新表，但 scope 侧是单实例槽而非私有表，
-     * 不做增删——按各 scope 定义查新表：`Ref` 按名命中、定义未指定 provider（null）
-     * 则取新表默认（[LlmProviderRegistry.getDefault]，注册顺序第一个）；命中即写入槽，
+     * 不做增删——按各 scope 定义查新表：`Ref` 按名命中（带模型覆盖时派生仅模型不同的
+     * 实例）、定义未指定 provider（null）则取新表默认（[LlmProviderRegistry.getDefault]，
+     * 注册顺序第一个）；命中即写入槽，
      * 不做身份比较（赋同一实例是无害 no-op；下一轮请求经 [AgentScope.llmProvider] 返回的
      * 转发对象生效）；查无该名字/默认时保持旧实例不摘槽——LLM 是运行必需组件，全局移除
      * 不跟随，agent 继续用旧实例；`Defined`（内联独享）不跟随全局表。
@@ -380,6 +381,8 @@ public class AgentRuntime(
             snapshot.forEach { scope ->
                 val newLlmProvider = when (val definition = scope.definition.provider) {
                     is AgentDefinition.LlmProvider.Ref -> newTable.getOrNull(definition.name)
+                        ?.let { resolveRefProvider(it, definition.model) }
+
                     null -> newTable.getDefault()
                     // Defined 是内联独享实例，不参与全局表
                     is AgentDefinition.LlmProvider.Defined -> null

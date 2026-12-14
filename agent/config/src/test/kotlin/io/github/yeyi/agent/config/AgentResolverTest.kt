@@ -1583,6 +1583,53 @@ class AgentResolverTest {
     }
 
     @Test
+    fun `resolve with LlmProvider Ref and model derives overridden instance`() = runTest {
+        val base = OverridableLlm("stub", model = "base-model")
+        val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply { register(base) })
+        val definition = createTestDefinition().copy(
+            provider = AgentDefinition.LlmProvider.Ref(base.name, "gpt-4.5-preview")
+        )
+
+        val scope = runtime.resolveForTest(definition)
+
+        // 带模型覆盖：派生仅模型不同的独享实例，原全局实例不变
+        assertNotSame(base, scope.llmProvider)
+        assertEquals(base.name, scope.llmProvider.name)
+        assertEquals("gpt-4.5-preview", scope.llmProvider.chat(ChatRequest(messages = listOf())).message.content)
+        assertEquals("base-model", base.chat(ChatRequest(messages = listOf())).message.content)
+    }
+
+    @Test
+    fun `resolve with LlmProvider Ref model on non-overridable provider fails fast`() = runTest {
+        val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply { register(StubLlm) })
+        val definition = createTestDefinition().copy(
+            provider = AgentDefinition.LlmProvider.Ref(StubLlm.name, "gpt-4")
+        )
+
+        // 未实现 ModelOverridable 却要覆盖模型：fail-fast 而非静默沿用原模型
+        assertFailsWith<UnsupportedOperationException> { runtime.resolveForTest(definition) }
+    }
+
+    @Test
+    fun `update llmProviders reapplies model override to the new base`() = runTest {
+        val base = OverridableLlm("swap", model = "a")
+        val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply { register(base) })
+        val definition = createTestDefinition().copy(
+            provider = AgentDefinition.LlmProvider.Ref("swap", "b")
+        )
+        val scope = runtime.resolveForTest(definition)
+        assertEquals("b", scope.llmProvider.chat(ChatRequest(messages = listOf())).message.content)
+
+        // 换表后 base 变为回复 "c" 的新实例，但定义里的模型覆盖 "b" 仍要重放：
+        // 若 update 不重放覆盖，槽会拿到裸 base（"c"）
+        runtime.update(
+            llmProviders = LlmProviderRegistry().apply { register(OverridableLlm("swap", model = "c")) }
+        )
+
+        assertEquals("b", scope.llmProvider.chat(ChatRequest(messages = listOf())).message.content)
+    }
+
+    @Test
     fun `resolve with missing LlmProvider Ref fails fast`() = runTest {
         val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry())
         val definition = createTestDefinition().copy(provider = AgentDefinition.LlmProvider.Ref("missing"))
@@ -1730,6 +1777,20 @@ class AgentResolverTest {
             ChatResponse(message = ChatMessage.Assistant(marker), finishReason = FinishReason.Stop)
 
         override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> = flowOf()
+    }
+
+    /** 可覆写模型的 LLM：回复即当前模型名，withModel 派生同名同 baseUrl、仅模型不同的新实例。 */
+    private class OverridableLlm(
+        override val name: String,
+        private val baseUrl: String = "https://api.example.com",
+        private val model: String = "base-model",
+    ) : LlmProvider, LlmProvider.ModelOverridable {
+        override suspend fun chat(request: ChatRequest): ChatResponse =
+            ChatResponse(message = ChatMessage.Assistant(model), finishReason = FinishReason.Stop)
+
+        override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> = flowOf()
+
+        override fun withModel(model: String): LlmProvider = OverridableLlm(name, baseUrl, model)
     }
 }
 

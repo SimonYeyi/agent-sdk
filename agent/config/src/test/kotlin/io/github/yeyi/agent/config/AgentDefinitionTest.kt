@@ -3,6 +3,7 @@ package io.github.yeyi.agent.config
 import kotlinx.serialization.json.Json
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -319,6 +320,33 @@ class AgentDefinitionTest {
     }
 
     @Test
+    fun `LlmProvider Ref with model serializes as name-dot-model string`() {
+        val provider: AgentDefinition.LlmProvider = AgentDefinition.LlmProvider.Ref("my-gpt", "gpt-4.5-preview")
+
+        val jsonStr = json.encodeToString(provider)
+        val decoded = json.decodeFromString<AgentDefinition.LlmProvider>(jsonStr)
+
+        // 引用 + 模型覆盖：序列化为 "name.model"，模型名本身可含点（按第一个点拆分）
+        assertEquals("\"my-gpt.gpt-4.5-preview\"", jsonStr)
+        assertEquals(AgentDefinition.LlmProvider.Ref("my-gpt", "gpt-4.5-preview"), decoded)
+    }
+
+    @Test
+    fun `LlmProvider Ref with trailing dot fails deserialization`() {
+        assertFailsWith<IllegalArgumentException> {
+            json.decodeFromString<AgentDefinition.LlmProvider>("\"my-gpt.\"")
+        }
+    }
+
+    @Test
+    fun `LlmProvider Ref with dot in name fails serialization`() {
+        // 含点引用名序列化后无法无损还原（会被拆成 name+model），故 fail-fast
+        assertFailsWith<IllegalArgumentException> {
+            json.encodeToString<AgentDefinition.LlmProvider>(AgentDefinition.LlmProvider.Ref("my.provider", "gpt-4"))
+        }
+    }
+
+    @Test
     fun `LlmProvider Defined OpenAi serialization with type discriminator`() {
         val provider: AgentDefinition.LlmProvider = AgentDefinition.LlmProvider.Defined.OpenAi(
             name = "my-gpt",
@@ -348,6 +376,28 @@ class AgentDefinitionTest {
 
         val decoded = json.decodeFromString<AgentDefinition.LlmProvider>(jsonStr)
         assertEquals(provider, decoded)
+    }
+
+    @Test
+    fun `LlmProvider Defined name containing dot fails deserialization`() {
+        // Defined.name 会进全局 registry 被 Ref 引用，故序列化/反序列化时校验不含点
+        val jsonStr = """{"type":"openai","name":"my.gpt","baseUrl":"https://api.openai.com","model":"gpt-4","apiKey":"sk-test"}"""
+        assertFailsWith<IllegalArgumentException> {
+            json.decodeFromString<AgentDefinition.LlmProvider>(jsonStr)
+        }
+    }
+
+    @Test
+    fun `LlmProvider Defined name containing dot fails serialization`() {
+        val provider: AgentDefinition.LlmProvider = AgentDefinition.LlmProvider.Defined.OpenAi(
+            name = "my.gpt",
+            baseUrl = "https://api.openai.com",
+            model = "gpt-4",
+            apiKey = "sk-test"
+        )
+        assertFailsWith<IllegalArgumentException> {
+            json.encodeToString(provider)
+        }
     }
 
     @Test

@@ -51,7 +51,10 @@ public class AnthropicProvider(
     private val model: String,
     private val thinking: Boolean = true,
     private val httpConfigure: (HttpClientConfig<*>.() -> Unit)? = null,
-) : LlmProvider {
+) : LlmProvider, LlmProvider.ModelOverridable {
+    override fun withModel(model: String): LlmProvider =
+        AnthropicProvider(name, baseUrl, apiKey, model, thinking, httpConfigure)
+
     private val httpClient: HttpClient by lazy {
         HttpClient(CIO) {
             httpConfigure?.invoke(this)
