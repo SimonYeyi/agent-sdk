@@ -822,7 +822,12 @@ class AgentResolverTest {
 
         assertEquals(setOf("weather"), scope.mcpRegistry!!.all().map { it.name }.toSet())
 
-        runtime.update(mcps = mcpRegistry.copy().apply { register(createMcp("news")) })
+        runtime.update(
+            mcps = McpRegistry(ClientInfo("runtime", "1.0")).apply {
+                register(createMcp("weather"))
+                register(createMcp("news"))
+            }
+        )
 
         assertEquals(setOf("weather", "news"), scope.mcpRegistry!!.all().map { it.name }.toSet())
     }
@@ -837,7 +842,12 @@ class AgentResolverTest {
             createTestDefinition(mcps = listOf(AgentDefinition.Mcp.Ref("weather")))
         )
 
-        runtime.update(mcps = mcpRegistry.copy().apply { register(createMcp("other")) })
+        runtime.update(
+            mcps = McpRegistry(ClientInfo("runtime", "1.0")).apply {
+                register(createMcp("weather"))
+                register(createMcp("other"))
+            }
+        )
 
         assertEquals(setOf("weather"), scope.mcpRegistry!!.all().map { it.name }.toSet())
     }
@@ -1554,6 +1564,22 @@ class AgentResolverTest {
         assertSame(mcpA, scope.mcpRegistry!!.getOrNull("weather"))
         delay(100) // 给「误关闭」留暴露窗口
         assertFalse(transportA.closed)
+    }
+
+    @Test
+    fun `update with reused mcp instance fails fast`() {
+        runBlocking {
+            val mcpRegistry = McpRegistry(ClientInfo("runtime", "1.0")).apply {
+                register(createMcp("weather"))
+            }
+            val runtime = AgentRuntime(mcpRegistry = mcpRegistry)
+            runtime.resolveForTest(createTestDefinition(mcps = null))
+
+            // 复用旧实例（新容器 + 引用共享）：违反 MCP 全新实例契约，fail-fast 而非静默悬挂
+            assertFailsWith<IllegalArgumentException> {
+                runtime.update(mcps = mcpRegistry.copy())
+            }
+        }
     }
 
     @Test

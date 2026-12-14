@@ -353,6 +353,16 @@ public class AgentRuntime(
         }
         mcps?.let { newTable ->
             val oldTable = mcpRegistry
+            // 程序契约：真正重载（换新容器）时新表元素必须全新、不得复用旧实例——复用会在
+            // 下方 unregisterAll 关闭旧连接后，让 scope 留下「条目在、连接死」的悬挂。传同表
+            // 是 no-op（非重载，diff 为空），不受此约束。
+            if (oldTable !== null && oldTable !== newTable) {
+                val oldInstances = oldTable.all()
+                val reused = newTable.all().filter { new -> oldInstances.any { it === new } }
+                require(reused.isEmpty()) {
+                    "MCP reload must use fresh instances, not reuse old ones: ${reused.joinToString { it.name }}"
+                }
+            }
             mcpRegistry = newTable
             sync(
                 snapshot, oldTable, newTable,
