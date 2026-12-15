@@ -61,7 +61,7 @@ class SessionManagerTest {
     @Test
     fun `create should create a new session`() = runTest {
         val sessionManager = SessionManager(tempDir, createMockPipeline())
-        val session = sessionManager.create("user1", "test session", AgentReference("test"))
+        val session = sessionManager.create("user1", sessionName = "test session", agent = AgentReference("test"))
 
         assertNotNull(session.id)
         assertEquals("user1", session.accountId)
@@ -73,7 +73,7 @@ class SessionManagerTest {
     @Test
     fun `get should return existing session`() = runTest {
         val sessionManager = SessionManager(tempDir, createMockPipeline())
-        val created = sessionManager.create("user1", "test session", AgentReference("test"))
+        val created = sessionManager.create("user1", sessionName = "test session", agent = AgentReference("test"))
         val retrieved = sessionManager.get("user1", created.id)
 
         assertEquals(created.id, retrieved.id)
@@ -93,9 +93,9 @@ class SessionManagerTest {
     @Test
     fun `list should return all sessions for user`() = runTest {
         val sessionManager = SessionManager(tempDir, createMockPipeline())
-        val session1 = sessionManager.create("user1", "session 1", AgentReference("test"))
-        val session2 = sessionManager.create("user1", "session 2", AgentReference("test"))
-        val session3 = sessionManager.create("user2", "session 3", AgentReference("test"))
+        val session1 = sessionManager.create("user1", sessionName = "session 1", agent = AgentReference("test"))
+        val session2 = sessionManager.create("user1", sessionName = "session 2", agent = AgentReference("test"))
+        val session3 = sessionManager.create("user2", sessionName = "session 3", agent = AgentReference("test"))
 
         val user1Sessions = sessionManager.list("user1")
         val user2Sessions = sessionManager.list("user2")
@@ -110,7 +110,7 @@ class SessionManagerTest {
     @Test
     fun `delete should remove session`() = runTest {
         val sessionManager = SessionManager(tempDir, createMockPipeline())
-        val session = sessionManager.create("user1", "test session", AgentReference("test"))
+        val session = sessionManager.create("user1", sessionName = "test session", agent = AgentReference("test"))
         sessionManager.delete(session)
 
         assertFailsWith<NoSuchElementException> {
@@ -122,7 +122,7 @@ class SessionManagerTest {
     @Test
     fun `memory should persist messages`() = runTest {
         val sessionManager = SessionManager(tempDir, createMockPipeline())
-        val session = sessionManager.create("user1", "test session", AgentReference("test"))
+        val session = sessionManager.create("user1", sessionName = "test session", agent = AgentReference("test"))
         val memory = session.memory
 
         memory.add(ChatMessage.User(listOf(ContentPart.Text("Hello"))))
@@ -144,7 +144,7 @@ class SessionManagerTest {
             }
         }
         val manager = SessionManager(tempDir, pipeline)
-        val session = manager.create("user1", "my session", AgentReference("test"))
+        val session = manager.create("user1", sessionName = "my session", agent = AgentReference("test"))
         assertEquals(listOf("onSessionCreated(${session.id},my session)"), events)
     }
 
@@ -157,7 +157,7 @@ class SessionManagerTest {
             }
         }
         val manager = SessionManager(tempDir, pipeline)
-        val session = manager.create("user1", "my session", AgentReference("test"))
+        val session = manager.create("user1", sessionName = "my session", agent = AgentReference("test"))
         manager.delete(session)
         assertEquals(listOf("onSessionDeleted(user1,${session.id})"), events)
     }
@@ -171,7 +171,7 @@ class SessionManagerTest {
             }
         }
         val manager = SessionManager(tempDir, pipeline)
-        manager.create("user1", "my session", AgentReference("test"))
+        manager.create("user1", sessionName = "my session", agent = AgentReference("test"))
         events.clear()
         manager.get("user1", manager.list("user1").first().id)
         manager.list("user1")
@@ -182,9 +182,9 @@ class SessionManagerTest {
     fun `create persists optional model`() = runTest {
         val manager = SessionManager(tempDir, createMockPipeline())
         val session = manager.create(
-            "user1",
-            "test session",
-            AgentReference("test"),
+            accountId = "user1",
+            sessionName = "test session",
+            agent = AgentReference("test"),
             model = "gpt-4o"
         )
 
@@ -194,9 +194,34 @@ class SessionManagerTest {
     }
 
     @Test
+    fun `getOrCreate passes optional model only when creating`() = runTest {
+        val manager = SessionManager(tempDir, createMockPipeline())
+        val created = manager.getOrCreate(
+            "user1",
+            "fixed-id",
+            "test session",
+            AgentReference("test"),
+            model = "gpt-4o"
+        )
+
+        assertEquals("gpt-4o", created.model)
+        assertEquals("gpt-4o", manager.get("user1", "fixed-id").model)
+
+        val existing = manager.getOrCreate(
+            "user1",
+            "fixed-id",
+            "ignored name",
+            AgentReference("other"),
+            model = "other-model"
+        )
+        assertEquals("test session", existing.name)
+        assertEquals("gpt-4o", existing.model)
+    }
+
+    @Test
     fun `update writes whole session and refreshes active cache`() = runTest {
         val manager = SessionManager(tempDir, createMockPipeline())
-        val created = manager.create("user1", "test session", AgentReference("test"))
+        val created = manager.create("user1", sessionName = "test session", agent = AgentReference("test"))
         assertEquals(null, created.model)
 
         val updated = manager.update(created) { it.copy(model = "gpt-4o") }
@@ -214,7 +239,7 @@ class SessionManagerTest {
     @Test
     fun `update throws when session is missing and rejects identity changes`() = runTest {
         val manager = SessionManager(tempDir, createMockPipeline())
-        val created = manager.create("user1", "test session", AgentReference("test"))
+        val created = manager.create("user1", sessionName = "test session", agent = AgentReference("test"))
 
         assertFailsWith<IllegalArgumentException> {
             manager.update(created) { it.copy(accountId = "other") }

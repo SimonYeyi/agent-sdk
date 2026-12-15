@@ -303,6 +303,7 @@ mcps = ["filesystem", "httpMcp"]
 val definition = agentRegistry.getOrNull("smartHome") ?: error("Agent not found")
 val session = sessionManager.create(
     accountId = "user1",
+    sessionId = "home-session",
     sessionName = "我的智能家居",
     agent = AgentReference(name = "smartHome")
 )

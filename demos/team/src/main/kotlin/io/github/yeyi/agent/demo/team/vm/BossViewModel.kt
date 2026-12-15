@@ -96,14 +96,14 @@ class BossViewModel(
             val session = withContext(Dispatchers.IO) {
                 sessionManager.getOrCreate(
                     accountId = ACCOUNT_ID,
+                    sessionId = SESSION_ID,
                     sessionName = SESSION_NAME,
                     agent = AgentReference(CockpitAgent.NAME),
-                    sessionId = SESSION_ID,
                 )
             }
             restoreConversation(session)
             // 配置驱动 spawn：session.memory 作为 Boss 记忆，文本聊天与语音共享同一实例。
-            val agent = CockpitAgent.create(session.uniqueKey, session.memory, sharedMemoryDir)
+            val agent = CockpitAgent.create(session.uniqueKey, session.memory, sharedMemoryDir, session.model)
             _boss.value = agent
             wireCollectors(agent)
         }
@@ -233,13 +233,13 @@ class BossViewModel(
             // 删除旧会话持久化记录并重建同 id 新会话，记忆从空开始
             val newSession = withContext(Dispatchers.IO) {
                 sessionManager.getOrCreate(
-                    ACCOUNT_ID, SESSION_NAME, AgentReference(CockpitAgent.NAME), SESSION_ID
+                    ACCOUNT_ID, SESSION_ID, SESSION_NAME, AgentReference(CockpitAgent.NAME)
                 ).let { sessionManager.delete(it) }
                 sessionManager.create(
-                    ACCOUNT_ID, SESSION_NAME, AgentReference(CockpitAgent.NAME), SESSION_ID
+                    ACCOUNT_ID, SESSION_ID, SESSION_NAME, AgentReference(CockpitAgent.NAME)
                 )
             }
-            val agent = CockpitAgent.create(newSession.uniqueKey, newSession.memory, sharedMemoryDir)
+            val agent = CockpitAgent.create(newSession.uniqueKey, newSession.memory, sharedMemoryDir, newSession.model)
             _boss.value = agent
             wireCollectors(agent)
         }

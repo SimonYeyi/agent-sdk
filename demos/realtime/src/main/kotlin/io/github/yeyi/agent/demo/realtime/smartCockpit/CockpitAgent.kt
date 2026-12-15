@@ -82,12 +82,13 @@ object CockpitAgent {
      *
      * @param agentId agent 身份标识，通常取 session.uniqueKey
      * @param memory 会话记忆（持久化 Memory 时重启可续聊）
+     * @param model 会话级模型覆盖，null 跟随定义中的 provider 配置
      */
-    fun create(agentId: String, memory: Memory): BossAgent {
+    fun create(agentId: String, memory: Memory, model: String? = null): BossAgent {
         val definition = requireNotNull(registry.getOrNull(NAME)) {
             "CockpitAgent definition not registered"
         }
-        return definition.spawnBoss(runtime(), agentId, memory)
+        return definition.spawnBoss(runtime(), agentId, memory, model)
     }
 
     private fun providerFromBuildConfig(): AgentDefinition.LlmProvider {

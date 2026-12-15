@@ -18,13 +18,13 @@ public class SessionManager(
 
     public suspend fun create(
         accountId: String,
+        sessionId: String? = null,
         sessionName: String,
         agent: AgentReference,
-        sessionId: String? = null,
         model: String? = null
     ): Session {
         return mutex.withLock {
-            repository.createSession(accountId, sessionName, agent, sessionId, model)
+            repository.createSession(accountId, sessionId, sessionName, agent, model)
         }.also {
             hookPipeline?.run(SessionHookEvent.Created(session = it))
             start(it)
@@ -67,20 +67,22 @@ public class SessionManager(
         }
     }
 
-    /** 查询指定 session，不存在则创建。 */
+    /** 查询指定 session，不存在则创建。已存在时返回原会话，[sessionName]/[agent]/[model] 仅在创建时生效。 */
     public suspend fun getOrCreate(
         accountId: String,
+        sessionId: String,
         sessionName: String,
         agent: AgentReference,
-        sessionId: String
+        model: String? = null
     ): Session = try {
         get(accountId, sessionId)
     } catch (_: NoSuchElementException) {
         create(
             accountId = accountId,
+            sessionId = sessionId,
             sessionName = sessionName,
             agent = agent,
-            sessionId = sessionId,
+            model = model,
         )
     }
 

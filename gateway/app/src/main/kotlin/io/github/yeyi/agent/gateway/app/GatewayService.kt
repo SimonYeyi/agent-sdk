@@ -78,9 +78,9 @@ class GatewayService : Service() {
                 val agentReference = AgentReference(name = agentDefinition.name)
                 val session = sessionManager.getOrCreate(
                     accountId = accountId,
+                    sessionId = sessionId,
                     sessionName = sessionName,
-                    agent = agentReference,
-                    sessionId = sessionId
+                    agent = agentReference
                 )
                 agentDefinition.spawn(AgentRuntime(), session.uniqueKey, session.memory, session.model)
             }

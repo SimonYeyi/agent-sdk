@@ -68,7 +68,7 @@ class SessionRestoreIntegrationTest {
         val toolRegistry = ToolRegistry().apply { register(createTool("greet")) }
         val manager = SessionManager(tempDir)
 
-        val created = manager.create("acct-1", "会话一", AgentReference(name = "assistant"))
+        val created = manager.create("acct-1", sessionName = "会话一", agent = AgentReference(name = "assistant"))
         val restored = manager.get("acct-1", created.id)
 
         assertEquals("assistant", restored.agent.name)
@@ -98,7 +98,7 @@ class SessionRestoreIntegrationTest {
             register(createTool("extra")) // 注册表新增项，不应进入恢复结果
         }
         val manager = SessionManager(tempDir)
-        val session = manager.create("acct-1", "会话一", AgentReference(name = "assistant"))
+        val session = manager.create("acct-1", sessionName = "会话一", agent = AgentReference(name = "assistant"))
         val restored = manager.get("acct-1", session.id)
 
         val runtime = AgentRuntime(toolRegistry = toolRegistry)
@@ -116,7 +116,7 @@ class SessionRestoreIntegrationTest {
     fun `session model override persists across restart and flows into resolve`() = runTest {
         val registry = AgentRegistry().apply { register(createDefinition()) }
         val manager = SessionManager(tempDir)
-        val created = manager.create("acct-1", "会话一", AgentReference(name = "assistant"))
+        val created = manager.create("acct-1", sessionName = "会话一", agent = AgentReference(name = "assistant"))
         val updated = manager.update(created) { it.copy(model = "session-model") }
 
         val reopened = SessionManager(tempDir).get("acct-1", created.id)

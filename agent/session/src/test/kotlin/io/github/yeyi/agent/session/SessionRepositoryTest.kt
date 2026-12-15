@@ -43,7 +43,7 @@ class SessionRepositoryTest {
 
     @Test
     fun `createSession creates per-session directory with three siblings`() = runTest {
-        val session = repo.createSession("alice", "chat1", AgentReference("test"))
+        val session = repo.createSession("alice", sessionName = "chat1", agent = AgentReference("test"), model = null)
         val sessionDir = File(File(tempDir, "agent/sessions/alice"), session.id)
         assertTrue(sessionDir.isDirectory)
 
@@ -61,7 +61,7 @@ class SessionRepositoryTest {
 
     @Test
     fun `first add populates memory conversations and media siblings`() = runTest {
-        val session = repo.createSession("alice", "chat1", AgentReference("test"))
+        val session = repo.createSession("alice", sessionName = "chat1", agent = AgentReference("test"), model = null)
         val sessionDir = File(File(tempDir, "agent/sessions/alice"), session.id)
 
         // 模拟 caller: 先 archive 大 Data 落盘, 再把 Local 加进 memory
@@ -85,7 +85,7 @@ class SessionRepositoryTest {
 
     @Test
     fun `hydrateSession builds JsonlMemory as the memory and JsonlConversation as paged view`() = runTest {
-        val session = repo.createSession("alice", "chat1", AgentReference("test"))
+        val session = repo.createSession("alice", sessionName = "chat1", agent = AgentReference("test"), model = null)
 
         // session.memory 是 JsonlMemory —— 直接暴露 MediaArchivable 供 AgentBuilder
         // 能力检测;session.conversation 是 JsonlConversation 分页只读视图,
@@ -100,7 +100,7 @@ class SessionRepositoryTest {
 
     @Test
     fun `large Data archived by caller then added resolves back through mediaArchive`() = runTest {
-        val session = repo.createSession("alice", "chat1", AgentReference("test"))
+        val session = repo.createSession("alice", sessionName = "chat1", agent = AgentReference("test"), model = null)
         val data = MediaSource.Data("image/jpeg", "x".repeat(2048))
 
         // 模拟 caller: 先 archive, 再 memory.add(Local)
@@ -121,7 +121,7 @@ class SessionRepositoryTest {
 
     @Test
     fun `deleteSession removes entire per-session directory but keeps sessions_jsonl`() = runTest {
-        val session = repo.createSession("alice", "chat1", AgentReference("test"))
+        val session = repo.createSession("alice", sessionName = "chat1", agent = AgentReference("test"), model = null)
         val sessionDir = File(File(tempDir, "agent/sessions/alice"), session.id)
 
         // 触发 archive 创建 media/
@@ -150,7 +150,7 @@ class SessionRepositoryTest {
 
     @Test
     fun `findSession returns null after deleteSession`() = runTest {
-        val session = repo.createSession("alice", "chat1", AgentReference("test"))
+        val session = repo.createSession("alice", sessionName = "chat1", agent = AgentReference("test"), model = null)
         assertNotNull(repo.findSession("alice", session.id))
 
         repo.deleteSession("alice", session.id)
@@ -159,7 +159,7 @@ class SessionRepositoryTest {
 
     @Test
     fun `createSession persists model and saveSession overwrites whole entity`() = runTest {
-        val created = repo.createSession("alice", "chat1", AgentReference("test"), model = "gpt-4o")
+        val created = repo.createSession("alice", sessionName = "chat1", agent = AgentReference("test"), model = "gpt-4o")
         assertEquals("gpt-4o", created.model)
         assertEquals("gpt-4o", repo.findSession("alice", created.id)?.model)
 
@@ -174,7 +174,7 @@ class SessionRepositoryTest {
 
     @Test
     fun `legacy session json without model field loads as null`() = runTest {
-        val created = repo.createSession("alice", "chat1", AgentReference("test"), model = "gpt-4o")
+        val created = repo.createSession("alice", sessionName = "chat1", agent = AgentReference("test"), model = "gpt-4o")
         val file = File(File(tempDir, "agent/sessions/alice"), "sessions.jsonl")
         val legacyLines = file.readLines().filter { it.isNotBlank() }.map { line ->
             val obj = Json.parseToJsonElement(line).jsonObject

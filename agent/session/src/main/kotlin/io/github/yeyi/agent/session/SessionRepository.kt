@@ -65,18 +65,18 @@ internal class SessionRepository(baseDir: File) {
      * 创建新 session。
      *
      * @param accountId 账号标识
+     * @param sessionId 可选指定 ID，不传则自动生成 UUID
      * @param sessionName session 名称
      * @param agent AgentReference
-     * @param sessionId 可选指定 ID，不传则自动生成 UUID
      * @param model 会话级模型覆盖，null 表示不覆盖
      * @throws IllegalArgumentException sessionId 已存在
      */
     suspend fun createSession(
         accountId: String,
+        sessionId: String? = null,
         sessionName: String,
         agent: AgentReference,
-        sessionId: String? = null,
-        model: String? = null
+        model: String?
     ): Session =
         withContext(Dispatchers.IO) {
             val now = Clock.System.now()

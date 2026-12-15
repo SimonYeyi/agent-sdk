@@ -75,7 +75,7 @@ public class SessionViewModel(application: Application) : AndroidViewModel(appli
     public fun createSession(name: String) {
         viewModelScope.launch {
             try {
-                val session = sessionManager.create(accountId, name, demoAgent)
+                val session = sessionManager.create(accountId, sessionName = name, agent = demoAgent)
                 loadSessions()
                 selectSession(session.id)
             } catch (e: Exception) {
@@ -143,7 +143,7 @@ public class SessionViewModel(application: Application) : AndroidViewModel(appli
     private fun createSessionAndSend(name: String) {
         viewModelScope.launch {
             try {
-                val session = sessionManager.create(accountId, name, demoAgent)
+                val session = sessionManager.create(accountId, sessionName = name, agent = demoAgent)
                 loadSessions()
                 // 新会话 = 换 memory：旧 agent 作废，后续发送按新会话记忆重建
                 releaseAgent()

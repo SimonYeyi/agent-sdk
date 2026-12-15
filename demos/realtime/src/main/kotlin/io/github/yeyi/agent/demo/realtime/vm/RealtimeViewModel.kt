@@ -53,14 +53,14 @@ class RealtimeViewModel(
             val session = withContext(Dispatchers.IO) {
                 sessionManager.getOrCreate(
                     accountId = ACCOUNT_ID,
+                    sessionId = SESSION_ID,
                     sessionName = SESSION_NAME,
                     agent = AgentReference(CockpitAgent.NAME),
-                    sessionId = SESSION_ID,
                 )
             }
             _session.value = session
             // 配置驱动 spawn：session.memory 作为 Boss 记忆，语音委托任务共享同一实例
-            _boss.value = CockpitAgent.create(session.uniqueKey, session.memory)
+            _boss.value = CockpitAgent.create(session.uniqueKey, session.memory, session.model)
         }
     }
 

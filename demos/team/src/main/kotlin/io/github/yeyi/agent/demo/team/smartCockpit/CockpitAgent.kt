@@ -95,12 +95,18 @@ object CockpitAgent {
      * @param agentId agent 身份标识，通常取 session.uniqueKey
      * @param memory 会话记忆（持久化 Memory 时重启可续聊）
      * @param sharedMemoryDir 跨会话共享记忆目录（app 私有目录下的固定路径，所有会话共用）
+     * @param model 会话级模型覆盖，null 跟随定义中的 provider 配置
      */
-    fun create(agentId: String, memory: Memory, sharedMemoryDir: Path): BossAgent {
+    fun create(
+        agentId: String,
+        memory: Memory,
+        sharedMemoryDir: Path,
+        model: String? = null
+    ): BossAgent {
         val definition = requireNotNull(registry.getOrNull(NAME)) {
             "CockpitAgent definition not registered"
         }
-        return definition.spawnBoss(runtime(sharedMemoryDir), agentId, memory)
+        return definition.spawnBoss(runtime(sharedMemoryDir), agentId, memory, model)
     }
 
     private fun providerFromBuildConfig(): AgentDefinition.LlmProvider {
