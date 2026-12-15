@@ -20,14 +20,43 @@ public class SessionManager(
         accountId: String,
         sessionName: String,
         agent: AgentReference,
-        sessionId: String? = null
+        sessionId: String? = null,
+        model: String? = null
     ): Session {
         return mutex.withLock {
-            repository.createSession(accountId, sessionName, agent, sessionId)
+            repository.createSession(accountId, sessionName, agent, sessionId, model)
         }.also {
             hookPipeline?.run(SessionHookEvent.Created(session = it))
             start(it)
         }
+    }
+
+    /**
+     * 以完整 [Session] 实体为单位的原子更新：在锁内取最新实体、应用 [transform]、
+     * 整条写回持久化，并同步刷新活跃会话缓存。
+     *
+     * [transform] 不得修改 [Session.id] / [Session.accountId]。
+     *
+     * @return 更新后的 Session（不可变实体，旧引用不会变化）
+     * @throws NoSuchElementException session 不存在
+     * @throws IllegalArgumentException transform 修改了 session 身份字段
+     */
+    public suspend fun update(
+        session: Session,
+        transform: (Session) -> Session
+    ): Session = mutex.withLock {
+        val active = activeSessions[session.id]?.takeIf { it.accountId == session.accountId }
+        val current = active ?: repository.findSession(session.accountId, session.id)
+            ?: throw NoSuchElementException("Session not found: ${session.id}")
+        val updated = transform(current)
+        require(updated.id == current.id && updated.accountId == current.accountId) {
+            "Session id/accountId must not be changed by update"
+        }
+        repository.saveSession(updated)
+        if (active != null) {
+            activeSessions[session.id] = updated
+        }
+        updated
     }
 
     /** 查询指定 session，不存在则抛 [NoSuchElementException]。 */

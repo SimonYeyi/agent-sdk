@@ -77,7 +77,7 @@ class SessionRestoreIntegrationTest {
 
         fun rebuild(session: Session): Agent {
             val runtime = AgentRuntime(toolRegistry = toolRegistry)
-            return definition!!.spawn(runtime, session.uniqueKey, session.memory, null)
+            return definition!!.spawn(runtime, session.uniqueKey, session.memory, session.model)
         }
 
         // 创建时与恢复时各构建一次，均可成功
@@ -106,9 +106,31 @@ class SessionRestoreIntegrationTest {
             registry.getOrNull(restored.agent.name)!!,
             restored.uniqueKey,
             InMemoryMemory(),
-            null
+            restored.model
         )
 
         assertEquals(setOf("greet", "search"), info.toolRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `session model override persists across restart and flows into resolve`() = runTest {
+        val registry = AgentRegistry().apply { register(createDefinition()) }
+        val manager = SessionManager(tempDir)
+        val created = manager.create("acct-1", "会话一", AgentReference(name = "assistant"))
+        val updated = manager.update(created) { it.copy(model = "session-model") }
+
+        val reopened = SessionManager(tempDir).get("acct-1", created.id)
+        assertEquals("session-model", reopened.model)
+        val definition = registry.getOrNull(reopened.agent.name)!!
+        val runtime = AgentRuntime()
+        val scope = runtime.resolve(definition, reopened.uniqueKey, reopened.memory, reopened.model)
+        assertEquals("session-model", scope.model)
+
+        manager.update(reopened) { it.copy(model = null) }
+        val cleared = SessionManager(tempDir).get("acct-1", created.id)
+        assertEquals(null, cleared.model)
+        val clearedScope = runtime.resolve(definition, cleared.uniqueKey, cleared.memory, cleared.model)
+        // Defined provider 的模型固化在 provider 实例里，scope.model 为 null 表示不额外覆盖
+        assertEquals(null, clearedScope.model)
     }
 }

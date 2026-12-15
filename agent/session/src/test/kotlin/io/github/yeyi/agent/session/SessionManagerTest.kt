@@ -177,4 +177,51 @@ class SessionManagerTest {
         manager.list("user1")
         assertTrue("get/list should not trigger hooks", events.isEmpty())
     }
+
+    @Test
+    fun `create persists optional model`() = runTest {
+        val manager = SessionManager(tempDir, createMockPipeline())
+        val session = manager.create(
+            "user1",
+            "test session",
+            AgentReference("test"),
+            model = "gpt-4o"
+        )
+
+        assertEquals("gpt-4o", session.model)
+        assertEquals("gpt-4o", manager.get("user1", session.id).model)
+        assertEquals("gpt-4o", SessionManager(tempDir).get("user1", session.id).model)
+    }
+
+    @Test
+    fun `update writes whole session and refreshes active cache`() = runTest {
+        val manager = SessionManager(tempDir, createMockPipeline())
+        val created = manager.create("user1", "test session", AgentReference("test"))
+        assertEquals(null, created.model)
+
+        val updated = manager.update(created) { it.copy(model = "gpt-4o") }
+        assertEquals("gpt-4o", updated.model)
+        assertEquals("gpt-4o", manager.get("user1", created.id).model)
+        assertEquals("gpt-4o", manager.current()?.model)
+        assertEquals("gpt-4o", manager.actives().single().model)
+
+        val cleared = manager.update(updated) { it.copy(model = null) }
+        assertEquals(null, cleared.model)
+        assertEquals(null, manager.current()?.model)
+        assertEquals(null, SessionManager(tempDir).get("user1", created.id).model)
+    }
+
+    @Test
+    fun `update throws when session is missing and rejects identity changes`() = runTest {
+        val manager = SessionManager(tempDir, createMockPipeline())
+        val created = manager.create("user1", "test session", AgentReference("test"))
+
+        assertFailsWith<IllegalArgumentException> {
+            manager.update(created) { it.copy(accountId = "other") }
+        }
+        manager.delete(created)
+        assertFailsWith<NoSuchElementException> {
+            manager.update(created) { it.copy(model = "gpt-4o") }
+        }
+    }
 }

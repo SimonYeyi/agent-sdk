@@ -23,7 +23,7 @@ config 模块（agent/config）
 └── LoggingExtensions            # 日志 tag 封装
 ```
 
-Session 模块不依赖 config 模块（session 只依赖 core/hook）；恢复闭环由应用层胶水代码完成：`session.agent.name → AgentRegistry.getOrNull → AgentRuntime(registries) → definition.spawn(runtime, session.uniqueKey, session.memory, model)`。
+Session 模块不依赖 config 模块（session 只依赖 core/hook）；恢复闭环由应用层胶水代码完成：`session.agent.name → AgentRegistry.getOrNull → AgentRuntime(registries) → definition.spawn(runtime, session.uniqueKey, session.memory, session.model)`。
 
 ## 依赖扩展
 
@@ -83,6 +83,7 @@ public data class Session(
     val accountId: String,
     val name: String,
     val agent: AgentReference,
+    val model: String? = null,
     val createdAt: Instant,
     val lastActiveAt: Instant,
     @Transient private val _memory: Memory? = null,
@@ -92,6 +93,8 @@ public data class Session(
     val conversation: Conversation get() = _conversation ?: throw IllegalStateException("Conversation not found")
 }
 ```
+
+`model` 为会话级模型覆盖（增量语义）：`null` 表示不覆盖，跟随 agent 定义中的 provider 模型配置（含 `Ref.model`）；非 null 时在 `spawn`/`resolve` 时作为初始 `AgentScope.model` 覆盖。会话元数据统一通过 `SessionManager.update(session) { it.copy(model = ...) }` 以 Session 实体为单位原子更新并写回。
 
 ### AgentDefinition（config 模块）
 
@@ -310,7 +313,7 @@ val runtime = AgentRuntime(
     skillRegistry = skillRegistry,
     subagentRegistry = subagentRegistry
 )
-val agent = definition.spawn(runtime, session.uniqueKey, session.memory, model = null)
+val agent = definition.spawn(runtime, session.uniqueKey, session.memory, session.model)
 ```
 
 ## 恢复会话流程
@@ -322,7 +325,7 @@ val runtime = AgentRuntime(
     toolRegistry = toolRegistry,
     // ... 同上
 )
-val agent = definition.spawn(runtime, session.uniqueKey, session.memory, model = null)
+val agent = definition.spawn(runtime, session.uniqueKey, session.memory, session.model)
 ```
 
 ## 安全边界（apiKey）

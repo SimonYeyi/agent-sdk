@@ -5,6 +5,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.datetime.Clock
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.UUID
 
 internal class SessionRepository(baseDir: File) {
@@ -65,13 +68,15 @@ internal class SessionRepository(baseDir: File) {
      * @param sessionName session 名称
      * @param agent AgentReference
      * @param sessionId 可选指定 ID，不传则自动生成 UUID
+     * @param model 会话级模型覆盖，null 表示不覆盖
      * @throws IllegalArgumentException sessionId 已存在
      */
     suspend fun createSession(
         accountId: String,
         sessionName: String,
         agent: AgentReference,
-        sessionId: String? = null
+        sessionId: String? = null,
+        model: String? = null
     ): Session =
         withContext(Dispatchers.IO) {
             val now = Clock.System.now()
@@ -83,7 +88,8 @@ internal class SessionRepository(baseDir: File) {
                 name = sessionName.take(50),
                 agent = agent,
                 createdAt = now,
-                lastActiveAt = now
+                lastActiveAt = now,
+                model = model
             ).let { hydrateSession(it) }
             session.also { saveSession(it) }
         }
@@ -125,16 +131,42 @@ internal class SessionRepository(baseDir: File) {
         }
     }
 
-    private fun saveSession(session: Session) {
-        val file = getSessionsFile(session.accountId)
-        val sessions = readSessionsFromFile(session.accountId).toMutableList()
-        val index = sessions.indexOfFirst { it.id == session.id }
-        if (index >= 0) {
-            sessions[index] = session
-        } else {
-            sessions.add(session)
+    /**
+     * 以完整 [Session] 实体写回持久化（存在则替换，不存在则追加）。
+     * 元数据文件通过临时文件 + move 整体替换，避免写入中断留下半截文件。
+     */
+    suspend fun saveSession(session: Session) {
+        withContext(Dispatchers.IO) {
+            val sessions = readSessionsFromFile(session.accountId).toMutableList()
+            val index = sessions.indexOfFirst { it.id == session.id }
+            if (index >= 0) {
+                sessions[index] = session
+            } else {
+                sessions.add(session)
+            }
+            writeSessions(session.accountId, sessions)
         }
-        file.writeText(sessions.joinToString("\n") { json.encodeToString(it) })
+    }
+
+    private fun writeSessions(accountId: String, sessions: List<Session>) {
+        val file = getSessionsFile(accountId)
+        val tmpFile = File(file.parentFile, file.name + ".tmp")
+        try {
+            tmpFile.writeText(sessions.joinToString("\n") { json.encodeToString(it) })
+            try {
+                Files.move(
+                    tmpFile.toPath(),
+                    file.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(tmpFile.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } catch (e: Exception) {
+            tmpFile.delete()
+            throw e
+        }
     }
 
     /**
@@ -152,8 +184,7 @@ internal class SessionRepository(baseDir: File) {
             val toDelete = sessions.firstOrNull { it.id == sessionId } ?: return@withContext null
             val remaining = sessions.filterNot { it.id == sessionId }
 
-            val sessionsFile = getSessionsFile(accountId)
-            sessionsFile.writeText(remaining.joinToString("\n") { json.encodeToString(it) })
+            writeSessions(accountId, remaining)
 
             val sessionDir = getSessionDir(accountId, sessionId)
             if (sessionDir.exists()) {

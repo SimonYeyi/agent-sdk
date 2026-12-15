@@ -7,12 +7,16 @@ import io.github.yeyi.agent.memory.MediaArchivable
 import io.github.yeyi.agent.memory.Memory
 import io.github.yeyi.agent.memory.MemoryEntry
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Before
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -151,5 +155,33 @@ class SessionRepositoryTest {
 
         repo.deleteSession("alice", session.id)
         assertEquals(null, repo.findSession("alice", session.id))
+    }
+
+    @Test
+    fun `createSession persists model and saveSession overwrites whole entity`() = runTest {
+        val created = repo.createSession("alice", "chat1", AgentReference("test"), model = "gpt-4o")
+        assertEquals("gpt-4o", created.model)
+        assertEquals("gpt-4o", repo.findSession("alice", created.id)?.model)
+
+        val updated = created.copy(model = "gpt-4o-mini")
+        repo.saveSession(updated)
+        assertEquals("gpt-4o-mini", repo.findSession("alice", created.id)?.model)
+
+        repo.saveSession(updated.copy(model = null))
+        assertEquals(null, repo.findSession("alice", created.id)?.model)
+        assertFalse(File(File(tempDir, "agent/sessions/alice"), "sessions.jsonl.tmp").exists())
+    }
+
+    @Test
+    fun `legacy session json without model field loads as null`() = runTest {
+        val created = repo.createSession("alice", "chat1", AgentReference("test"), model = "gpt-4o")
+        val file = File(File(tempDir, "agent/sessions/alice"), "sessions.jsonl")
+        val legacyLines = file.readLines().filter { it.isNotBlank() }.map { line ->
+            val obj = Json.parseToJsonElement(line).jsonObject
+            JsonObject(obj - "model").toString()
+        }
+        file.writeText(legacyLines.joinToString("\n"))
+
+        assertEquals(null, repo.findSession("alice", created.id)?.model)
     }
 }

@@ -11,6 +11,8 @@ public data class Session(
     val accountId: String,
     val name: String,
     val agent: AgentReference,
+    /** 会话级模型覆盖；null 表示不覆盖，跟随 agent 定义中的模型配置。 */
+    val model: String? = null,
     val createdAt: Instant,
     val lastActiveAt: Instant,
     @Transient private val _memory: Memory? = null,
