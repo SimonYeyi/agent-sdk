@@ -18,12 +18,12 @@ config 模块（agent/config）
 ├── AgentRuntime                 # 运行时上下文：各注册表 + hook/modalityAdapter（进程级共享）
 ├── AgentResolver                # 从 AgentRuntime 与定义解析出单 agent 的 AgentScope
 ├── AgentScope                   # 单个 agent 的只读作用域：agentId + memory + 解析出的组件
-├── AgentDefinitionExtensions    # spawn(agentId, memory, runtime) 组装入口
+├── AgentDefinitionExtensions    # spawn(runtime, agentId, memory, model) 组装入口
 ├── AgentRegistry                # 管理 AgentDefinition 的注册与查找
 └── LoggingExtensions            # 日志 tag 封装
 ```
 
-Session 模块不依赖 config 模块（session 只依赖 core/hook）；恢复闭环由应用层胶水代码完成：`session.agent.name → AgentRegistry.getOrNull → AgentRuntime(registries) → definition.spawn(session.uniqueKey, session.memory, runtime)`。
+Session 模块不依赖 config 模块（session 只依赖 core/hook）；恢复闭环由应用层胶水代码完成：`session.agent.name → AgentRegistry.getOrNull → AgentRuntime(registries) → definition.spawn(runtime, session.uniqueKey, session.memory, model)`。
 
 ## 依赖扩展
 
@@ -210,8 +210,13 @@ public class AgentScope(
 ### spawn（AgentDefinitionExtensions.kt）
 
 ```kotlin
-public fun AgentDefinition.spawn(agentId: String, memory: Memory, runtime: AgentRuntime): SpawnedAgent {
-    val scope = runtime.resolver().resolve(this@spawn, agentId, memory)
+public fun AgentDefinition.spawn(
+    runtime: AgentRuntime,
+    agentId: String,
+    memory: Memory,
+    model: String? = null
+): SpawnedAgent {
+    val scope = runtime.resolve(this@spawn, agentId, memory, model)
     val delegate = agent {
         id(scope.agentId)
         persona(AgentPersona(persona ?: ""))
@@ -305,7 +310,7 @@ val runtime = AgentRuntime(
     skillRegistry = skillRegistry,
     subagentRegistry = subagentRegistry
 )
-val agent = definition.spawn(session.uniqueKey, session.memory, runtime)
+val agent = definition.spawn(runtime, session.uniqueKey, session.memory, model = null)
 ```
 
 ## 恢复会话流程
@@ -317,7 +322,7 @@ val runtime = AgentRuntime(
     toolRegistry = toolRegistry,
     // ... 同上
 )
-val agent = definition.spawn(session.uniqueKey, session.memory, runtime)
+val agent = definition.spawn(runtime, session.uniqueKey, session.memory, model = null)
 ```
 
 ## 安全边界（apiKey）

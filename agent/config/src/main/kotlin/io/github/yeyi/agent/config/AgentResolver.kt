@@ -20,14 +20,16 @@ import io.github.yeyi.agent.toolset.copy
 /**
  * 从 [AgentRuntime] 与 [AgentDefinition] 解析出单个 agent 的 [AgentScope]。
  *
- * 只负责「definition → 组件」；agentId / memory 由 spawn 传入并原样放进 scope。
+ * 只负责「definition → 组件」；agentId / memory 由调用方传入并原样放进 scope；
+ * model 为初始实例级覆盖，null 时沿用定义中 [AgentDefinition.LlmProvider.Ref.model]。
  */
 internal object AgentResolver {
     internal fun resolve(
         runtime: AgentRuntime,
         definition: AgentDefinition,
         agentId: String,
-        memory: Memory
+        memory: Memory,
+        model: String?
     ): AgentScope {
         val (toolRegistry, lazyToolRegistry) = resolveTools(runtime, definition)
         val toolsetRegistry = resolveToolsets(runtime, definition)
@@ -54,7 +56,7 @@ internal object AgentResolver {
             // 插件式通道：配置按引用投影，安装发生在 spawn；记忆按目录共享，不需要复制
             sharedMemory = runtime.sharedMemory,
             modalityAdapter = runtime.modalityAdapter
-        ).also { it.model = (definition.provider as? AgentDefinition.LlmProvider.Ref)?.model }
+        ).also { it.model = model ?: (definition.provider as? AgentDefinition.LlmProvider.Ref)?.model }
     }
 
     private fun resolveTools(

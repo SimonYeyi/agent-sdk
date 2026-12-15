@@ -497,12 +497,17 @@ public class AgentRuntime(
  * spawn 之间没有盲区），但不被强持有、可被正常回收。[AgentScope.spawn] 组装时把
  * scope 提升为强持有（[AgentRuntime.add]），产物 shutdown 时移出（[AgentRuntime.remove]）；
  * 自定义组装路径用 [AgentRuntime.add] / [AgentRuntime.remove] 自行管理。
+ *
+ * @param model 初始实例级 model 覆盖：null 表示不指定，沿用定义中
+ *   [AgentDefinition.LlmProvider.Ref.model]（定义无覆盖则跟随基础 provider 默认）；
+ *   非 null 时覆盖定义中的模型，之后仍可通过 [AgentScope.model] 动态调整。
  */
 public fun AgentRuntime.resolve(
     definition: AgentDefinition,
     agentId: String,
-    memory: Memory
-): AgentScope = AgentResolver.resolve(this, definition, agentId, memory).also { scope ->
+    memory: Memory,
+    model: String? = null
+): AgentScope = AgentResolver.resolve(this, definition, agentId, memory, model).also { scope ->
     scope.runtime = this
     scope.definition = definition
     // 立刻弱跟踪：resolve 与 spawn 之间发生的 update 也要落到本 scope。

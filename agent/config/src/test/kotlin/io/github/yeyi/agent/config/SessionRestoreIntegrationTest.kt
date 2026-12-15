@@ -77,7 +77,7 @@ class SessionRestoreIntegrationTest {
 
         fun rebuild(session: Session): Agent {
             val runtime = AgentRuntime(toolRegistry = toolRegistry)
-            return definition!!.spawn(session.uniqueKey, session.memory, runtime)
+            return definition!!.spawn(runtime, session.uniqueKey, session.memory, null)
         }
 
         // 创建时与恢复时各构建一次，均可成功
@@ -105,7 +105,8 @@ class SessionRestoreIntegrationTest {
         val info = runtime.resolve(
             registry.getOrNull(restored.agent.name)!!,
             restored.uniqueKey,
-            InMemoryMemory()
+            InMemoryMemory(),
+            null
         )
 
         assertEquals(setOf("greet", "search"), info.toolRegistry!!.all().map { it.name }.toSet())

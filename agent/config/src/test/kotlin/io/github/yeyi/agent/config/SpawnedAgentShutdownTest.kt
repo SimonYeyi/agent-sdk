@@ -25,7 +25,7 @@ class SpawnedAgentShutdownTest {
                 apiKey = "k"
             )
         )
-        val agent: SpawnedAgent = definition.spawn("agent_test", InMemoryMemory(), AgentRuntime())
+        val agent: SpawnedAgent = definition.spawn(AgentRuntime(), "agent_test", InMemoryMemory(), null)
 
         agent.shutdown()
         agent.shutdown() // 幂等：第二次无副作用

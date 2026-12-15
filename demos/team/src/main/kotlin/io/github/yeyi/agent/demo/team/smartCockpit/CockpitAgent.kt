@@ -100,7 +100,7 @@ object CockpitAgent {
         val definition = requireNotNull(registry.getOrNull(NAME)) {
             "CockpitAgent definition not registered"
         }
-        return definition.spawnBoss(agentId, memory, runtime(sharedMemoryDir))
+        return definition.spawnBoss(runtime(sharedMemoryDir), agentId, memory)
     }
 
     private fun providerFromBuildConfig(): AgentDefinition.LlmProvider {

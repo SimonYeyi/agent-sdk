@@ -14,17 +14,20 @@ import io.github.yeyi.agent.memory.Memory
  * （如向 `toolRegistry` 动态注册工具），改动下一轮请求即可见；需要另一个 boss 时重新
  * resolve，不要复用同一 scope 再次 [AgentScope.spawnBoss]。
  *
- * @param agentId agent 身份标识，典型取值为会话唯一标识（session.uniqueKey），唯一性由调用方保证。
- * @param memory 会话记忆，本次 spawn 产出的 boss 独占
  * @param runtime 运行时上下文，只含可复用的运行时组件；解析时各注册表会复制给本 agent，
  * 之后 runtime 的增删需调用 [AgentRuntime.update] 才会落到本 agent（名单是边界）
+ * @param agentId agent 身份标识，典型取值为会话唯一标识（session.uniqueKey），唯一性由调用方保证。
+ * @param memory 会话记忆，本次 spawn 产出的 boss 独占
+ * @param model 初始实例级 model 覆盖：null 表示不指定，沿用定义中 `LlmProvider.Ref.model`
+ *   （定义无覆盖则跟随基础 provider 默认）；非 null 时覆盖定义中的模型
  * @return BossAgent 实例
  */
 public fun AgentDefinition.spawnBoss(
+    runtime: AgentRuntime,
     agentId: String,
     memory: Memory,
-    runtime: AgentRuntime
-): BossAgent = runtime.resolve(this, agentId, memory).spawnBoss()
+    model: String? = null
+): BossAgent = runtime.resolve(this, agentId, memory, model).spawnBoss()
 
 /**
  * 用本 scope 的组件组装 BossAgent。

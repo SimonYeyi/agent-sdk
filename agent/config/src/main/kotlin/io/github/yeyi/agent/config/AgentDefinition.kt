@@ -324,8 +324,6 @@ public fun AgentDefinition.Mcp.Defined.toMcp(): Mcp {
  * （如向 `toolRegistry` 动态注册工具），改动下一轮请求即可见；需要另一个 agent 时重新
  * resolve，不要复用同一 scope 再次 [AgentScope.spawn]。
  *
- * @param agentId agent 身份标识，典型取值为会话唯一标识（session.uniqueKey），唯一性由调用方保证。
- * @param memory 会话记忆，本次 spawn 产出的 agent 独占
  * @param runtime 运行时上下文，只含可复用的运行时组件；解析时各注册表会复制给本 agent，
  * 之后 runtime 的增删需调用 [AgentRuntime.update] 才会落到本 agent（名单是边界）。名单为空
  * 表示不装该类通道；名单中当前缺失的名字只告警，待后续同步补入（前提：resolve 时 runtime
@@ -335,10 +333,15 @@ public fun AgentDefinition.Mcp.Defined.toMcp(): Mcp {
  * 动态调整注册表时才持有 `runtime.resolve(...)` 的结果。
  * 完整形态的 MCP 连接由本次 spawn 创建并负责关闭；引用形态关联全局注册表，实例按引用
  * 共享、连接归 runtime，spawn/shutdown 不关闭。
+ * @param agentId agent 身份标识，典型取值为会话唯一标识（session.uniqueKey），唯一性由调用方保证。
+ * @param memory 会话记忆，本次 spawn 产出的 agent 独占
+ * @param model 初始实例级 model 覆盖：null 表示不指定，沿用定义中 [LlmProvider.Ref.model]
+ *   （定义无覆盖则跟随基础 provider 默认）；非 null 时覆盖定义中的模型
  * @return [SpawnedAgent]，可通过 [Shutdownable.shutdown] 永久关闭并回收资源
  */
 public fun AgentDefinition.spawn(
+    runtime: AgentRuntime,
     agentId: String,
     memory: Memory,
-    runtime: AgentRuntime
-): SpawnedAgent = runtime.resolve(this, agentId, memory).spawn()
+    model: String? = null
+): SpawnedAgent = runtime.resolve(this, agentId, memory, model).spawn()

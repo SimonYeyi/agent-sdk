@@ -67,7 +67,7 @@ class GatewayDaemon(private val config: GatewayDaemonConfig) {
                     agent = agentReference,
                     sessionId = sessionId
                 )
-                agentDefinition.spawn(session.uniqueKey, session.memory, AgentRuntime())
+                agentDefinition.spawn(AgentRuntime(), session.uniqueKey, session.memory)
             }
 
         val builtEngine = GatewayEngineBuilder()

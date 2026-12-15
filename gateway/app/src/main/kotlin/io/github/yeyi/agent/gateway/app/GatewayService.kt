@@ -82,7 +82,7 @@ class GatewayService : Service() {
                     agent = agentReference,
                     sessionId = sessionId
                 )
-                agentDefinition.spawn(session.uniqueKey, session.memory, AgentRuntime())
+                agentDefinition.spawn(AgentRuntime(), session.uniqueKey, session.memory)
             }
 
         val agentRunner = DefaultAgentRunner(createAgent)

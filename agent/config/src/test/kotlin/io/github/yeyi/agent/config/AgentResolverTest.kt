@@ -1010,7 +1010,7 @@ class AgentResolverTest {
 
         // 内联与引用重名：解析时注册进同一私有表，按名去重 fail-fast
         assertFailsWith<IllegalArgumentException> {
-            definition.spawn("agent_dup", InMemoryMemory(), runtime)
+            definition.spawn(runtime, "agent_dup", InMemoryMemory(), null)
         }
     }
 
@@ -1037,7 +1037,7 @@ class AgentResolverTest {
         assertNotNull(info.toolsetRegistry)
         assertNotNull(info.mcpRegistry)
 
-        val agent = definition.spawn("agent_test", InMemoryMemory(), runtime)
+        val agent = definition.spawn(runtime, "agent_test", InMemoryMemory(), null)
         assertNotNull(agent)
     }
 
@@ -1070,7 +1070,7 @@ class AgentResolverTest {
         )
         val definition = createTestDefinition()
 
-        val agent = definition.spawn("agent_test", InMemoryMemory(), runtime)
+        val agent = definition.spawn(runtime, "agent_test", InMemoryMemory(), null)
 
         assertNotNull(agent)
     }
@@ -1176,7 +1176,7 @@ class AgentResolverTest {
 
     @Test
     fun `spawnedAgent is shutdownable and shutdown is terminal and idempotent`() = runTest {
-        val spawned: Shutdownable = createTestDefinition().spawn("agent_test", InMemoryMemory(), AgentRuntime())
+        val spawned: Shutdownable = createTestDefinition().spawn(AgentRuntime(), "agent_test", InMemoryMemory(), null)
 
         spawned.shutdown()
         spawned.shutdown() // 幂等，第二次无副作用
@@ -1196,7 +1196,7 @@ class AgentResolverTest {
                 )
             )
         )
-        val spawned = definition.spawn("agent_test", InMemoryMemory(), AgentRuntime())
+        val spawned = definition.spawn(AgentRuntime(), "agent_test", InMemoryMemory(), null)
 
         spawned.shutdown()
         spawned.shutdown() // 幂等
@@ -1433,7 +1433,7 @@ class AgentResolverTest {
         val runtime = AgentRuntime(toolRegistry = toolRegistry)
         // 仅 resolve 未 spawn：弱引用跟踪（不强持有、可被回收），但已在同步目标里——
         // update 直接落到它，resolve 与 spawn 之间没有盲区
-        val scope = runtime.resolve(createTestDefinition(tools = null), "agent_test", InMemoryMemory())
+        val scope = runtime.resolve(createTestDefinition(tools = null), "agent_test", InMemoryMemory(), null)
 
         runtime.update(tools = toolRegistry.copy().apply { register(createTool("other")) })
 
@@ -1446,7 +1446,7 @@ class AgentResolverTest {
             register(createTool("weather"))
         }
         val runtime = AgentRuntime(toolRegistry = toolRegistry)
-        val scope = runtime.resolve(createTestDefinition(tools = null), "agent_test", InMemoryMemory())
+        val scope = runtime.resolve(createTestDefinition(tools = null), "agent_test", InMemoryMemory(), null)
         // 组装时自动登记：产物存活期间接收同步
         val spawned = scope.spawn()
 
@@ -1782,6 +1782,54 @@ class AgentResolverTest {
     }
 
     @Test
+    fun `resolve with explicit model overrides the definition Ref model`() = runTest {
+        val base = ModelEchoLlm("stub", model = "base-model")
+        val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply { register(base) })
+        val definition = createTestDefinition().copy(
+            provider = AgentDefinition.LlmProvider.Ref(base.name, "gpt-4.5-preview")
+        )
+
+        val scope = runtime.resolveForTest(definition, model = "session-model")
+
+        // 显式传入的 model 覆盖定义中的 Ref.model；定义本身与全局 base 默认模型保持原样
+        assertEquals("session-model", scope.model)
+        assertEquals("session-model", scope.llmProvider.chat(ChatRequest(messages = listOf())).message.content)
+        assertEquals(AgentDefinition.LlmProvider.Ref(base.name, "gpt-4.5-preview"), scope.definition.provider)
+        assertEquals("base-model", base.chat(ChatRequest(messages = listOf())).message.content)
+    }
+
+    @Test
+    fun `resolve with null model falls back to definition Ref model`() = runTest {
+        val base = ModelEchoLlm("stub", model = "base-model")
+        val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply { register(base) })
+        val definition = createTestDefinition().copy(
+            provider = AgentDefinition.LlmProvider.Ref(base.name, "gpt-4.5-preview")
+        )
+
+        val scope = runtime.resolveForTest(definition, model = null)
+
+        // 显式 null 与缺省同义：不指定覆盖，沿用定义 Ref.model
+        assertEquals("gpt-4.5-preview", scope.model)
+        assertEquals("gpt-4.5-preview", scope.llmProvider.chat(ChatRequest(messages = listOf())).message.content)
+    }
+
+    @Test
+    fun `spawn forwards explicit model to resolve`() = runTest {
+        val base = ModelEchoLlm("stub", model = "base-model")
+        val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply { register(base) })
+        val definition = createTestDefinition().copy(
+            provider = AgentDefinition.LlmProvider.Ref(base.name, "gpt-4.5-preview")
+        )
+
+        val agent = definition.spawn(runtime, "agent_test", InMemoryMemory(), model = "session-model")
+        try {
+            assertEquals("session-model", finalContent(agent.run(AgentQuery.text("hi"))))
+        } finally {
+            agent.shutdown()
+        }
+    }
+
+    @Test
     fun `resolve with LlmProvider Ref model on a plain provider initializes override without special capability`() = runTest {
         val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply { register(StubLlm) })
         val definition = createTestDefinition().copy(
@@ -1982,9 +2030,9 @@ class AgentResolverTest {
 }
 
 /** 单测辅助：以固定身份与空记忆解析作用域并登记进同步集合，聚焦 registry 投影逻辑。 */
-private fun AgentRuntime.resolveForTest(definition: AgentDefinition): AgentScope =
-    resolve(definition, "agent_test", InMemoryMemory()).also { add(it) }
+private fun AgentRuntime.resolveForTest(definition: AgentDefinition, model: String? = null): AgentScope =
+    resolve(definition, "agent_test", InMemoryMemory(), model).also { add(it) }
 
 /** 单测辅助：只解析不登记（弱跟踪状态），用于验证未 spawn 时的同步行为。 */
 private fun AgentRuntime.resolveWithoutAdd(definition: AgentDefinition): AgentScope =
-    resolve(definition, "agent_test", InMemoryMemory())
+    resolve(definition, "agent_test", InMemoryMemory(), null)
