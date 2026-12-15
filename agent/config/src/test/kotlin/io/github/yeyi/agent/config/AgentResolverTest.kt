@@ -48,8 +48,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -569,6 +571,44 @@ class AgentResolverTest {
         // 模型覆盖经转发层注入 request.model，不再要求 provider 具备特殊能力，故不抛异常
         scope.model = "gpt-4o"
         assertEquals("gpt-4o", scope.model)
+    }
+
+    @Test
+    fun `model setter injects into the chatStream path`() = runTest {
+        val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply {
+            register(ModelEchoLlm("gpt", model = "base-model"))
+        })
+        val scope = runtime.resolveForTest(createTestDefinition().copy(
+            provider = AgentDefinition.LlmProvider.Ref("gpt")
+        ))
+
+        scope.model = "gpt-4o"
+
+        // 覆盖同样注入流式路径：chatStream 以生效 model 作为首个 ContentDelta 文本
+        val delta = scope.llmProvider.chatStream(ChatRequest(messages = listOf()))
+            .filterIsInstance<ChatResponseEvent.ContentDelta>()
+            .single()
+        assertEquals("gpt-4o", delta.text)
+    }
+
+    @Test
+    fun `request model takes precedence over scope model`() = runTest {
+        val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply {
+            register(ModelEchoLlm("gpt", model = "base-model"))
+        })
+        val scope = runtime.resolveForTest(createTestDefinition().copy(
+            provider = AgentDefinition.LlmProvider.Ref("gpt")
+        ))
+
+        scope.model = "scope-model"
+
+        // 请求级 model 更具体，优先于 scope.model
+        assertEquals(
+            "request-model",
+            scope.llmProvider.chat(ChatRequest(messages = listOf(), model = "request-model")).message.content
+        )
+        // 请求不带 model 时，scope.model 作为默认生效
+        assertEquals("scope-model", scope.llmProvider.chat(ChatRequest(messages = listOf())).message.content)
     }
 
     @Test
@@ -1643,6 +1683,61 @@ class AgentResolverTest {
     }
 
     @Test
+    fun `update mcp reuse failure leaves runtime and connections untouched`() = runBlocking {
+        val transportA = RecordingTransport()
+        val mcpA = createMcp("weather", transportA)
+        val mcpRegistry = McpRegistry(ClientInfo("runtime", "1.0")).apply { register(mcpA) }
+        val runtime = AgentRuntime(mcpRegistry = mcpRegistry)
+        runtime.resolveForTest(createTestDefinition(mcps = null))
+
+        // require 在换表与退役之前触发：fail-fast 后 runtime 表未变、旧连接未被关闭
+        assertFailsWith<IllegalArgumentException> {
+            runtime.update(mcps = mcpRegistry.copy())
+        }
+        assertSame(mcpRegistry, runtime.mcpRegistry)
+        delay(100) // 给「误关闭」留暴露窗口
+        assertFalse(transportA.closed)
+    }
+
+    @Test
+    fun `mcp reuse failure leaves earlier channels unapplied`() = runBlocking<Unit> {
+        val mcpA = createMcp("a")
+        val mcpRegistry = McpRegistry(ClientInfo("runtime", "1.0")).apply { register(mcpA) }
+        val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply { register(createTool("t0")) }
+        val runtime = AgentRuntime(toolRegistry = toolRegistry, mcpRegistry = mcpRegistry)
+        runtime.resolveForTest(createTestDefinition(mcps = null))
+
+        // tools + 复用旧 MCP 一次提交：MCP 校验提前到所有通道替换前 fail-fast，tools 表不应被替换
+        assertFailsWith<IllegalArgumentException> {
+            runtime.update(
+                tools = io.github.yeyi.agent.tool.ToolRegistry().apply { register(createTool("t1")) },
+                mcps = mcpRegistry.copy(),
+            )
+        }
+        assertSame(toolRegistry, runtime.toolRegistry)
+        assertSame(mcpRegistry, runtime.mcpRegistry)
+    }
+
+    @Test
+    fun `update mcp with one fresh and one reused instance fails fast`() = runBlocking<Unit> {
+        val mcpA = createMcp("a")
+        val mcpRegistry = McpRegistry(ClientInfo("runtime", "1.0")).apply {
+            register(mcpA)
+            register(createMcp("b"))
+        }
+        val runtime = AgentRuntime(mcpRegistry = mcpRegistry)
+        runtime.resolveForTest(createTestDefinition(mcps = null))
+
+        // 新表混入 1 新 + 1 复用：复用的 mcpA 也必须被 catch，而非只查整表复制
+        assertFailsWith<IllegalArgumentException> {
+            runtime.update(mcps = McpRegistry(ClientInfo("runtime", "1.0")).apply {
+                register(mcpA)            // 复用旧实例 → 违规
+                register(createMcp("b"))  // 全新实例
+            })
+        }
+    }
+
+    @Test
     fun `update retires removed mcp instances even with no scope attached`() = runBlocking {
         val transportA = RecordingTransport()
         val mcpA = createMcp("weather", transportA)
@@ -1879,7 +1974,10 @@ class AgentResolverTest {
                 finishReason = FinishReason.Stop
             )
 
-        override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> = flowOf()
+        override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> = flow {
+            emit(ChatResponseEvent.ContentDelta(request.model ?: model))
+            emit(ChatResponseEvent.Done(usage = null, finishReason = FinishReason.Stop))
+        }
     }
 }
 

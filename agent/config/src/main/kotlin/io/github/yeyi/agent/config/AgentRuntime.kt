@@ -286,6 +286,38 @@ public class AgentRuntime(
         // spawn 之前的换表同样落到该 scope，不存在需要事后补齐的窗口。
         val snapshot = synchronized(scopeLock) { (scopes + resolved).toList() }
 
+        // MCP 处理整体置于其它通道之前：校验、换表、sync、退役聚合一处，不在中间穿插——
+        // 校验 fail-fast 时其它通道尚未替换，不留下「只改一半」的中间状态。真正重载
+        // （换新容器）时新表元素必须全新、不得复用旧实例——复用会在下方 unregisterAll
+        // 关闭旧连接后，让 scope 留下「条目在、连接死」的悬挂。传同表是 no-op（非重载，
+        // diff 为空），不受此约束。校验仅保证相邻两代不共享实例：跨代复用（如
+        // update(r1)→update(r2)→update(r1)，r1 已被退役关闭）不在防护范围，属极端误用，
+        // 不做实例生命周期追踪。
+        mcps?.let { newTable ->
+            val oldTable = mcpRegistry
+            if (oldTable !== null && oldTable !== newTable) {
+                val oldInstances = oldTable.all()
+                val reused = newTable.all().filter { new -> oldInstances.any { it === new } }
+                require(reused.isEmpty()) {
+                    "MCP reload must use fresh instances, not reuse old ones: ${reused.joinToString { it.name }}"
+                }
+            }
+            mcpRegistry = newTable
+            sync(
+                snapshot, oldTable, newTable,
+                { it.mcpRegistry },
+                { it.mcps?.map { m -> m.name } },
+                Mcp::name,
+                McpRegistry::all,
+                { r, c -> r.register(c) },
+                { r, n -> r.unregister(listOf(n), withClose = false) },
+            )
+            // MCP 契约：传入的必须是全新表（新容器 + 全新实例），旧表整体退役。上面已把旧
+            // 实例从所有 scope 摘名（close = false，连接是实例级动作），此处统一回收旧表
+            // 全部连接。传同一张表（diff 为 no-op）时跳过，避免误关当前表。
+            if (oldTable !== newTable) oldTable?.unregisterAll()
+        }
+
         tools?.let { newTable ->
             val oldTable = toolRegistry
             toolRegistry = newTable
@@ -350,33 +382,6 @@ public class AgentRuntime(
                 { r, c -> r.register(c) },
                 { r, n -> r.unregister(n) },
             )
-        }
-        mcps?.let { newTable ->
-            val oldTable = mcpRegistry
-            // 程序契约：真正重载（换新容器）时新表元素必须全新、不得复用旧实例——复用会在
-            // 下方 unregisterAll 关闭旧连接后，让 scope 留下「条目在、连接死」的悬挂。传同表
-            // 是 no-op（非重载，diff 为空），不受此约束。
-            if (oldTable !== null && oldTable !== newTable) {
-                val oldInstances = oldTable.all()
-                val reused = newTable.all().filter { new -> oldInstances.any { it === new } }
-                require(reused.isEmpty()) {
-                    "MCP reload must use fresh instances, not reuse old ones: ${reused.joinToString { it.name }}"
-                }
-            }
-            mcpRegistry = newTable
-            sync(
-                snapshot, oldTable, newTable,
-                { it.mcpRegistry },
-                { it.mcps?.map { m -> m.name } },
-                Mcp::name,
-                McpRegistry::all,
-                { r, c -> r.register(c) },
-                { r, n -> r.unregister(listOf(n), withClose = false) },
-            )
-            // MCP 契约：传入的必须是全新表（新容器 + 全新实例），旧表整体退役。上面已把旧
-            // 实例从所有 scope 摘名（close = false，连接是实例级动作），此处统一回收旧表
-            // 全部连接。传同一张表（diff 为 no-op）时跳过，避免误关当前表。
-            if (oldTable !== newTable) oldTable?.unregisterAll()
         }
 
         // LLM 单槽通道：scope 侧是单实例槽（AgentScope.llmProvider）而非私有表，不走

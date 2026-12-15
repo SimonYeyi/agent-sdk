@@ -339,6 +339,22 @@ class AgentDefinitionTest {
     }
 
     @Test
+    fun `LlmProvider Ref with empty model fails serialization`() {
+        // 空串 model 序列化会产生 "name." 而无法反序列化还原，故与反序列化端一致 fail-fast
+        assertFailsWith<IllegalArgumentException> {
+            json.encodeToString<AgentDefinition.LlmProvider>(AgentDefinition.LlmProvider.Ref("my-gpt", ""))
+        }
+    }
+
+    @Test
+    fun `LlmProvider Ref with empty name round-trips`() {
+        // 空 name 不做校验（合法性由 resolve 阶段把关），序列化/反序列化保持对称
+        val ref = json.decodeFromString<AgentDefinition.LlmProvider>("\".b\"")
+        assertEquals(AgentDefinition.LlmProvider.Ref("", "b"), ref)
+        assertEquals("\".b\"", json.encodeToString(ref))
+    }
+
+    @Test
     fun `LlmProvider Ref with dot in name fails serialization`() {
         // 含点引用名序列化后无法无损还原（会被拆成 name+model），故 fail-fast
         assertFailsWith<IllegalArgumentException> {

@@ -125,12 +125,14 @@ public class AgentScope(
         }
 
     /**
-     * 实例级 model 覆盖，独立于 [definition]：非 null 时覆盖基础 provider 的 model（下一轮
-     * 请求生效），null 表示跟随基础 provider 的 model（定义级）。
+     * 实例级 model 覆盖，独立于 [definition]：非 null 时覆盖基础 provider 的默认 model
+     * （下一轮请求生效；请求级 [ChatRequest.model] 更优先，会盖过本值），null 表示不覆盖，
+     * 跟随基础 provider 实例自身的默认 model。
      *
      * 这是动态覆盖、不是定义的一部分：config 层只负责让它生效，持久化由调用方自行负责。
      * resolve 时若定义为引用形态且带模型覆盖（[AgentDefinition.LlmProvider.Ref.model]），
-     * 本字段初始即该值。
+     * 本字段初始即该值；之后设回 null 只取消覆盖（跟随基础实例默认 model），不会恢复
+     * 定义里的覆盖初值——如需恢复，调用方应在 resolve 后自行保存初始值。
      */
     public var model: String?
         get() = mutableLlmProvider.model
@@ -177,9 +179,9 @@ public class AgentScope(
     }
 }
 
-/** 把实例级 [model] 覆盖写入请求：null 原样返回（provider 取自身默认）；非 null 覆盖 [ChatRequest.model]。 */
+/** 把实例级 [model] 覆盖写入请求：请求已带 model 时保持原样（请求级优先）；否则用实例级 [model] 填充（null 则不填，provider 取自身默认）。 */
 private fun ChatRequest.withModel(model: String?): ChatRequest =
-    if (model == null) this else copy(model = model)
+    if (model == null || this.model != null) this else copy(model = model)
 
 /**
  * 用本 scope 的组件组装一个可运行的 agent。

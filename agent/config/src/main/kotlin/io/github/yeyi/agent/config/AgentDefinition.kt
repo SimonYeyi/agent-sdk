@@ -149,8 +149,12 @@ public data class AgentDefinition(
                 val element = when (value) {
                     is Ref -> {
                         requireValidName(value.name)
-                        if (value.model == null) JsonPrimitive(value.name)
-                        else JsonPrimitive("${value.name}.${value.model}")
+                        if (value.model == null) {
+                            JsonPrimitive(value.name)
+                        } else {
+                            requireValidModel(value.model, value.name)
+                            JsonPrimitive("${value.name}.${value.model}")
+                        }
                     }
 
                     is Defined -> {
@@ -177,13 +181,18 @@ public data class AgentDefinition(
                 require('.' !in name) { "LlmProvider name must not contain '.': '$name'" }
             }
 
+            /** 校验引用形态的模型覆盖非空：空串会序列化成 `name.` 而无法无损还原，序列化与反序列化端对称 fail-fast。 */
+            private fun requireValidModel(model: String, name: String) {
+                require(model.isNotEmpty()) { "LlmProvider ref model must not be empty: '$name'" }
+            }
+
             /** 解析引用字符串：`name` 或 `name.model`（按第一个 `.` 拆分）。 */
             private fun parseRef(raw: String): Ref {
                 val dot = raw.indexOf('.')
                 if (dot < 0) return Ref(raw)
                 val name = raw.substring(0, dot)
                 val model = raw.substring(dot + 1)
-                require(model.isNotEmpty()) { "LlmProvider ref model must not be empty: '$raw'" }
+                requireValidModel(model, name)
                 return Ref(name, model)
             }
         }
@@ -266,9 +275,6 @@ public data class AgentDefinition(
 
 /**
  * 把完整形态的 LLM provider 条目转换为运行时 [LlmProvider] 实例。
- *
- * 组装全局 [LlmProviderRegistry]（如解析全局 LLM 配置文件）与解析 definition 完整条目共用本转换。
- * 引用形态（[AgentDefinition.LlmProvider.Ref]）只有名字，不是可实例化的配置，无本转换。
  */
 public fun AgentDefinition.LlmProvider.Defined.toLlmProvider(): LlmProvider = when (this) {
     is AgentDefinition.LlmProvider.Defined.OpenAi -> OpenAiProvider(
@@ -288,9 +294,6 @@ public fun AgentDefinition.LlmProvider.Defined.toLlmProvider(): LlmProvider = wh
 
 /**
  * 把完整形态的 MCP 条目转换为可注册的运行时 [Mcp] 实例。
- *
- * 组装全局 [io.github.yeyi.agent.mcp.McpRegistry]（如解析全局 MCP 配置文件）与解析 definition 完整条目共用本转换。
- * 引用形态（[AgentDefinition.Mcp.Ref]）只有名字，不是可实例化的配置，无本转换。
  */
 public fun AgentDefinition.Mcp.Defined.toMcp(): Mcp {
     val t = transport
