@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonObject
  * @param maxTokens 最大生成 token 数；null 表示不限制
  * @param stopSequences 遇到此列表中的字符串时停止生成
  * @param thinkingEnabled 是否启用思考模式；null 表示使用 provider 默认值，false 表示禁用
+ * @param model 请求级模型覆盖；null 表示使用 provider 默认模型
  */
 public data class ChatRequest(
     public val messages: List<ChatMessage>,
@@ -22,6 +23,7 @@ public data class ChatRequest(
     public val maxTokens: Int? = null,
     public val stopSequences: List<String> = emptyList(),
     public val thinkingEnabled: Boolean? = null,
+    public val model: String? = null,
 ) {
     override fun toString(): String = "ChatRequest(message=${messages.lastOrNull() ?: "empty"})"
 }

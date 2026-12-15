@@ -512,6 +512,66 @@ class AgentResolverTest {
     }
 
     @Test
+    fun `model setter overrides the model without touching the definition`() = runTest {
+        val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply {
+            register(ModelEchoLlm("gpt", model = "base-model"))
+        })
+        val scope = runtime.resolveForTest(createTestDefinition().copy(
+            provider = AgentDefinition.LlmProvider.Ref("gpt")
+        ))
+
+        scope.model = "gpt-4o"
+
+        // definition 保持原样，覆盖落在独立字段
+        assertEquals(AgentDefinition.LlmProvider.Ref("gpt"), scope.definition.provider)
+        assertEquals("gpt-4o", scope.model)
+        // 覆盖由转发层注入请求：ModelEchoLlm 以 request.model 作为回复内容
+        assertEquals("gpt-4o", scope.llmProvider.chat(ChatRequest(messages = listOf())).message.content)
+    }
+
+    @Test
+    fun `model setter overrides a Defined provider without touching the definition`() = runTest {
+        val runtime = AgentRuntime()
+        val scope = runtime.resolveForTest(createTestDefinition())
+
+        scope.model = "claude-3-7-sonnet"
+
+        // 覆盖落在独立字段，definition 的内联 model 保持原样
+        assertEquals("claude-3-7-sonnet", scope.model)
+        val provider = scope.definition.provider as AgentDefinition.LlmProvider.Defined.Anthropic
+        assertEquals("claude-3-5-sonnet", provider.model)
+    }
+
+    @Test
+    fun `model setter overrides a null provider without pinning it to a Ref`() = runTest {
+        val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply {
+            register(ModelEchoLlm("gpt", model = "base-model"))
+        })
+        val scope = runtime.resolveForTest(createTestDefinition().copy(provider = null))
+
+        scope.model = "gpt-4o"
+
+        // definition 仍「跟随默认」，不钉成 Ref；覆盖落在独立字段
+        assertNull(scope.definition.provider)
+        assertEquals("gpt-4o", scope.model)
+        assertEquals("gpt-4o", scope.llmProvider.chat(ChatRequest(messages = listOf())).message.content)
+    }
+
+    @Test
+    fun `model setter works on a plain provider without special capability`() = runTest {
+        val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply {
+            register(MarkerLlm("plain", "plain"))
+        })
+        val scope = runtime.resolveForTest(createTestDefinition().copy(
+            provider = AgentDefinition.LlmProvider.Ref("plain")
+        ))
+
+        // 模型覆盖经转发层注入 request.model，不再要求 provider 具备特殊能力，故不抛异常
+        scope.model = "gpt-4o"
+        assertEquals("gpt-4o", scope.model)
+    }
+
+    @Test
     fun `resolve with specific tools filters correctly`() = runTest {
         val toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply {
             register(createTool("weather"))
@@ -1609,8 +1669,8 @@ class AgentResolverTest {
     }
 
     @Test
-    fun `resolve with LlmProvider Ref and model derives overridden instance`() = runTest {
-        val base = OverridableLlm("stub", model = "base-model")
+    fun `resolve with LlmProvider Ref and model initializes scope override on shared base`() = runTest {
+        val base = ModelEchoLlm("stub", model = "base-model")
         val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply { register(base) })
         val definition = createTestDefinition().copy(
             provider = AgentDefinition.LlmProvider.Ref(base.name, "gpt-4.5-preview")
@@ -1618,27 +1678,30 @@ class AgentResolverTest {
 
         val scope = runtime.resolveForTest(definition)
 
-        // 带模型覆盖：派生仅模型不同的独享实例，原全局实例不变
-        assertNotSame(base, scope.llmProvider)
+        // 带模型覆盖：不派生新实例，槽内仍复用全局共享 base；覆盖作为 scope.model 初值，
+        // 由转发层注入请求，原全局实例自身默认模型不变
         assertEquals(base.name, scope.llmProvider.name)
+        assertEquals("gpt-4.5-preview", scope.model)
         assertEquals("gpt-4.5-preview", scope.llmProvider.chat(ChatRequest(messages = listOf())).message.content)
         assertEquals("base-model", base.chat(ChatRequest(messages = listOf())).message.content)
     }
 
     @Test
-    fun `resolve with LlmProvider Ref model on non-overridable provider fails fast`() = runTest {
+    fun `resolve with LlmProvider Ref model on a plain provider initializes override without special capability`() = runTest {
         val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply { register(StubLlm) })
         val definition = createTestDefinition().copy(
             provider = AgentDefinition.LlmProvider.Ref(StubLlm.name, "gpt-4")
         )
 
-        // 未实现 ModelOverridable 却要覆盖模型：fail-fast 而非静默沿用原模型
-        assertFailsWith<UnsupportedOperationException> { runtime.resolveForTest(definition) }
+        // 覆盖经转发层注入 request.model，不再要求 provider 具备特殊能力，故 resolve 不抛异常
+        val scope = runtime.resolveForTest(definition)
+        assertEquals(StubLlm.name, scope.llmProvider.name)
+        assertEquals("gpt-4", scope.model)
     }
 
     @Test
-    fun `update llmProviders reapplies model override to the new base`() = runTest {
-        val base = OverridableLlm("swap", model = "a")
+    fun `update llmProviders keeps scope model override when the base changes`() = runTest {
+        val base = ModelEchoLlm("swap", model = "a")
         val runtime = AgentRuntime(llmProviderRegistry = LlmProviderRegistry().apply { register(base) })
         val definition = createTestDefinition().copy(
             provider = AgentDefinition.LlmProvider.Ref("swap", "b")
@@ -1646,10 +1709,10 @@ class AgentResolverTest {
         val scope = runtime.resolveForTest(definition)
         assertEquals("b", scope.llmProvider.chat(ChatRequest(messages = listOf())).message.content)
 
-        // 换表后 base 变为回复 "c" 的新实例，但定义里的模型覆盖 "b" 仍要重放：
-        // 若 update 不重放覆盖，槽会拿到裸 base（"c"）
+        // 换表后 base 变为默认 "c" 的新实例，但 scope 的 model 覆盖 "b" 保留在转发层，
+        // 仍注入新请求，不会被裸 base 的 "c" 覆盖
         runtime.update(
-            llmProviders = LlmProviderRegistry().apply { register(OverridableLlm("swap", model = "c")) }
+            llmProviders = LlmProviderRegistry().apply { register(ModelEchoLlm("swap", model = "c")) }
         )
 
         assertEquals("b", scope.llmProvider.chat(ChatRequest(messages = listOf())).message.content)
@@ -1805,18 +1868,18 @@ class AgentResolverTest {
         override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> = flowOf()
     }
 
-    /** 可覆写模型的 LLM：回复即当前模型名，withModel 派生同名同 baseUrl、仅模型不同的新实例。 */
-    private class OverridableLlm(
+    /** 按生效模型回复的 LLM：chat 回复 `request.model ?: model`，用于断言转发层注入的模型覆盖。 */
+    private class ModelEchoLlm(
         override val name: String,
-        private val baseUrl: String = "https://api.example.com",
         private val model: String = "base-model",
-    ) : LlmProvider, LlmProvider.ModelOverridable {
+    ) : LlmProvider {
         override suspend fun chat(request: ChatRequest): ChatResponse =
-            ChatResponse(message = ChatMessage.Assistant(model), finishReason = FinishReason.Stop)
+            ChatResponse(
+                message = ChatMessage.Assistant(request.model ?: model),
+                finishReason = FinishReason.Stop
+            )
 
         override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> = flowOf()
-
-        override fun withModel(model: String): LlmProvider = OverridableLlm(name, baseUrl, model)
     }
 }
 

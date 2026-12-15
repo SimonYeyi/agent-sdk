@@ -54,7 +54,7 @@ internal object AgentResolver {
             // 插件式通道：配置按引用投影，安装发生在 spawn；记忆按目录共享，不需要复制
             sharedMemory = runtime.sharedMemory,
             modalityAdapter = runtime.modalityAdapter
-        )
+        ).also { it.model = (definition.provider as? AgentDefinition.LlmProvider.Ref)?.model }
     }
 
     private fun resolveTools(
@@ -146,7 +146,8 @@ internal object AgentResolver {
 
     /**
      * 解析 LLM provider：引用形态（[AgentDefinition.LlmProvider.Ref]）从 runtime 全局注册表按名
-     * 关联实例（纯引用按引用共享；带模型覆盖时派生仅模型不同的独享实例）；完整形态
+     * 关联同名共享实例（无论 [AgentDefinition.LlmProvider.Ref.model] 是否为 null，都直接返回
+     * 共享 base 实例，模型覆盖由 scope 转发层承载）；完整形态
      * （[AgentDefinition.LlmProvider.Defined]）直接构造运行时实例；缺省（provider 为 null）取
      * 全局表的默认——注册顺序第一个（[LlmProviderRegistry.getDefault]），这是契约本身，不告警。
      *
@@ -156,11 +157,9 @@ internal object AgentResolver {
      */
     private fun resolveProvider(runtime: AgentRuntime, definition: AgentDefinition): LlmProvider {
         return when (val provider = definition.provider) {
-            is AgentDefinition.LlmProvider.Ref -> {
-                val base = runtime.llmProviderRegistry?.getOrNull(provider.name)
+            is AgentDefinition.LlmProvider.Ref ->
+                runtime.llmProviderRegistry?.getOrNull(provider.name)
                     ?: throw NoSuchElementException("Runtime LlmProvider not found: ${provider.name}")
-                resolveRefProvider(base, provider.model)
-            }
 
             is AgentDefinition.LlmProvider.Defined -> provider.toLlmProvider()
 
@@ -204,18 +203,4 @@ internal object AgentResolver {
         }
         return resolved
     }
-}
-
-/**
- * 按 [AgentDefinition.LlmProvider.Ref.model] 从全局实例 [base] 派生最终 [LlmProvider]：
- * [model] 为 null 时按引用共享 [base]；非 null 时要求 [base] 实现 [LlmProvider.ModelOverridable]，
- * 派生仅模型不同的新实例（原实例不变），否则 fail-fast。
- */
-internal fun resolveRefProvider(base: LlmProvider, model: String?): LlmProvider {
-    if (model == null) return base
-    val overridable = base as? LlmProvider.ModelOverridable
-        ?: throw UnsupportedOperationException(
-            "LlmProvider '${base.name}' does not support model override (ModelOverridable)"
-        )
-    return overridable.withModel(model)
 }

@@ -51,10 +51,7 @@ public class AnthropicProvider(
     private val model: String,
     private val thinking: Boolean = true,
     private val httpConfigure: (HttpClientConfig<*>.() -> Unit)? = null,
-) : LlmProvider, LlmProvider.ModelOverridable {
-    override fun withModel(model: String): LlmProvider =
-        AnthropicProvider(name, baseUrl, apiKey, model, thinking, httpConfigure)
-
+) : LlmProvider {
     private val httpClient: HttpClient by lazy {
         HttpClient(CIO) {
             httpConfigure?.invoke(this)
@@ -74,7 +71,7 @@ public class AnthropicProvider(
     }
 
     override suspend fun chat(request: ChatRequest): ChatResponse {
-        val anthropicReq = mapToAnthropic(model, request, thinking)
+        val anthropicReq = mapToAnthropic(request.model ?: model, request, thinking)
         val resp: HttpResponse = try {
             httpClient.post("$baseUrl/v1/messages") {
                 header("x-api-key", apiKey)
@@ -100,7 +97,7 @@ public class AnthropicProvider(
     }
 
     override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> = channelFlow {
-        val anthropicReq = mapToAnthropic(model, request, thinking).copy(stream = true)
+        val anthropicReq = mapToAnthropic(request.model ?: model, request, thinking).copy(stream = true)
         try {
             httpClient.preparePost("$baseUrl/v1/messages") {
                 header("x-api-key", apiKey)

@@ -107,18 +107,35 @@ public class AgentScope(
     public val sharedMemory: SharedMemoryConfig?,
     public val modalityAdapter: ModalityAdapter?
 ) {
-    private val mutableLlmProvider: MutableLlmProvider = MutableLlmProvider(llmProvider)
+    private val mutableLlmProvider: MutableLlmProvider =
+        MutableLlmProvider(llmProvider, null)
 
     /**
      * 本 scope 的 LLM 槽：get 恒返回同一个转发对象（每次调用转发到槽内当前实例），
-     * setter 为 internal——换槽入口只有 [AgentRuntime.update]（模块内与测试可直接赋值）。
      * [spawn] 组装注入的是该转发对象而非实例快照，因此换槽对已组装 agent 的下一轮请求
      * 生效，无需重建。
+     *
+     * 换槽有两个入口：setter 为 internal，由 [AgentRuntime.update] 重载基础实例时写入
+     * （只换 provider 实例，model 覆盖保留在转发层）；实例级 model 切换经 [model] 写转发层。
      */
     public var llmProvider: LlmProvider
         get() = mutableLlmProvider
         internal set(value) {
             mutableLlmProvider.llmProvider = value
+        }
+
+    /**
+     * 实例级 model 覆盖，独立于 [definition]：非 null 时覆盖基础 provider 的 model（下一轮
+     * 请求生效），null 表示跟随基础 provider 的 model（定义级）。
+     *
+     * 这是动态覆盖、不是定义的一部分：config 层只负责让它生效，持久化由调用方自行负责。
+     * resolve 时若定义为引用形态且带模型覆盖（[AgentDefinition.LlmProvider.Ref.model]），
+     * 本字段初始即该值。
+     */
+    public var model: String?
+        get() = mutableLlmProvider.model
+        set(value) {
+            mutableLlmProvider.model = value
         }
 
     /**
@@ -147,15 +164,22 @@ public class AgentScope(
             ?.map { it.name }
             ?: emptyList()
 
-    private class MutableLlmProvider(var llmProvider: LlmProvider) : LlmProvider {
+    private class MutableLlmProvider(
+        var llmProvider: LlmProvider,
+        var model: String?,
+    ) : LlmProvider {
         override val name: String get() = llmProvider.name
         override suspend fun chat(request: ChatRequest): ChatResponse =
-            llmProvider.chat(request)
+            llmProvider.chat(request.withModel(model))
 
         override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> =
-            llmProvider.chatStream(request)
+            llmProvider.chatStream(request.withModel(model))
     }
 }
+
+/** 把实例级 [model] 覆盖写入请求：null 原样返回（provider 取自身默认）；非 null 覆盖 [ChatRequest.model]。 */
+private fun ChatRequest.withModel(model: String?): ChatRequest =
+    if (model == null) this else copy(model = model)
 
 /**
  * 用本 scope 的组件组装一个可运行的 agent。

@@ -27,18 +27,4 @@ public interface LlmProvider {
 
     public suspend fun chat(request: ChatRequest): ChatResponse
     public fun chatStream(request: ChatRequest): Flow<ChatResponseEvent>
-
-    /**
-     * 模型可覆写能力（opt-in）。
-     *
-     * 实现本接口的 provider 能用同一份连接配置（baseUrl / apiKey / thinking / http 配置）
-     * 派生出仅 'model' 不同的新实例，供「引用全局 provider 的同时指定不同模型」的配置形态使用。
-     *
-     * 调用方应先通过 `provider is LlmProvider.ModelOverridable` 探测能力，再调用 [withModel]；
-     * 未实现本接口的 provider 不支持模型覆盖，应 fail-fast 而非静默忽略。
-     */
-    public interface ModelOverridable {
-        /** 派生配置相同、仅模型不同的新 [LlmProvider]（原实例不变）。 */
-        public fun withModel(model: String): LlmProvider
-    }
 }

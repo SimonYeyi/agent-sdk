@@ -37,7 +37,7 @@ public data class AgentDefinition(
     /**
      * LLM provider 配置，两种形态（见 [LlmProvider]）：
      * - [LlmProvider.Ref]：引用形态，含名字与可选模型覆盖，从 [AgentRuntime.llmProviderRegistry]
-     *   关联同名全局实例（纯引用按引用共享；带模型覆盖时派生独享实例）；
+     *   关联同名全局实例（按引用共享；带模型覆盖时由 scope 转发层注入请求，不派生实例）；
      * - [LlmProvider.Defined]：完整形态，内联厂商配置，本 agent 独享实例。
      *
      * null（缺省）表示使用 runtime 全局表的默认——注册顺序第一个
@@ -96,7 +96,7 @@ public data class AgentDefinition(
          * 故「引用名不含 `.`」是点分隔语法的约定，而非运行时约束：注册表不校验 name，含点 name 的
          * provider 只能编程式引用、无法用字符串引用。反序列化按第一个 `.` 拆出 name 与 model；序列化
          * 时校验 [name] 不含 `.`（含点引用名序列化后无法无损还原，故 fail-fast）。[model] 非 null 时
-         * resolve 会从全局同名实例派生出仅模型不同的新实例，其余连接配置沿用全局实例。
+         * resolve 仍返回全局同名共享实例，模型覆盖由 scope 转发层注入请求，其余连接配置沿用全局实例。
          */
         @Serializable
         public data class Ref(
@@ -338,5 +338,4 @@ public fun AgentDefinition.spawn(
     agentId: String,
     memory: Memory,
     runtime: AgentRuntime
-): SpawnedAgent =
-    runtime.resolve(this, agentId, memory).spawn()
+): SpawnedAgent = runtime.resolve(this, agentId, memory).spawn()

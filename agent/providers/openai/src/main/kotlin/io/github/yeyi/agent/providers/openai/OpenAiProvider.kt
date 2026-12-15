@@ -60,10 +60,7 @@ public class OpenAiProvider(
     private val model: String,
     private val thinking: Boolean = true,
     private val httpConfigure: (HttpClientConfig<*>.() -> Unit)? = null,
-) : LlmProvider, LlmProvider.ModelOverridable {
-    override fun withModel(model: String): LlmProvider =
-        OpenAiProvider(name, baseUrl, apiKey, model, thinking, httpConfigure)
-
+) : LlmProvider {
     private val httpClient: HttpClient by lazy {
         HttpClient(CIO) {
             httpConfigure?.invoke(this)
@@ -83,11 +80,12 @@ public class OpenAiProvider(
     }
 
     override suspend fun chat(request: ChatRequest): ChatResponse {
+        val model = request.model ?: this@OpenAiProvider.model
         val openAiReq = mapToOpenAi(
-            model,
-            request,
+            model = model,
+            request = request,
             stream = false,
-            thinkingType = thinkingType(request.thinkingEnabled ?: thinking)
+            thinkingType = thinkingType(model, request.thinkingEnabled ?: thinking)
         )
         val resp: HttpResponse = try {
             httpClient.post("$baseUrl/chat/completions") {
@@ -113,11 +111,12 @@ public class OpenAiProvider(
     }
 
     override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> = channelFlow {
+        val model = request.model ?: this@OpenAiProvider.model
         val openAiReq = mapToOpenAi(
-            model,
-            request,
-            true,
-            thinkingType = thinkingType(request.thinkingEnabled ?: thinking)
+            model = model,
+            request = request,
+            stream = true,
+            thinkingType = thinkingType(model, request.thinkingEnabled ?: thinking)
         )
         try {
             httpClient.preparePost("$baseUrl/chat/completions") {
@@ -148,7 +147,7 @@ public class OpenAiProvider(
     }
 
     /** 最终发送的 thinking 类型：thinking=false 统一走 [OpenAiThinkingType.DISABLED]；开启时 MiniMax 模型选 ADAPTIVE，其余选 ENABLED。 */
-    private fun thinkingType(thinking: Boolean): OpenAiThinkingType =
+    private fun thinkingType(model: String, thinking: Boolean): OpenAiThinkingType =
         if (!thinking) OpenAiThinkingType.DISABLED
         else if (model.contains("minimax", ignoreCase = true)) OpenAiThinkingType.ADAPTIVE
         else OpenAiThinkingType.ENABLED
