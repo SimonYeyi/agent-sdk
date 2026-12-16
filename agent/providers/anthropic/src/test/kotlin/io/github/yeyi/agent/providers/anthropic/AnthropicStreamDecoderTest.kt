@@ -66,6 +66,22 @@ class AnthropicStreamDecoderTest {
     }
 
     @Test
+    fun `model_context_window_exceeded stop reason maps to Length`() = runTest {
+        val lines = flowOf(
+            "event: message_delta",
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"model_context_window_exceeded\"}}",
+            "",
+            "event: message_stop",
+            "data: {\"type\":\"message_stop\"}",
+            "",
+        )
+        val events = decodeAnthropicSse(lines).toList()
+        val done = events.filterIsInstance<ChatResponseEvent.Done>()
+        assertEquals(1, done.size)
+        assertEquals(FinishReason.Length, done[0].finishReason)
+    }
+
+    @Test
     fun `ping and message_start events are ignored`() = runTest {
         val lines = flowOf(
             "event: ping",

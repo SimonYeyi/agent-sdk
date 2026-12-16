@@ -113,6 +113,8 @@ internal fun decodeAnthropicSse(lines: Flow<String>): Flow<ChatResponseEvent> = 
                         val finish = when (lastStopReason) {
                             "end_turn" -> FinishReason.Stop
                             "max_tokens" -> FinishReason.Length
+                            // 输出撑满整个上下文窗口：响应被截断，与 max_tokens 同为 Length
+                            "model_context_window_exceeded" -> FinishReason.Length
                             "tool_use" -> FinishReason.ToolCalls
                             else -> FinishReason.Stop
                         }
