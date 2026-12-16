@@ -61,6 +61,15 @@ internal class AgentTurn(
      * 由 agent 在每轮迭代开始时刷新（`buildContext(turn.iterations)`）。
      */
     lateinit var iterationContext: AgentContext
+
+    /**
+     * 本次 LLM 调用是否已向收集方发出过 [AgentEvent.TextDelta] —— 流式调用的「已外泄」标记。
+     *
+     * 由 `runStream` 的 delta 回调置位、在每次 LLM 调用入口清零，故只反映**本次调用**。
+     * 重试前据此判断重发会不会让收集方看到重复文本（见 `ReActAgent.llmCall`）；
+     * 批式调用不经 delta 回调，恒为 false。
+     */
+    var textDeltaEmitted: Boolean = false
 }
 
 /**

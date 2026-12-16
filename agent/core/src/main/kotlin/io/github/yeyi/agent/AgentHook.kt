@@ -230,7 +230,7 @@ internal suspend inline fun <T> AgentHook.safeInvoke(
 ): T? {
     return try {
         action()
-    } catch (t: kotlinx.coroutines.CancellationException) {
+    } catch (t: CancellationException) {
         throw t
     } catch (t: Throwable) {
         log.warn("${this::class.simpleName} hook exception", t)

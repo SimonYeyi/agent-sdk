@@ -429,9 +429,14 @@ class ReActAgentTest {
 
     @Test
     fun `first delta without name fails the run explicitly`() = runTest {
-        // 契约:首个 delta 必须带 name 标记开始;缺失属 provider 违约,显式 Failed 而非静默空串
+        // 契约:首个 delta 必须带 name 标记开始;缺失属 provider 违约,显式 Failed 而非静默空串。
+        // 违约发生在吐 TextDelta 之前,故 llmCall 会重试一次 —— 两份脚本都违约,才走到 Failed。
         val provider = FakeLlmProvider(
             streamScripts = listOf(
+                listOf(
+                    ChatResponseEvent.ToolCallDelta(id = "c1", name = null, argumentsDelta = ""),
+                    ChatResponseEvent.Done(usage = null, finishReason = FinishReason.Stop)
+                ),
                 listOf(
                     ChatResponseEvent.ToolCallDelta(id = "c1", name = null, argumentsDelta = ""),
                     ChatResponseEvent.Done(usage = null, finishReason = FinishReason.Stop)
@@ -983,11 +988,9 @@ class ReActAgentTest {
                 override val name = "gated-failing"
                 override suspend fun chat(request: ChatRequest): ChatResponse {
                     calls++
-                    if (calls == 1) {
-                        gate.await() // 轮次停在 LLM 调用里，等收集方订阅完毕
-                        throw boom
-                    }
-                    return ChatResponse(ChatMessage.Assistant(content = "second"), finishReason = FinishReason.Stop)
+                    if (calls == 1) gate.await() // 轮次停在 LLM 调用里，等收集方订阅完毕
+                    // 每次都失败：重试一次后仍失败，本轮才走 Failed 路径
+                    throw boom
                 }
                 override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> = flow { }
             }
@@ -1021,7 +1024,8 @@ class ReActAgentTest {
 
             assertSame(boom, failedCause, "Failed 须携带原始异常")
             assertNull(newRoundFailure, "收到 Failed 后应能立即开新轮")
-            assertEquals(2, calls, "新轮确实跑起来了")
+            advanceUntilIdle() // 新轮的重试退避走虚拟时间
+            assertEquals(4, calls, "首轮 2 次（首次 + 一次重试）+ 新轮 2 次")
         }
 
     @OptIn(ExperimentalCoroutinesApi::class)

@@ -177,7 +177,7 @@ class AgentHookTest {
     fun `internal context overflow retry does not duplicate LLM hooks`() = runTest {
         val hook = RecordingHook()
         // 第一次 chat() 抛 context overflow,触发 crop + 内部重试,第二次成功。
-        // 关键不变量:重试收敛在 llmCallWithContextOverflowHandle 内部,对 hook 透明;
+        // 关键不变量:重试收敛在 llmCall 内部,对 hook 透明;
         // 1 次 ask 仍对应 1 对 beforeLlmCall/afterLlmResponse。
         val provider = object : LlmProvider {
             override val name: String = "overflow-then-ok"
@@ -192,15 +192,13 @@ class AgentHookTest {
             }
             override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> = flow { /* not used */ }
         }
-        // 预填历史,让 crop 的 truncate 有足够素材可裁剪
-        // (单条非系统消息会触发 IllegalStateException,见 RoundsBoundedMemory.truncate 开头的守卫)。
-        val memory = InMemoryMemory().apply {
-            add(ChatMessage.User(listOf(ContentPart.Text("prev-1"))))
-            add(ChatMessage.Assistant("prev-a-1"))
-            add(ChatMessage.ToolResult("c0", "echo", listOf(ContentPart.Text("prev-r-1"))))
-            add(ChatMessage.User(listOf(ContentPart.Text("prev-2"))))
-            add(ChatMessage.Assistant("prev-a-2"))
-            add(ChatMessage.ToolResult("c1", "echo", listOf(ContentPart.Text("prev-r-2"))))
+        // 预填 8 轮历史：保留窗口（maxMemoryRounds × 0.3 = 6 轮）之外还有内容，crop 才裁得动。
+        // 裁剪无进展时 llmCall 会直接放弃重试（见 ReActAgentLlmRetryTest）。
+        val memory = InMemoryMemory()
+        repeat(8) { i ->
+            memory.add(ChatMessage.User(listOf(ContentPart.Text("prev-$i"))))
+            memory.add(ChatMessage.Assistant("prev-a-$i"))
+            memory.add(ChatMessage.ToolResult("c$i", "echo", listOf(ContentPart.Text("prev-r-$i"))))
         }
         val agent = ReActAgent(
             id = "test",

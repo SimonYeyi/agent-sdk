@@ -298,13 +298,15 @@ class DynamicSubagentTest {
 
     @Test
     fun `single agent failure does not cancel siblings and is marked FAILED`() = runTest {
-        var callCount = 0
         val llm = object : LlmProvider {
             override val name = "fail-mid"
             override suspend fun chat(request: ChatRequest): ChatResponse {
-                callCount++
-                if (callCount == 2) throw IllegalStateException("simulated agent 2 failure")
-                return chatResponse("ok-$callCount")
+                // 按任务文本判失败：并发下调用顺序不定，且失败的 agent 会被 llmCall 重试一次，
+                // 靠 callCount 判失败会让「第 2 次调用」漂到别的 agent 上。
+                val task = request.messages.filterIsInstance<ChatMessage.User>()
+                    .joinToString(" ") { it.parts.text }
+                if ("t2" in task) throw IllegalStateException("simulated agent 2 failure")
+                return chatResponse(if ("t1" in task) "ok-1" else "ok-3")
             }
 
             override fun chatStream(request: ChatRequest) =
