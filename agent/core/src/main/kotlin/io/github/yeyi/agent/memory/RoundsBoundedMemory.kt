@@ -291,12 +291,15 @@ internal class RoundsBoundedMemory(
      * 裁剪完整的一轮（从 User 到下一个 User 之前的所有消息）。
      * 用于 context 超限时的第二层兜底。
      *
-     * @return 本次被丢弃的条目（不含保留下来的摘要条目：它的内容会被重建保留）
+     * @return 本次被丢弃的条目（不含保留下来的摘要条目：它的内容会被重建保留）；
+     *   非 System 消息只剩一条（无轮可裁）时返回空列表，与 [dropToolMessages] 的「空 = 无进展」同语义
      */
     private suspend fun truncate(coefficient: Double = 0.3): List<MemoryEntry> {
         val history = underlying.history()
+        // 只剩一条非 System 消息（如全新会话的首条超大 query）：无轮可裁，报无进展而非抛异常
         if (history.count { it.message !is ChatMessage.System } <= 1) {
-            throw IllegalStateException("Cannot truncate by coefficient: only one user message.")
+            log.warn("Cannot truncate by coefficient: only one user message.")
+            return emptyList()
         }
         val currentRounds = history.count { it.message is ChatMessage.User }
         val toRemove = (currentRounds * coefficient).toInt().coerceAtLeast(1)

@@ -521,15 +521,17 @@ public class ReActAgent internal constructor(
     }
 
     /**
-     * 本轮 LLM 调用的统一入口 —— 失败重试与上下文溢出兜底都收敛在这里，对 hook 透明：
-     * 一轮迭代恒对应一对 [AgentHook.beforeLlmCall] / [AgentHook.afterLlmResponse]。
+     * 本轮 LLM 调用的统一入口 —— 失败重试与上下文溢出兜底都收敛在这里，重试过程对 hook 透明：
+     * 成功路径上一轮迭代仅对应一对 [AgentHook.beforeLlmCall] / [AgentHook.afterLlmResponse]；
+     * 重试耗尽或取消时 before 不会跟随 after，由 onRunFailed / onRunCanceled 收口，
+     * 与 [AgentHook] 契约第 5 条一致。
      *
      * 三条规则按序：
      * 1. **取消不重试** —— [CancellationException] 原样上抛，由 `finishCanceled` 收口；
      *    退避等待同样可被取消打断。
      * 2. **上下文溢出无限重试** —— 裁剪后按新历史重建请求再试；`crop` 本次什么也没裁掉
-     *    （返回空）或自己抛异常时即终止，不会空转。同样受下述 delta 守卫约束
-     *    （请求期溢出恒发生在吐 delta 之前，实际不受影响）。
+     *    （返回空）或自己抛异常时即终止，不会空转。
+     *    同样受下述 delta 守卫约束（请求期溢出恒发生在吐 delta 之前，实际不受影响）。
      * 3. **其余异常重试一次** —— 同一请求重发。
      *
      * 重试守卫（规则 2、3 共用）：仅当本次调用尚未向收集方吐出过 [AgentEvent.TextDelta]

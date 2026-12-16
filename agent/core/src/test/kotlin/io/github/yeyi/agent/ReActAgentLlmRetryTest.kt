@@ -171,6 +171,33 @@ class ReActAgentLlmRetryTest {
     }
 
     @Test
+    fun `stream context overflow after a delta is not retried`() = runTest {
+        // 守卫提到 catch 顶部后对溢出分支同样生效：已吐 delta 后即使命中溢出也不得裁剪重试
+        val provider = object : LlmProvider {
+            override val name: String = "stream-overflow-midway"
+            var calls = 0
+            override suspend fun chat(request: ChatRequest): ChatResponse = error("not used")
+            override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> = flow {
+                calls++
+                emit(ChatResponseEvent.ContentDelta("partial"))
+                throw AgentException.ContextOverflow("context length exceeded")
+            }
+        }
+        val agent = agentOf(provider, dispatcher = StandardTestDispatcher(testScheduler))
+
+        val events = agent.runStream(AgentQuery.text("hi")).toList()
+
+        assertEquals(1, provider.calls, "已吐 delta 后溢出也不得重试")
+        val failed = events.last()
+        assertTrue(failed is AgentEvent.Failed, "直接 Failed 收口：$events")
+        assertTrue(failed.cause is AgentException.ContextOverflow, "终局携带原始溢出异常")
+        assertEquals(
+            listOf("partial"),
+            events.filterIsInstance<AgentEvent.TextDelta>().map { it.text },
+        )
+    }
+
+    @Test
     fun `context overflow stops when crop makes no progress`() = runTest {
         // 历史全是 User 消息：dropToolMessages 无工具消息可删，truncate 的保留窗口又覆盖全部条目，
         // crop 什么也裁不掉 → 再试也是同样的请求，必须终止而不是空转。

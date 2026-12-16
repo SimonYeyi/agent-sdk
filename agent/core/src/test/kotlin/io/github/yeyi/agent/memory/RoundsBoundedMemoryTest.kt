@@ -1157,6 +1157,52 @@ class RoundsBoundedMemoryTest {
     }
 
     @Test
+    fun `crop with a single user message makes no progress and still fires hook pair`() = runTest {
+        // 全新会话首条超大 query：非 System 消息只剩一条，truncate 无轮可裁。
+        // 不抛异常而记日志返回空：hook 成对闭合，crop 返回空告知调用方「无进展」。
+        val memory = RoundsBoundedMemory(
+            underlying = InMemoryMemory(),
+            llmProvider = FakeLlmProvider(),
+            maxRounds = 20,
+        )
+        var beforeCalls = 0
+        val afterSummaries = mutableListOf<Summary?>()
+        val afterCompressed = mutableListOf<List<MemoryEntry>>()
+        val hook = object : EmptyAgentHook() {
+            override suspend fun beforeMemoryCompress(context: AgentContext) {
+                beforeCalls++
+            }
+
+            override suspend fun afterMemoryCompress(
+                context: AgentContext,
+                summary: Summary?,
+                compressed: List<MemoryEntry>,
+            ) {
+                afterSummaries += summary
+                afterCompressed += compressed
+            }
+        }
+        memory.attachHook(
+            hook,
+            testAgentContext(
+                memory = ReadOnlyMemory(memory),
+            )
+        )
+        memory.add(ChatMessage.User(listOf(ContentPart.Text("huge query"))))
+
+        val dropped = memory.crop(withHook = true)
+
+        assertTrue(dropped.isEmpty(), "无轮可裁：无进展，返回空列表")
+        assertEquals(1, beforeCalls)
+        assertEquals(listOf<Summary?>(null), afterSummaries)
+        assertEquals(listOf(emptyList<MemoryEntry>()), afterCompressed)
+        assertEquals(
+            "huge query",
+            (memory.history().single().message as ChatMessage.User).contentOrFirstText(),
+        )
+    }
+
+    @Test
     fun `retainRatio determines how many rounds to keep`() = runTest {
         // With maxRounds=10 and retainRatio=0.3, retainWindow=3
         // So 3 rounds should be retained when compressing
