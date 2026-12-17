@@ -2,8 +2,11 @@ package io.github.yeyi.agent
 
 import io.github.yeyi.agent.fakes.FakeLlmProvider
 import io.github.yeyi.agent.llm.ChatMessage
+import io.github.yeyi.agent.llm.ChatRequest
 import io.github.yeyi.agent.llm.ChatResponse
+import io.github.yeyi.agent.llm.ChatResponseEvent
 import io.github.yeyi.agent.llm.FinishReason
+import io.github.yeyi.agent.llm.LlmProvider
 import io.github.yeyi.agent.tool.Tool
 import io.github.yeyi.agent.tool.ToolExecutionContext
 import io.github.yeyi.agent.tool.ToolExecutionResult
@@ -11,6 +14,8 @@ import io.github.yeyi.agent.tool.ToolParameters
 import io.github.yeyi.agent.tool.ToolRegistry
 import io.github.yeyi.agent.tool.copy
 import kotlinx.serialization.json.JsonElement
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -45,6 +50,29 @@ class AgentBuilderTest {
         }
         val r = a.run(AgentQuery.text("hi")).awaitResult()
         assertEquals("ok", r.message.content)
+    }
+
+    @Test
+    fun `build wraps llmProvider with RetryableLlmProvider by default`() = runTest {
+        var calls = 0
+        val flaky = object : LlmProvider {
+            override val name: String = "flaky"
+            override suspend fun chat(request: ChatRequest): ChatResponse {
+                calls++
+                if (calls == 1) throw AgentException.LlmError(RuntimeException("service unavailable"), httpStatus = 503)
+                return ChatResponse(ChatMessage.Assistant(content = "ok"), finishReason = FinishReason.Stop)
+            }
+
+            override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> = flow { }
+        }
+        val a = agent {
+            llmProvider(flaky)
+        }
+
+        val r = a.run(AgentQuery.text("hi")).awaitResult()
+
+        assertEquals("ok", r.message.content)
+        assertEquals(2, calls, "build 默认包装 RetryableLlmProvider：5xx 失败一次后重试成功")
     }
 
     // --- plugin() tests ---

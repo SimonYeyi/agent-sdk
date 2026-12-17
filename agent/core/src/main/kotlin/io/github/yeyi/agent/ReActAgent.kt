@@ -27,7 +27,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -41,7 +40,6 @@ import kotlinx.coroutines.flow.transformWhile
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * ReAct 循环 agent —— 本实现同一时刻至多一轮在跑，并发 [run] 被拒
@@ -520,29 +518,27 @@ public class ReActAgent internal constructor(
     }
 
     /**
-     * 本轮 LLM 调用的统一入口 —— 失败重试与上下文溢出兜底都收敛在这里，重试过程对 hook 透明：
-     * 成功路径上一轮迭代仅对应一对 [AgentHook.beforeLlmCall] / [AgentHook.afterLlmResponse]；
-     * 重试耗尽或取消时 before 不会跟随 after，由 onRunFailed / onRunCanceled 收口，
-     * 与 [AgentHook] 契约第 5 条一致。
+     * 本轮 LLM 调用的统一入口 —— 只做上下文溢出兜底；瞬时故障的重试由
+     * [io.github.yeyi.agent.llm.RetryableLlmProvider]（装配在 provider 外层的装饰器）承担，
+     * 重试过程对 hook 透明：成功路径上一轮迭代仅对应一对 [AgentHook.beforeLlmCall] /
+     * [AgentHook.afterLlmResponse]；重试耗尽或取消时 before 不会跟随 after，
+     * 由 onRunFailed / onRunCanceled 收口，与 [AgentHook] 契约第 5 条一致。
      *
-     * 三条规则按序：
+     * 两条规则按序：
      * 1. **取消不重试** —— [CancellationException] 原样上抛，由 `finishCanceled` 收口；
-     *    退避等待同样可被取消打断。
-     * 2. **上下文溢出无限重试** —— 裁剪后按新历史重建请求再试；`crop` 本次什么也没裁掉
-     *    （返回空）或自己抛异常时即终止，不会空转。
-     *    同样受下述 delta 守卫约束（请求期溢出恒发生在吐 delta 之前，实际不受影响）。
-     * 3. **其余异常重试一次** —— 同一请求重发。
+     * 2. **上下文溢出裁剪重试** —— 裁剪后按新历史重建请求再试；`crop` 本次什么也没裁掉
+     *    （返回空）时即终止，不会空转。
      *
-     * 重试守卫（规则 2、3 共用）：仅当本次调用尚未向收集方吐出过 [AgentEvent.TextDelta]
+     * 其余异常原样上抛（瞬时性判断已由 [io.github.yeyi.agent.llm.RetryableLlmProvider] 完成）。
+     *
+     * 重试守卫：仅当本次调用尚未向收集方吐出过 [AgentEvent.TextDelta]
      * （`AgentTurn.textDeltaEmitted` 为 false）才重发 —— 流式一旦吐过文本，重发会让收集方
-     * 看到重复内容。批式调用不经 delta 回调，恒为 false，不受此限。
-     *
-     * @param retried 本次迭代是否已用过那一次重试额度；溢出重试不消耗它。
+     * 看到重复内容。批式调用不经 delta 回调，恒为 false，不受此限。溢出实际发生在请求期、
+     * 恒先于任何 delta，此处守卫仅作防御。
      */
     private suspend fun llmCall(
         request: ChatRequest,
         turn: AgentTurn,
-        retried: Boolean = false,
     ): ChatResponse {
         turn.textDeltaEmitted = false // 每次调用独立：标记只反映本次调用
         return try {
@@ -550,18 +546,12 @@ public class ReActAgent internal constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            // 已外泄文本：任何重试都会让收集方看到重复内容，直接收口
-            if (turn.textDeltaEmitted) throw e
-            if (e.isContextOverflow()) {
-                log.warn("memory overflow, performing crop", e)
-                // 每轮裁剪都上报：各轮丢的内容不同（先工具消息、后整轮），静默后续轮次会让 hook 以为只裁了一次
-                if (memory.crop(withHook = true).isEmpty()) throw e // 无进展：再试也是同样的请求
-                return llmCall(buildRequest(turn.iterations), turn, retried)
-            }
-            if (retried) throw e // 其余异常只重试一次
-            log.warn("llm call failed, retrying once", e)
-            delay(500.milliseconds) // 固定退避：只重试一次，指数退避无意义
-            llmCall(request, turn, retried = true)
+            // 已外泄文本：任何重试都会让收集方看到重复内容
+            if (turn.textDeltaEmitted || e.isContextOverflow().not()) throw e
+            log.warn("memory overflow, performing crop", e)
+            // 每轮裁剪都上报：各轮丢的内容不同（先工具消息、后整轮），静默后续轮次会让 hook 以为只裁了一次
+            if (memory.crop(withHook = true).isEmpty()) throw e // 无进展：再试也是同样的请求
+            return llmCall(buildRequest(turn.iterations), turn)
         }
     }
 

@@ -23,6 +23,15 @@ class AgentExceptionTest {
     }
 
     @Test
+    fun `LlmError puts status into its message and keeps cause free of status`() {
+        val cause = RuntimeException("invalid api key")
+        val ex = AgentException.LlmError(cause, httpStatus = 401)
+        assertEquals(401, ex.httpStatus)
+        assertEquals("LLM call failed (HTTP 401): invalid api key", ex.message)
+        assertEquals("invalid api key", ex.cause?.message)
+    }
+
+    @Test
     fun `InvalidResponse carries reason`() {
         val ex = AgentException.InvalidResponse("missing field")
         assertTrue(ex.message!!.contains("missing field"))

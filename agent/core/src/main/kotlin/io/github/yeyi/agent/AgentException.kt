@@ -16,9 +16,23 @@ public sealed class AgentException(message: String, cause: Throwable? = null) :
     public class MaxIterations(public val max: Int) :
         AgentException("Reached max iterations ($max) without final answer")
 
-    /** LLM 调用失败（网络错误、API 错误、超时等）。 */
-    public class LlmError(cause: Throwable) :
-        AgentException("LLM call failed: ${cause.message ?: cause.toString()}", cause)
+    /**
+     * LLM 调用失败（网络错误、API 错误、超时等）。
+     *
+     * @param httpStatus HTTP 响应状态码；非 HTTP 的传输层失败（连接失败、超时等）为 null。
+     *   非 null 时拼入 message 前缀（`LLM call failed (HTTP 401): ...`）；cause 只承载响应体/
+     *   原始异常，无需自行携带状态码。[io.github.yeyi.agent.llm.RetryableLlmProvider] 据此判断
+     *   该失败是否值得重试。
+     */
+    public class LlmError(cause: Throwable, public val httpStatus: Int? = null) :
+        AgentException(
+            buildString {
+                append("LLM call failed")
+                if (httpStatus != null) append(" (HTTP ").append(httpStatus).append(")")
+                append(": ").append(cause.message ?: cause.toString())
+            },
+            cause,
+        )
 
     /** LLM 返回了无法解析的响应格式。 */
     public class InvalidResponse(public val reason: String) :
@@ -60,6 +74,7 @@ internal fun Throwable.isContextOverflow(): Boolean {
 
     val patterns = listOf(
         "context length exceeded",
+        "context window exceeded",
         "maximum context length",
         "too many tokens",
         "token limit",

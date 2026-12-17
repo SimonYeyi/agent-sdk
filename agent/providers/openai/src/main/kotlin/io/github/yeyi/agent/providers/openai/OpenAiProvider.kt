@@ -64,7 +64,9 @@ public class OpenAiProvider(
     private val httpClient: HttpClient by lazy {
         HttpClient(CIO) {
             httpConfigure?.invoke(this)
-            expectSuccess = true
+            // 非 2xx 不抛 Ktor 异常：由下方手动检查状态码，状态码以 LlmError(status) 结构化承载，
+            // cause 只放响应体（不重复拼接 HTTP 前缀）
+            expectSuccess = false
             installOrReplace(ContentNegotiation) {
                 json(Json {
                     ignoreUnknownKeys = true
@@ -94,12 +96,11 @@ public class OpenAiProvider(
                 setBody(openAiReq)
             }
         } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
             throw AgentException.LlmError(t)
         }
         if (!resp.status.isSuccess()) {
-            throw AgentException.LlmError(
-                RuntimeException("HTTP ${resp.status.value}: ${resp.bodyAsText()}")
-            )
+            throw AgentException.LlmError(RuntimeException(resp.bodyAsText()), httpStatus = resp.status.value)
         }
         val parsed: OpenAiChatResponse = try {
             resp.body()
@@ -126,9 +127,7 @@ public class OpenAiProvider(
                 setBody(openAiReq)
             }.execute { resp ->
                 if (!resp.status.isSuccess()) {
-                    throw AgentException.LlmError(
-                        RuntimeException("HTTP ${resp.status.value}: ${resp.bodyAsText()}")
-                    )
+                    throw AgentException.LlmError(RuntimeException(resp.bodyAsText()), httpStatus = resp.status.value)
                 }
                 val channel = resp.bodyAsChannel()
                 val lineFlow = flow {

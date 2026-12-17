@@ -989,7 +989,7 @@ class ReActAgentTest {
                 override suspend fun chat(request: ChatRequest): ChatResponse {
                     calls++
                     if (calls == 1) gate.await() // 轮次停在 LLM 调用里，等收集方订阅完毕
-                    // 每次都失败：重试一次后仍失败，本轮才走 Failed 路径
+                    // 每次都失败：直接注入的 provider 不重试（重试属 RetryableLlmProvider），本轮直接走 Failed 路径
                     throw boom
                 }
                 override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> = flow { }
@@ -1024,8 +1024,7 @@ class ReActAgentTest {
 
             assertSame(boom, failedCause, "Failed 须携带原始异常")
             assertNull(newRoundFailure, "收到 Failed 后应能立即开新轮")
-            advanceUntilIdle() // 新轮的重试退避走虚拟时间
-            assertEquals(4, calls, "首轮 2 次（首次 + 一次重试）+ 新轮 2 次")
+            assertEquals(2, calls, "首轮 1 次 + 新轮 1 次")
         }
 
     @OptIn(ExperimentalCoroutinesApi::class)

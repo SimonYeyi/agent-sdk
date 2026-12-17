@@ -8,6 +8,7 @@ import io.github.yeyi.agent.llm.ChatResponseEvent
 import io.github.yeyi.agent.llm.ContentPart
 import io.github.yeyi.agent.llm.FinishReason
 import io.github.yeyi.agent.llm.LlmProvider
+import io.github.yeyi.agent.llm.RetryableLlmProvider
 import io.github.yeyi.agent.memory.InMemoryMemory
 import io.github.yeyi.agent.memory.MemoryEntry
 import io.github.yeyi.agent.modality.DefaultModalityAdapter
@@ -22,8 +23,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * LLM 调用重试的三条规则：取消不重试、上下文溢出无限重试（无进展即止）、
- * 其余异常重试一次（流式已吐 delta 时不重试）。
+ * LLM 调用重试的职责切分：普通异常重试由 [RetryableLlmProvider] 装饰器承担（此处经装饰器端到端
+ * 验证，判据细节见 RetryableLlmProviderTest），ReActAgent 自身只保留上下文溢出裁剪重试与取消不重试。
  */
 class ReActAgentLlmRetryTest {
 
@@ -70,7 +71,7 @@ class ReActAgentLlmRetryTest {
                 after++
             }
         }
-        val agent = agentOf(provider, hook = hook, dispatcher = StandardTestDispatcher(testScheduler))
+        val agent = agentOf(RetryableLlmProvider(provider), hook = hook, dispatcher = StandardTestDispatcher(testScheduler))
 
         val events = agent.run(AgentQuery.text("hi")).toList()
 
@@ -82,10 +83,33 @@ class ReActAgentLlmRetryTest {
     }
 
     @Test
-    fun `non-overflow failure is retried only once`() = runTest {
+    fun `non-overflow failure exhausts retries then fails`() = runTest {
         val boom = AgentException.LlmError(RuntimeException("llm unavailable"))
         val provider = object : LlmProvider {
             override val name: String = "always-failing"
+            var calls = 0
+            override suspend fun chat(request: ChatRequest): ChatResponse {
+                calls++
+                throw boom
+            }
+
+            override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> = flow { }
+        }
+        val agent = agentOf(RetryableLlmProvider(provider), dispatcher = StandardTestDispatcher(testScheduler))
+
+        val events = agent.run(AgentQuery.text("hi")).toList()
+
+        assertEquals(4, provider.calls, "默认重试 3 次：首次 + 3 次重试，仍失败则 Failed 收口")
+        val failed = events.last()
+        assertTrue(failed is AgentEvent.Failed, "重试仍失败则 Failed 收口：$events")
+        assertEquals(boom, failed.cause, "终局携带最后一次的原始异常")
+    }
+
+    @Test
+    fun `non-overflow failure is not retried without decorator`() = runTest {
+        val boom = AgentException.LlmError(RuntimeException("boom"))
+        val provider = object : LlmProvider {
+            override val name: String = "plain-failing"
             var calls = 0
             override suspend fun chat(request: ChatRequest): ChatResponse {
                 calls++
@@ -98,10 +122,10 @@ class ReActAgentLlmRetryTest {
 
         val events = agent.run(AgentQuery.text("hi")).toList()
 
-        assertEquals(2, provider.calls, "只重试一次：首次 + 一次重试")
+        assertEquals(1, provider.calls, "普通异常重试已移交 RetryableLlmProvider，ReActAgent 不再重试")
         val failed = events.last()
-        assertTrue(failed is AgentEvent.Failed, "重试仍失败则 Failed 收口：$events")
-        assertEquals(boom, failed.cause, "终局携带最后一次的原始异常")
+        assertTrue(failed is AgentEvent.Failed, "直接 Failed 收口：$events")
+        assertEquals(boom, failed.cause)
     }
 
     @Test
@@ -116,7 +140,7 @@ class ReActAgentLlmRetryTest {
 
             override fun chatStream(request: ChatRequest): Flow<ChatResponseEvent> = flow { }
         }
-        val agent = agentOf(provider, dispatcher = StandardTestDispatcher(testScheduler))
+        val agent = agentOf(RetryableLlmProvider(provider), dispatcher = StandardTestDispatcher(testScheduler))
 
         val events = agent.run(AgentQuery.text("hi")).toList()
 
@@ -137,7 +161,7 @@ class ReActAgentLlmRetryTest {
                 emit(ChatResponseEvent.Done(usage = null, finishReason = FinishReason.Stop))
             }
         }
-        val agent = agentOf(provider, dispatcher = StandardTestDispatcher(testScheduler))
+        val agent = agentOf(RetryableLlmProvider(provider), dispatcher = StandardTestDispatcher(testScheduler))
 
         val events = agent.runStream(AgentQuery.text("hi")).toList()
 
@@ -158,7 +182,7 @@ class ReActAgentLlmRetryTest {
                 throw AgentException.LlmError(RuntimeException("stream broke"))
             }
         }
-        val agent = agentOf(provider, dispatcher = StandardTestDispatcher(testScheduler))
+        val agent = agentOf(RetryableLlmProvider(provider), dispatcher = StandardTestDispatcher(testScheduler))
 
         val events = agent.runStream(AgentQuery.text("hi")).toList()
 

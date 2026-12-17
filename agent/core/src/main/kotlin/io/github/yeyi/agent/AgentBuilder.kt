@@ -1,6 +1,7 @@
 package io.github.yeyi.agent
 
 import io.github.yeyi.agent.llm.LlmProvider
+import io.github.yeyi.agent.llm.RetryableLlmProvider
 import io.github.yeyi.agent.memory.InMemoryMemory
 import io.github.yeyi.agent.memory.MediaArchivable
 import io.github.yeyi.agent.memory.Memory
@@ -63,7 +64,13 @@ public class AgentBuilder {
         this.persona = persona
     }
 
-    /** 设置 LLM Provider。必须在 [build] 前调用。 */
+    /**
+     * 设置 LLM Provider。必须在 [build] 前调用。
+     *
+     * [build] 默认在传入的 provider 外包一层 [RetryableLlmProvider]（仅重试传输层失败与 5xx；
+     * 4xx、上下文溢出与其余确定性失败不重试）。传入的若已是 [RetryableLlmProvider] 则按原样使用，
+     * 可借此自定义重试次数与退避。
+     */
     public fun llmProvider(provider: LlmProvider) {
         llmProvider = provider
     }
@@ -201,7 +208,7 @@ public class AgentBuilder {
         return ReActAgent(
             id = id ?: UUID.randomUUID().toString(),
             persona = persona,
-            llmProvider = provider,
+            llmProvider = provider as? RetryableLlmProvider ?: RetryableLlmProvider(provider),
             memory = memory,
             maxMemoryRounds = maxMemoryRounds,
             maxIterations = maxIterations,
