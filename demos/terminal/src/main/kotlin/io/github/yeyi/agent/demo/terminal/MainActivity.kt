@@ -80,9 +80,9 @@ private fun buildTerminalRuntime(context: Context): ProotTerminalRuntime {
     val dataDir = context.filesDir
     val nativeLibDir = File(context.applicationInfo.nativeLibraryDir)
     val provisioner = RootfsProvisioner(
-        rootfsUrl = "",
+        rootfsUrl = "https://github.com/SimonYeyi/agent-sdk/releases/latest/download/rootfs-arm64.bin",
         prootUrl = "",
-        expectedRootfsSha256 = "",
+        expectedRootfsSha256 = "8e992936bcfeb14e092adfa649d54498db59e00795fbceb938ec5a917fecf8ed",
         expectedProotSha256 = "",
         dnsServersProvider = { currentDnsServers(context) },
         rootfsVersion = "wolfi-1",
