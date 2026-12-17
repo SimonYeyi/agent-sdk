@@ -22,11 +22,11 @@ import java.time.Instant
  * 5. registerTool(SharedMemorySaveTool(loader, maxFileCharSize, llmProvider)) → save_shared_memory
  *
  * **user 永远等于磁盘当前值**:段落是 supplier,[io.github.yeyi.agent.ReActAgent] 每轮都重新
- * `persona.toString()`,所以本会话写、其他会话写,都在下一次构建请求时生效——
+ * `persona.render()`,所以本会话写、其他会话写,都在下一次构建请求时生效——
  * 不需要 save 工具回调,也不需要 turn hook,更不持有其他会话的任何引用。
  *
- * 读取走 [SharedMemoryLoader.userProfile]:渲染发生在同步的 `toString()` 里,挂起读由它内部
- * runBlocking 桥接(不加锁、不写盘);user.md 既不在清单里也不参与淘汰,不需要刷新 lastAccessedAt。
+ * 读取走 [SharedMemoryLoader.userProfile]:渲染本身是挂起函数,读盘就在渲染协程里挂起完成,
+ * 不占线程阻塞、不加锁、不写盘;user.md 既不在清单里也不参与淘汰,不需要刷新 lastAccessedAt。
  *
  * 插件不持有 [SharedMemoryStore]、也不调 reload:存储、快照与条数淘汰都由 [SharedMemoryLoader]
  * 独占维护,读写入口内部自动重建快照。

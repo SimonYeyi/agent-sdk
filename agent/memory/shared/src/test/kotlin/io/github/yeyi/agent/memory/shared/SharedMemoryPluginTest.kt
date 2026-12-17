@@ -44,7 +44,7 @@ class SharedMemoryPluginTest {
             tools += tool
         }
 
-        override fun addInstruction(label: String?, content: () -> String?) {
+        override fun addInstruction(label: String?, content: suspend () -> String?) {
             persona.extra(label) { content() }
         }
     }
@@ -123,19 +123,19 @@ class SharedMemoryPluginTest {
     }
 
     @Test
-    fun `install always injects the proactive save guidance`() {
+    fun `install always injects the proactive save guidance`() = runTest {
         val (context, _) = install(FakeSharedMemoryStore())
 
         // 不依赖用户画像是否有内容:主动保存的行为约束是静态段落
-        assertTrue("<memory-guidance>" in context.persona.toString())
+        assertTrue("<memory-guidance>" in context.persona.render())
     }
 
     @Test
-    fun `the guidance points at the save tool instead of listing what to remember`() {
+    fun `the guidance points at the save tool instead of listing what to remember`() = runTest {
         val (context, _) = install(FakeSharedMemoryStore())
 
         // 该记什么/不要记什么只写在 save 描述里:guide 只提醒时机并指向工具
-        val text = context.persona.toString()
+        val text = context.persona.render()
         assertTrue("该工具描述" in text, text)
         assertFalse("用户的个人信息" in text, text)
     }
@@ -162,20 +162,20 @@ class SharedMemoryPluginTest {
     }
 
     @Test
-    fun `an empty profile is not injected into the persona`() {
+    fun `an empty profile is not injected into the persona`() = runTest {
         val (context, _) = install(FakeSharedMemoryStore())
 
-        assertFalse("<user-profile>" in context.persona.toString())
+        assertFalse("<user-profile>" in context.persona.render())
     }
 
     @Test
-    fun `a non-empty profile is injected exactly once`() {
+    fun `a non-empty profile is injected exactly once`() = runTest {
         val store = FakeSharedMemoryStore()
         store.put(SharedMemory.USER_PROFILE_NAME, md("user", body = "- 喜欢海鲜"))
 
         val (context, _) = install(store)
 
-        val text = context.persona.toString()
+        val text = context.persona.render()
         assertEquals(1, text.occurrences("<user-profile>"))
         assertTrue("- 喜欢海鲜" in text, text)
     }
@@ -187,12 +187,12 @@ class SharedMemoryPluginTest {
         val store = FakeSharedMemoryStore()
         store.put(SharedMemory.USER_PROFILE_NAME, md("user", body = "- 喜欢海鲜"))
         val (context, _) = install(store)
-        val before = context.persona.toString()
+        val before = context.persona.render()
 
         val result = context.saveTool().execute(args(name = "user", content = "- 喜欢日料"), toolContext)
 
         assertFalse(result.isError, result.text())
-        val after = context.persona.toString()
+        val after = context.persona.render()
         assertTrue(after != before)
         assertTrue("- 喜欢日料" in after, after)
         assertEquals(1, after.occurrences("<user-profile>"))
@@ -207,7 +207,7 @@ class SharedMemoryPluginTest {
         context.saveTool().execute(args(name = "user", content = "- 喜欢日料"), toolContext)
         context.saveTool().execute(args(name = "user", content = "- 喜欢火锅"), toolContext)
 
-        assertEquals(1, context.persona.toString().occurrences("<user-profile>"))
+        assertEquals(1, context.persona.render().occurrences("<user-profile>"))
     }
 
     @Test
@@ -215,14 +215,14 @@ class SharedMemoryPluginTest {
         val store = FakeSharedMemoryStore()
         store.put(SharedMemory.USER_PROFILE_NAME, md("user", body = "- 喜欢海鲜"))
         val (context, _) = install(store)
-        val before = context.persona.toString()
+        val before = context.persona.render()
 
         context.saveTool().execute(
             args(name = "travel", description = "旅行偏好", content = "- 喜欢海边"),
             toolContext,
         )
 
-        assertEquals(before, context.persona.toString())
+        assertEquals(before, context.persona.render())
     }
 
     @Test
@@ -231,12 +231,12 @@ class SharedMemoryPluginTest {
         val (sessionA, _) = install(store)
         val (sessionB, _) = install(store)   // 两个会话共享同一份存储(同一目录)
 
-        assertFalse("<user-profile>" in sessionB.persona.toString())
+        assertFalse("<user-profile>" in sessionB.persona.render())
 
         // A 写入,不通知 B:B 下一次渲染自己读盘
         sessionA.saveTool().execute(args(name = "user", content = "- 喜欢日料"), toolContext)
 
-        val text = sessionB.persona.toString()
+        val text = sessionB.persona.render()
         assertTrue("- 喜欢日料" in text, text)
         assertEquals(1, text.occurrences("<user-profile>"))
     }
@@ -246,12 +246,12 @@ class SharedMemoryPluginTest {
         val store = FakeSharedMemoryStore()
         store.put(SharedMemory.USER_PROFILE_NAME, md("user", body = "- 喜欢海鲜"))
         val (context, _) = install(store)
-        assertTrue("- 喜欢海鲜" in context.persona.toString())
+        assertTrue("- 喜欢海鲜" in context.persona.render())
 
         // 模拟宿主或其他进程直接改盘
         store.put(SharedMemory.USER_PROFILE_NAME, md("user", body = "- 喜欢火锅"))
 
-        val text = context.persona.toString()
+        val text = context.persona.render()
         assertTrue("- 喜欢火锅" in text, text)
         assertFalse("- 喜欢海鲜" in text)
         assertEquals(1, text.occurrences("<user-profile>"))
@@ -267,7 +267,7 @@ class SharedMemoryPluginTest {
         val result = context.saveTool().execute(args(name = "user", content = "y".repeat(200)), toolContext)
 
         assertFalse(result.isError, result.text())
-        val text = context.persona.toString()
+        val text = context.persona.render()
         assertTrue(summary in text, text)
         assertFalse("y".repeat(20) in text, "the raw over-long input must not reach the persona")
         assertEquals(1, text.occurrences("<user-profile>"))

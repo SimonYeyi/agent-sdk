@@ -31,7 +31,7 @@ class LazyToolsPluginTest {
         override fun registerTool(tool: Tool) {
             tools.add(tool)
         }
-        override fun addInstruction(label: String?, content: () -> String?) {}
+        override fun addInstruction(label: String?, content: suspend () -> String?) {}
 
         fun names(): List<String> = tools.map { it.name }
     }

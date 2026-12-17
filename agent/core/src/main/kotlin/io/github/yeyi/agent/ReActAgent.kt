@@ -559,7 +559,7 @@ public class ReActAgent internal constructor(
         val messages = modalityAdapter.resolve(memory.history()).map { it.toChatMessage() }
         return ChatRequest(
             messages = buildList {
-                add(ChatMessage.System(persona.toString()))
+                add(ChatMessage.System(persona.render()))
                 addAll(messages)
                 convergenceWarning(iteration)?.let { add(it) }
             },

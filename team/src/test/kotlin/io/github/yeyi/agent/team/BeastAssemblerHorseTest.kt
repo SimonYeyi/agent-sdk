@@ -499,7 +499,8 @@ class BeastAssemblerHorseTest {
         val persona = personaOf(assembler.assemble(Selection.Subagent("reviewer"), "task-1"))
 
         assertEquals("subagent instruction for reviewer", persona.role)
-        assertFalse(persona.toString().contains("牛马"), "persona: $persona")
+        val rendered = persona.render()
+        assertFalse(rendered.contains("牛马"), "persona: $rendered")
     }
 
     @Test
@@ -513,11 +514,12 @@ class BeastAssemblerHorseTest {
         val persona = personaOf(assembler.assemble(Selection.Skill("analyzer"), "task-1"))
 
         assertEquals("", persona.role)
+        val rendered = persona.render()
         assertTrue(
-            persona.toString().contains("你作为一个任务执行器，务必调用工具完成任务，仅口头回复视为任务失败"),
-            "persona: $persona",
+            rendered.contains("你作为一个任务执行器，务必调用工具完成任务，仅口头回复视为任务失败"),
+            "persona: $rendered",
         )
-        assertTrue(persona.toString().contains("analyzer instructions"), "persona: $persona")
+        assertTrue(rendered.contains("analyzer instructions"), "persona: $rendered")
     }
 
     @Test

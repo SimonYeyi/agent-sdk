@@ -168,7 +168,7 @@ public class AgentBuilder {
         val pluginContext = object : AgentPluginContext {
             override val hookPipeline: AgentHook get() = hook
             override fun registerTool(tool: Tool) = toolRegistry.register(tool)
-            override fun addInstruction(label: String?, content: () -> String?) {
+            override fun addInstruction(label: String?, content: suspend () -> String?) {
                 persona.extra(label, content)
             }
         }

@@ -1,5 +1,6 @@
 package io.github.yeyi.agent.memory.shared
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
@@ -8,6 +9,7 @@ import java.nio.file.Path
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotSame
 import kotlin.test.assertNull
@@ -47,19 +49,19 @@ class SharedMemoryLoaderTest {
     }
 
     @Test
-    fun `userProfile returns the body without writing to disk`() {
+    fun `userProfile returns the body without writing to disk`() = runTest {
         val store = FakeSharedMemoryStore()
         val rendered = content("user", at(0), "- 喜欢海鲜")
         store.put(SharedMemory.USER_PROFILE_NAME, rendered)
         val loader = SharedMemoryLoader.create(store, maxFileCount = 5)
 
         assertEquals("- 喜欢海鲜", loader.userProfile())
-        // 同步读不刷新 lastAccessedAt、不落盘：渲染路径不能有副作用
+        // 挂起读不刷新 lastAccessedAt、不落盘：渲染路径不能有副作用
         assertEquals(rendered, store.contentOf(SharedMemory.USER_PROFILE_NAME))
     }
 
     @Test
-    fun `userProfile returns null when missing or blank`() {
+    fun `userProfile returns null when missing or blank`() = runTest {
         val store = FakeSharedMemoryStore()
         val loader = SharedMemoryLoader.create(store, maxFileCount = 5)
 
@@ -67,6 +69,26 @@ class SharedMemoryLoaderTest {
 
         store.put(SharedMemory.USER_PROFILE_NAME, content("user", at(0), "   "))
         assertNull(loader.userProfile())
+    }
+
+    @Test
+    fun `userProfile degrades read failure to null`() = runTest {
+        val store = FakeSharedMemoryStore()
+        store.put(SharedMemory.USER_PROFILE_NAME, content("user", at(0), "- 喜欢海鲜"))
+        store.failOnRead = setOf(SharedMemory.USER_PROFILE_NAME)
+        val loader = SharedMemoryLoader.create(store, maxFileCount = 5)
+
+        assertNull(loader.userProfile())
+    }
+
+    @Test
+    fun `userProfile propagates cancellation`() = runTest {
+        val cancelling = object : SharedMemoryStore by FakeSharedMemoryStore() {
+            override suspend fun read(name: String): String? = throw CancellationException("stop")
+        }
+        val loader = SharedMemoryLoader.create(cancelling, maxFileCount = 5)
+
+        assertFailsWith<CancellationException> { loader.userProfile() }
     }
 
     @Test

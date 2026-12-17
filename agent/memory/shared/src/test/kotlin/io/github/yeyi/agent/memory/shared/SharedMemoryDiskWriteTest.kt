@@ -90,9 +90,9 @@ class SharedMemoryDiskWriteTest {
 
     private class RecordingContext : AgentPluginContext {
         override val hookPipeline: AgentHook = FakeAgentHook
-        val instructions = mutableListOf<Pair<() -> String?, String?>>()
+        val instructions = mutableListOf<Pair<suspend () -> String?, String?>>()
         override fun registerTool(tool: Tool) = Unit
-        override fun addInstruction(label: String?, content: () -> String?) {
+        override fun addInstruction(label: String?, content: suspend () -> String?) {
             instructions += content to label
         }
     }
@@ -116,7 +116,7 @@ class SharedMemoryDiskWriteTest {
     }
 
     @Test
-    fun `a second install still injects the existing user body`() {
+    fun `a second install still injects the existing user body`() = runTest {
         install(loader, RecordingContext())
         Files.writeString(fileOf(SharedMemory.USER_PROFILE_NAME), md(SharedMemory.USER_PROFILE_NAME, "- 偏好中文"))
         freeze(SharedMemory.USER_PROFILE_NAME)

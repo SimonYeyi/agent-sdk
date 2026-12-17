@@ -34,7 +34,7 @@ class SchemaLazyPluginTest {
             override fun registerTool(tool: Tool) {
                 installedTools = installedTools + tool
             }
-            override fun addInstruction(label: String?, content: () -> String?) {}
+            override fun addInstruction(label: String?, content: suspend () -> String?) {}
         }
 
         val plugin = SchemaLazyPlugin(registry, dynamicToolCaller)
@@ -60,7 +60,7 @@ class SchemaLazyPluginTest {
             override fun registerTool(tool: Tool) {
                 installedTools = installedTools + tool
             }
-            override fun addInstruction(label: String?, content: () -> String?) {}
+            override fun addInstruction(label: String?, content: suspend () -> String?) {}
         }
 
         val plugin = SchemaLazyPlugin(registry, dynamicToolCaller)

@@ -849,7 +849,7 @@ class SharedMemorySaveToolTest {
 
         assertFalse(result.isError, result.text())
         assertEquals("- 喜欢海鲜", SharedMemory.bodyOf(store.contentOf(SharedMemory.USER_PROFILE_NAME)!!))
-        // 落盘后 loader 能同步读回：persona 动态段落下一次渲染就能看到
+        // 落盘后 loader 能挂起读回：persona 动态段落下一次渲染就能看到
         assertEquals("- 喜欢海鲜", loader.userProfile())
     }
 

@@ -53,7 +53,7 @@ class SharedMemoryCrossInstanceTest {
             tools += tool
         }
 
-        override fun addInstruction(label: String?, content: () -> String?) {
+        override fun addInstruction(label: String?, content: suspend () -> String?) {
             persona.extra(label) { content() }
         }
 
@@ -86,13 +86,13 @@ class SharedMemoryCrossInstanceTest {
     fun `a profile saved by another instance is visible on the next render`() = runTest {
         val first = newSession()
         val second = newSession()
-        assertFalse("<user-profile>" in second.persona.toString())
+        assertFalse("<user-profile>" in second.persona.render())
 
         val result = first.saveTool().execute(args(name = "user", content = "- 喜欢日料"), toolContext)
         assertFalse(result.isError, result.parts.toString())
 
         // 第二个实例既没收到通知,也没刷新过快照:渲染自己读盘
-        val text = second.persona.toString()
+        val text = second.persona.render()
         assertTrue("- 喜欢日料" in text, text)
         assertEquals(1, text.occurrences("<user-profile>"))
     }
@@ -103,7 +103,7 @@ class SharedMemoryCrossInstanceTest {
         val second = newSession()
 
         first.saveTool().execute(args(name = "user", content = "- 喜欢日料"), toolContext)
-        assertTrue("- 喜欢日料" in second.persona.toString())
+        assertTrue("- 喜欢日料" in second.persona.render())
 
         // update + 显式空串 = 删除该条目;正文变空后段落必须整段消失,而不是留着旧值
         val removed = first.saveTool().execute(
@@ -112,7 +112,7 @@ class SharedMemoryCrossInstanceTest {
         )
         assertFalse(removed.isError, removed.parts.toString())
 
-        assertFalse("<user-profile>" in second.persona.toString(), second.persona.toString())
+        assertFalse("<user-profile>" in second.persona.render(), second.persona.render())
     }
 
     @Test
@@ -122,7 +122,7 @@ class SharedMemoryCrossInstanceTest {
         first.saveTool().execute(args(name = "user", content = "- 喜欢日料"), toolContext)
 
         val before = Files.readString(directory.resolve("${SharedMemory.USER_PROFILE_NAME}.md"))
-        second.persona.toString()
+        second.persona.render()
         val after = Files.readString(directory.resolve("${SharedMemory.USER_PROFILE_NAME}.md"))
 
         // 渲染是纯读:不刷 lastAccessedAt、不产生写回(user 不参与淘汰,没有整新的必要)

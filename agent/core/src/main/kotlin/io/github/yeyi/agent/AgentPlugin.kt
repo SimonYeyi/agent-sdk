@@ -94,14 +94,15 @@ public interface AgentPluginContext {
      * 后写入者覆盖先到者的段落 —— 冲突由插件作者自行规约命名。
      *
      * [content] 在**每次 system prompt 渲染时**求值，因此可以反映插件外部状态的变化
-     * （如磁盘文件被其他会话改写）。契约：同步、轻量、不阻塞；返回 null/空白时该段
-     * 整体省略；抛出的异常会原样传出——需要容错（如读盘失败退化为 null）由实现方
-     * 在 supplier 内部处理。若需冻结注册时刻的值，请先在 lambda 外捕获。
+     * （如磁盘文件被其他会话改写）。契约：supplier 可挂起（如读盘），按注册顺序顺序求值；
+     * 返回 null/空白时该段整体省略；抛出的异常与取消会原样传出——需要容错（如读盘失败
+     * 退化为 null）由实现方在 supplier 内部处理（不要把挂起体整体包进会吞掉取消的捕获）。
+     * 若需冻结注册时刻的值，请先在 lambda 外捕获。
      *
      * 具名段落为插件提供了更新自身指令的入口（如特定情况下刷新 persona 中的提示词）。
      *
      * @param label 段落标识；null 为匿名段落
-     * @param content 段落正文的 supplier，每次渲染调用一次
+     * @param content 段落正文的挂起 supplier，每次渲染调用一次
      */
-    public fun addInstruction(label: String? = null, content: () -> String?)
+    public fun addInstruction(label: String? = null, content: suspend () -> String?)
 }

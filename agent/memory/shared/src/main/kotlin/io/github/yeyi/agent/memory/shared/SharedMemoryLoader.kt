@@ -1,6 +1,6 @@
 package io.github.yeyi.agent.memory.shared
 
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.nio.file.Files
@@ -50,29 +50,23 @@ internal class SharedMemoryLoader private constructor(
      * 不走 [load]:那条路会写盘刷新 lastAccessedAt 并 reload 做淘汰判定,而 user.md
      * 既不在 [SharedMemoryStore.list] 里也不参与淘汰,这些副作用全是白付的。
      *
-     * 调用方是同步的 `persona.toString()`,所以用 [runBlocking] 桥接挂起版 [SharedMemoryStore.read]:
-     * 阻塞的只是调用线程,磁盘 IO 仍落在 store 的 `Dispatchers.IO` 上,不占调度器的 worker。
+     * 挂起读取:调用方 `persona.render()` 本身可挂起,这里直接 suspend 读
+     * [SharedMemoryStore.read],不阻塞线程(磁盘 IO 落在 store 自己的调度器上)。
      * 不加锁:并发写入是 tmp + ATOMIC_MOVE,读到的总是完整文件(旧版或新版)。
      *
-     * **死锁边界**:桥接是"占一个执行单元、再等一个"的形状,两处都在 `Dispatchers.IO` 上时
-     * 就成自锁——若宿主把 agent 跑在 `Dispatchers.IO`([io.github.yeyi.agent.ReActAgent] 的
-     * dispatcher 注入口)且同时有 ≥64 个回合在渲染,64 张 IO 并发许可证会被"占一张、等一张"的
-     * 调用方占满,没有任何一张会被释放。`Dispatchers.IO` 自 coroutines 1.7 起是固定 64 名额的
-     * 限流视图,阻塞不会扩容。并发不到 64、或跑在默认的 `Dispatchers.Default`(与 IO 是两个
-     * 不同限流器)时不会触发。
-     *
-     * 该边界依赖 store 的两条实现约束:**读不拿锁**、**一定要切到别的线程池**。若 read 改成在
-     * 调用线程上等 per-name 锁(锁内可能正在做 LLM 压缩),那么在单线程 dispatcher
-     * (StandardTestDispatcher / Main)上同样会自锁。要彻底避开这个形状,替代方案是在调用
-     * 线程上直接读文件的同步接口——只占一个执行单元,不产生等待环。
-     *
-     * 不存在/正文空白/读取失败一律返回 null —— 画像缺失不能拖垮整轮请求。
+     * 不存在/正文空白/读取失败一律返回 null —— 画像缺失不能拖垮整轮请求;
+     * 但取消([CancellationException])原样传出,不被降级成"没有画像"。
      */
-    fun userProfile(): String? = runCatching {
-        runBlocking { memoryStore.read(SharedMemory.USER_PROFILE_NAME) }
+    suspend fun userProfile(): String? = try {
+        memoryStore.read(SharedMemory.USER_PROFILE_NAME)
             ?.let(SharedMemory::bodyOf)
             ?.takeIf { it.isNotBlank() }
-    }.getOrNull()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        log.warn("read user profile failed, treating as absent", e)
+        null
+    }
 
     /**
      * 读取一条记忆的正文,并把 lastAccessedAt 刷新为 now。

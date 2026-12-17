@@ -31,9 +31,9 @@ class AgentBuilderTest {
     )
 
     /** 反射读取构建产物持有的 persona 渲染文本（ReActAgent.persona）。 */
-    private fun OmniAgent.personaText(): String {
+    private suspend fun OmniAgent.personaText(): String {
         val f = ReActAgent::class.java.getDeclaredField("persona").apply { isAccessible = true }
-        return f.get(this).toString()
+        return (f.get(this) as AgentPersona).render()
     }
 
     @Test
@@ -342,6 +342,37 @@ class AgentBuilderTest {
             provider.recordedRequests.last().tools.map { it.name },
             "传入 copy 后，共享表的后续变更不应影响该 agent"
         )
+    }
+
+    @Test
+    fun `buildRequest sends persona render output as the system message`() = runTest {
+        val provider = FakeLlmProvider(
+            nonStreamResponses = listOf(
+                ChatResponse(ChatMessage.Assistant(content = "ok"), finishReason = FinishReason.Stop)
+            )
+        )
+        val testPlugin = object : AgentPlugin<Unit> {
+            override val id = "test"
+            override fun configure(block: Unit.() -> Unit) {}
+            override fun install(context: AgentPluginContext) {
+                context.addInstruction("usage") { "plugin instruction" }
+            }
+        }
+        val persona = AgentPersona("role").personality("Friendly")
+        val a = agent {
+            llmProvider(provider)
+            persona(persona)
+            plugin(testPlugin)
+        }
+
+        a.run(AgentQuery.text("hi")).awaitResult()
+
+        val expected = AgentPersona("role").personality("Friendly")
+            .extra("usage") { "plugin instruction" }
+            .render()
+        val system = provider.recordedRequests.single().messages.first()
+        assertTrue(system is ChatMessage.System)
+        assertEquals(expected, (system as ChatMessage.System).content)
     }
 
     @Test
