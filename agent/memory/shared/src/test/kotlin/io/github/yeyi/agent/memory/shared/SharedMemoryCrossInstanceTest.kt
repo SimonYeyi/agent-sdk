@@ -61,10 +61,11 @@ class SharedMemoryCrossInstanceTest {
     }
 
     /** 每个会话一套独立的 store + loader:不共享锁、不共享快照,只共享目录。 */
-    private fun newSession(): Session {
+    private suspend fun newSession(): Session {
         val loader = SharedMemoryLoader.create(PathSharedMemoryStore(directory), 5)
         return Session().also {
             SharedMemoryPlugin(loader, maxFileCharSize = 8_000, llmProvider = FakeLlmProvider()).install(it)
+            it.persona.render()   // 首次渲染:补建 user.md 模板
         }
     }
 

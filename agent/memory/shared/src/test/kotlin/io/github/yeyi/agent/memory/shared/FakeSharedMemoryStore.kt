@@ -17,6 +17,9 @@ internal class FakeSharedMemoryStore : SharedMemoryStore {
     /** 让指定 name 的 [read] 抛异常,用于验证 reload 的单文件容错。 */
     var failOnRead: Set<String> = emptySet()
 
+    /** 让指定 name 的 [modify] 抛异常,用于验证写路径失败降级。 */
+    var failOnModify: Set<String> = emptySet()
+
     /**
      * 让指定 name 的**删除被拒**:transform 返回 null 时文件仍在,modify 原样返回 current。
      *
@@ -37,8 +40,9 @@ internal class FakeSharedMemoryStore : SharedMemoryStore {
         files[name] = content
     }
 
-    override suspend fun modify(name: String, transform: suspend (current: String?) -> String?): String? =
-        locks.computeIfAbsent(name) { Mutex() }.withLock {
+    override suspend fun modify(name: String, transform: suspend (current: String?) -> String?): String? {
+        if (name in failOnModify) error("boom: modify $name")
+        return locks.computeIfAbsent(name) { Mutex() }.withLock {
             onBeforeModify?.invoke(name)
             val current = files[name]
             val next = transform(current)
@@ -51,6 +55,7 @@ internal class FakeSharedMemoryStore : SharedMemoryStore {
             files.remove(name)
             null
         }
+    }
 
     override suspend fun read(name: String): String? {
         if (name in failOnRead) error("boom: $name")

@@ -28,6 +28,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SharedMemoryPluginTest {
@@ -141,10 +142,20 @@ class SharedMemoryPluginTest {
     }
 
     @Test
-    fun `install creates an empty user template when user md is missing`() {
+    fun `install does not create user md before the first render`() {
         val store = FakeSharedMemoryStore()
 
         install(store)
+
+        assertNull(store.contentOf(SharedMemory.USER_PROFILE_NAME))
+    }
+
+    @Test
+    fun `the first render creates an empty user template when user md is missing`() = runTest {
+        val store = FakeSharedMemoryStore()
+        val (context, _) = install(store)
+
+        context.persona.render()
 
         val raw = assertNotNull(store.contentOf(SharedMemory.USER_PROFILE_NAME))
         assertEquals(SharedMemory.USER_PROFILE_NAME, SharedMemory.parse("user", raw).name)
@@ -152,13 +163,32 @@ class SharedMemoryPluginTest {
     }
 
     @Test
-    fun `install never overwrites an existing user profile`() {
+    fun `rendering never overwrites an existing user profile`() = runTest {
         val store = FakeSharedMemoryStore()
         store.put(SharedMemory.USER_PROFILE_NAME, md("user", body = "- 喜欢海鲜"))
+        val (context, _) = install(store)
 
-        install(store)
+        context.persona.render()
 
         assertEquals("- 喜欢海鲜", SharedMemory.bodyOf(store.contentOf("user")!!))
+    }
+
+    @Test
+    fun `a failed user template creation degrades and is retried on the next render`() = runTest {
+        val store = FakeSharedMemoryStore()
+        store.failOnModify = setOf(SharedMemory.USER_PROFILE_NAME)
+        val (context, _) = install(store)
+
+        val text = context.persona.render()
+
+        assertFalse("<user-profile>" in text, text)
+        assertTrue("<memory-guidance>" in text, text)
+        assertNull(store.contentOf(SharedMemory.USER_PROFILE_NAME))
+
+        store.failOnModify = emptySet()
+        context.persona.render()
+
+        assertNotNull(store.contentOf(SharedMemory.USER_PROFILE_NAME))
     }
 
     @Test

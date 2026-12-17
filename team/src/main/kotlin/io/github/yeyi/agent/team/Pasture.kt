@@ -160,11 +160,12 @@ internal class Pasture(
         val userInput = if (mergedContext == null) node.assignment.task
         else "$mergedContext\n\n${node.assignment.task}"
 
-        // 2) assemble beast (可能 IO 耗时, 但放 Default 而非 IO)
-        //    装配会同步 install 插件, SharedMemoryPlugin 内部用 runBlocking 桥接 store 的
-        //    withContext(Dispatchers.IO):放在 IO 上就是「占一张 IO 许可、再等一张」,并发
-        //    派发打满 64 张时整池自锁。Default 与 IO 是两个独立限流器,阻塞只占用计算线程,
-        //    不构成等待环。
+        // 2) assemble beast:装配会调用可挂起的能力加载(skill/subagent.load 可实现为读盘/
+        //    访问网络),选 MCP toolset 时 Mcp.all() 内部还用 runBlocking 桥接
+        //    Dispatchers.IO 做网络往返。放 Default 而非 IO:若放 IO 上,这个同步桥接
+        //    会占一张 IO 许可再等另一张,并发派发打满 64 张时整池自锁;Default 与 IO
+        //    是两个独立限流器,阻塞只占用计算线程,不构成等待环。待 Mcp.all 去掉
+        //    runBlocking 后再考虑改回 IO。
         val beast: Beast =
             withContext(Dispatchers.Default) {
                 assembler.assemble(node.assignment.selection, taskId)

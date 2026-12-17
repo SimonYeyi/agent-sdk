@@ -26,7 +26,7 @@ import kotlin.test.assertTrue
  * 落盘行为:哪些操作真的碰磁盘。
  *
  * 背景:store 在 transform 返回与当前内容相同时短路,不写 `.tmp`。
- * 上面的 store 测试验证了机制,这里验证动机——稳态 install 与 save 的失败路径
+ * 上面的 store 测试验证了机制,这里验证动机——稳态首次渲染补建与 save 的失败路径
  * 必须零 IO,而 load 的写回必须照旧(它改 lastAccessedAt,内容必然不同)。
  *
  * 断言手法:把文件 mtime 置成纪元 0 当哨兵。只要发生任何写入(含原子写回),
@@ -95,29 +95,36 @@ class SharedMemoryDiskWriteTest {
         override fun addInstruction(label: String?, content: suspend () -> String?) {
             instructions += content to label
         }
+
+        /** 取 user-profile 动态段落的 supplier,用来手动触发一次渲染。 */
+        fun userProfile(): suspend () -> String? =
+            instructions.first { it.second == "user-profile" }.first
     }
 
     private fun install(loader: SharedMemoryLoader, context: AgentPluginContext) {
         SharedMemoryPlugin(loader, maxFileCharSize = 8_000, llmProvider = FakeLlmProvider()).install(context)
     }
 
-    // ---------- install:稳态零 IO,但仍要注入 user 段落 ----------
+    // ---------- 首次渲染补建 user.md:稳态零 IO,但仍要注入 user 段落 ----------
 
     @Test
-    fun `a second install does not rewrite user md`() {
-        install(loader, RecordingContext())          // 首次:建 user.md
+    fun `the first render creates user md and a later render does not rewrite it`() = runTest {
+        val context = RecordingContext()
+        install(loader, context)
+        context.userProfile().invoke()                // 首次渲染:建 user.md
         val body = Files.readString(fileOf(SharedMemory.USER_PROFILE_NAME))
         freeze(SharedMemory.USER_PROFILE_NAME)
 
-        install(loader, RecordingContext())          // 再次:内容未变,不应落盘
+        val another = RecordingContext()
+        install(loader, another)
+        another.userProfile().invoke()                // 再次:内容未变,不应落盘
 
         assertUntouched(SharedMemory.USER_PROFILE_NAME)
         assertEquals(body, Files.readString(fileOf(SharedMemory.USER_PROFILE_NAME)))
     }
 
     @Test
-    fun `a second install still injects the existing user body`() = runTest {
-        install(loader, RecordingContext())
+    fun `an existing user body is injected without rewriting the file`() = runTest {
         Files.writeString(fileOf(SharedMemory.USER_PROFILE_NAME), md(SharedMemory.USER_PROFILE_NAME, "- 偏好中文"))
         freeze(SharedMemory.USER_PROFILE_NAME)
 
@@ -126,12 +133,7 @@ class SharedMemoryDiskWriteTest {
         val context = RecordingContext()
         install(loader, context)
 
-        assertEquals(
-            listOf<Pair<String, String?>>("- 偏好中文" to "user-profile"),
-            context.instructions
-                .filter { it.second == "user-profile" }
-                .map { it.first() to it.second },
-        )
+        assertEquals("- 偏好中文", context.userProfile().invoke())
         assertUntouched(SharedMemory.USER_PROFILE_NAME)   // 但这一次没有写
     }
 
