@@ -33,6 +33,7 @@ rootProject.name = "agent-sdk"
 include(":demos:agent")
 include(":demos:team")
 include(":demos:realtime")
+include(":demos:terminal")
 
 include(":agent:core")
 include(":agent:capability")
@@ -48,6 +49,8 @@ include(":agent:toolset")
 include(":agent:tool:serialization")
 include(":agent:tool:compression")
 include(":agent:tool:lazy-loading")
+include(":agent:terminal:api")
+include(":agent:terminal:proot")
 // genui 两级嵌套；叶级项目名 ir/tool 全局唯一，规避 Gradle 同名项目解析混淆
 include(":agent:genui:ir")
 project(":agent:genui:ir").projectDir = file("agent/genui/ir")
@@ -72,4 +75,3 @@ include(":realtime:core")
 include(":realtime:providers:volc")
 include(":realtime:audio:android")
 include(":realtime:providers:volc-android")
-
