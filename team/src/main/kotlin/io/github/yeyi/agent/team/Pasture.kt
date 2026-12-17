@@ -161,13 +161,10 @@ internal class Pasture(
         else "$mergedContext\n\n${node.assignment.task}"
 
         // 2) assemble beast:装配会调用可挂起的能力加载(skill/subagent.load 可实现为读盘/
-        //    访问网络),选 MCP toolset 时 Mcp.all() 内部还用 runBlocking 桥接
-        //    Dispatchers.IO 做网络往返。放 Default 而非 IO:若放 IO 上,这个同步桥接
-        //    会占一张 IO 许可再等另一张,并发派发打满 64 张时整池自锁;Default 与 IO
-        //    是两个独立限流器,阻塞只占用计算线程,不构成等待环。待 Mcp.all 去掉
-        //    runBlocking 后再考虑改回 IO。
+        //    访问网络)与成员工具加载(MCP 工具发现是挂起网络往返)。切到 IO 调度器,
+        //    耗时的 IO 等待不占用调用方线程。
         val beast: Beast =
-            withContext(Dispatchers.Default) {
+            withContext(Dispatchers.IO) {
                 assembler.assemble(node.assignment.selection, taskId)
             }
 

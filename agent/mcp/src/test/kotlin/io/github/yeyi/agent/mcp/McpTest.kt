@@ -21,10 +21,13 @@ import io.github.yeyi.agent.toolset.Toolset
 import io.github.yeyi.agent.toolset.ToolsetContext
 import io.github.yeyi.agent.toolset.ToolsetRegistry
 import io.github.yeyi.agent.toolset.toolsets
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -37,7 +40,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
-import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -194,11 +196,9 @@ class McpTest {
     }
 
     @Test
-    fun `activate runs the MCP round trip off the calling thread`() = runTest {
-        // [Mcp.all] 内部用 runBlocking 拉取远端工具列表 —— 阻塞的是它所在的那条线程。
-        // 未经 activate 覆写时，那条线程就是调用方（Android 上是主线程）。
-        val callerThread = Thread.currentThread()
-        var transportThread: Thread? = null
+    fun `activate suspends while waiting for the tool list`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        var listStarted = false
         val json = Json {
             ignoreUnknownKeys = true
             encodeDefaults = true
@@ -209,7 +209,8 @@ class McpTest {
                 request: JsonRpcRequest<JsonElement>
             ): JsonRpcResponse<JsonElement> {
                 if (request.method == McpMethods.TOOLS_LIST) {
-                    transportThread = Thread.currentThread()
+                    listStarted = true
+                    gate.await()
                 }
                 return when (request.method) {
                     McpMethods.INITIALIZE -> JsonRpcResponse(
@@ -237,14 +238,14 @@ class McpTest {
         }
         val mcp = fakeMcp(name = "calc", transport = transport)
 
-        mcp.activate(null, ToolsetContext())
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
+            mcp.activate(null, ToolsetContext())
+        }
 
-        assertNotNull(transportThread, "transport should have been asked for the tool list")
-        assertNotSame(
-            callerThread,
-            transportThread,
-            "the MCP round trip must not block the calling thread",
-        )
+        assertTrue(listStarted, "transport should have been asked for the tool list")
+        assertFalse(job.isCompleted, "activate must suspend while waiting for the tool list")
+        gate.complete(Unit)
+        job.join()
     }
 
     // ---------- Mcp.add 抛异常 ----------

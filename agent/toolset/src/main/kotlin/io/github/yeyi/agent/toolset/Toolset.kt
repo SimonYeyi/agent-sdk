@@ -23,8 +23,12 @@ public interface Toolset : Capability<Unit, ToolsetContext> {
     /** 批量添加成员 Tool。 */
     public fun add(tools: Iterable<Tool>)
 
-    /** 返回当前 Toolset 持有的所有成员 Tool 快照。 */
-    public fun all(): List<Tool>
+    /**
+     * 加载当前 Toolset 持有的成员 Tool 列表。
+     *
+     * 默认实现返回内存快照；需要 IO 的动态来源（如 MCP 拉取远端工具）可覆写为挂起加载。
+     */
+    public suspend fun all(): List<Tool>
 
     /** 按名称查找成员 Tool，找不到抛 [AgentException.ToolNotFound]。 */
     public fun get(name: String): Tool
@@ -62,7 +66,7 @@ private class DefaultToolset(
         tools.forEach(::add)
     }
 
-    override fun all(): List<Tool> = memberTools.values.toList()
+    override suspend fun all(): List<Tool> = memberTools.values.toList()
 
     override fun get(name: String): Tool =
         memberTools[name] ?: throw AgentException.ToolNotFound(name, memberTools.keys)
