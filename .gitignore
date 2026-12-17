@@ -18,5 +18,5 @@ local.properties
 # Logs
 *.log
 
-# Terminal demo: rootfs 镜像手动下载（不进版本库）
-demos/terminal/src/main/assets/proot/rootfs-arm64.bin
+# Terminal demo: rootfs 镜像手动下载（不进版本库，匹配任意层级）
+rootfs-arm64.bin
