@@ -15,11 +15,13 @@ import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.*
+import io.ktor.serialization.JsonConvertException
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.utils.io.readLineStrict
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 
 /**
@@ -55,7 +57,7 @@ public class AnthropicProvider(
     private val httpClient: HttpClient by lazy {
         HttpClient(CIO) {
             httpConfigure?.invoke(this)
-            // 非 2xx 不抛 Ktor 异常：由下方手动检查状态码，状态码以 LlmError(status) 结构化承载，
+            // 非 2xx 不抛 Ktor 异常：由下方手动检查状态码，状态码以 LlmError(httpStatus) 结构化承载，
             // cause 只放响应体（不重复拼接 HTTP 前缀）
             expectSuccess = false
             installOrReplace(ContentNegotiation) {
@@ -86,12 +88,24 @@ public class AnthropicProvider(
             throw AgentException.LlmError(t)
         }
         if (!resp.status.isSuccess()) {
-            throw AgentException.LlmError(RuntimeException(resp.bodyAsText()), httpStatus = resp.status.value)
+            // 读取错误体本身可能断流：按传输层失败处理（HTTP 状态未知，可重试）
+            val body = try {
+                resp.bodyAsText()
+            } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                throw AgentException.LlmError(t)
+            }
+            throw AgentException.LlmError(RuntimeException(body), httpStatus = resp.status.value)
         }
         val parsed: AnthropicChatResponse = try {
             resp.body()
         } catch (t: Throwable) {
-            throw AgentException.InvalidResponse("Anthropic body parse: ${t.message}")
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            // 只有反序列化失败属响应格式错误（不重试）；读体阶段的 IO/超时属传输层故障，归 LlmError 重试
+            if (t is JsonConvertException || t is SerializationException) {
+                throw AgentException.InvalidResponse("Anthropic body parse: ${t.message}")
+            }
+            throw AgentException.LlmError(t)
         }
         return mapAnthropicToCore(parsed)
     }
