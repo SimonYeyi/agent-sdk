@@ -513,7 +513,6 @@ public class ReActAgent internal constructor(
     private suspend fun consumeSteering(turn: AgentTurn, preemptedResult: AgentResult?) {
         val queries = turn.steering.drain().takeIf { it.isNotEmpty() } ?: return
         queries.forEach { query ->
-            // steer 注入的指令默认标 "steering"；调用方显式带 label 时优先采用
             modalityAdapter.archive(ChatMessage.User(query.parts))
                 .addToMemory(memory, label = query.label)
         }
