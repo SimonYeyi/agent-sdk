@@ -54,10 +54,12 @@ import kotlinx.coroutines.CancellationException
  *   [onRunFailed] 三选一
  * - 本回调在 NonCancellable 上下文中执行: hook 内的挂起点不会因取消被打断,但此时 run
  *   已结束,应尽快返回,避免延迟 Canceled 事件送达
- * - 执行体从未启动(LAZY job 在派发前被取消)时只发 Canceled 事件,不触发本回调
+ * - 轮次在开场序列([AgentEvent.Initial] 入队 + [onRunStarted])之前被取消时只发 Canceled
+ *   事件,不触发本回调。两种形态: 执行体从未启动(LAZY job 在派发前被取消); 执行体已启动
+ *   但停在等链屏障(等待在途 feed 写入落盘)处被取消
  *
  * 终止语义:
- * - onRunStarted 与三终态构成完整生命周期:[onRunStarted] 一次,终态三选一一次
+ * - 已发出 [AgentEvent.Initial] 的轮次: onRunStarted 一次,终态三选一一次
  * - onRunCompleted 仅在成功完成时触发(对应 AgentResult 正常返回)
  *
  * v1 实现范围:

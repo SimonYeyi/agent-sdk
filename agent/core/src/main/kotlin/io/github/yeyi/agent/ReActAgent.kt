@@ -70,11 +70,14 @@ public class ReActAgent internal constructor(
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
     /**
-     * 当前活跃轮次 —— 槽位按定义属于持有它的 agent。
+     * 轮次槽位 —— 保存 [AgentTurn.Idle]（空闲，可带在途 feed 链尾）或 [AgentTurn.Active]（活跃轮次）。
      *
      * 轮次身份（[AgentTurn]）是槽位的**内容**：槽位里有轮次，轮次不持有槽位。
+     * 空闲态也占位而不是 null：feed 受理与 run 占槽抢同一个引用做 CAS，
+     * 消除「先判空、再异步写入」的 TOCTOU 窗口；所有 memory 写入（feed 之间、feed 与轮次之间）
+     * 按链尾 join 严格串行，恢复 memory 装饰器的单写者不变量。
      */
-    private val activeTurn = AtomicReference<AgentTurn?>(null)
+    private val turnSlot = AtomicReference<AgentTurn>(AgentTurn.Idle())
 
     /**
      * 批式执行本轮 —— 轮次语义见 [Agent.run]。
@@ -90,13 +93,13 @@ public class ReActAgent internal constructor(
      * 发出 —— 串行轮次情况下，实际观测顺序恒为"旧轮终局事件先于新轮 Initial"。
      */
     override fun run(query: AgentQuery): Flow<AgentEvent> =
-        runTurn(AgentTurn(query) { req -> llmProvider.chat(req) })
+        runTurn(AgentTurn.Active(query) { req -> llmProvider.chat(req) })
 
     /** 流式执行本轮 —— 轮次语义与 [run] 一致。 */
     override fun runStream(query: AgentQuery): Flow<AgentEvent> {
         val streaming = StreamingRunner(llmProvider)
-        lateinit var turn: AgentTurn
-        turn = AgentTurn(query) { req ->
+        lateinit var turn: AgentTurn.Active
+        turn = AgentTurn.Active(query) { req ->
             streaming.run(req) {
                 // 置位先于 emit：一旦发出去就收不回来，重试必须避开
                 turn.textDeltaEmitted = true
@@ -107,12 +110,14 @@ public class ReActAgent internal constructor(
     }
 
     /**
-     * 投递在途指令 —— 与终局裁决互斥：[AgentTurn.lock] 序列化"投递"与
+     * 投递在途指令 —— 与终局裁决互斥：[AgentTurn.Active.lock] 序列化"投递"与
      * "判空 → 还槽 + 关信箱"，堵死"指令被接受却没被消费"的窗口
      * （投递若挤进终局窗口，指令会被 Final 带走）。
      *
      * 投递失败契约：返回 false ⟺ 无活跃 run ⟺ 调用方可安全开新轮
-     * （[Agent.run] 必定起得来 —— 终局路径先还槽再发终局事件，槽位先于 false 空出）。
+     * （[Agent.run] 必定起得来 —— 空闲时 run 把 [AgentTurn.Idle] 换成 [AgentTurn.Active]；
+     * 若槽位带在途 feed 链尾，run 会在轮内先等链尾落盘，调用方无需额外处理；
+     * 终局路径先还槽再发终局事件，槽位先于 false 空出）。
      *
      * 投递成功（返回 true）只是**签收**：指令进了信箱，此刻还没进对话。
      * 指令被消费、写入记忆时，该轮事件流发出 [AgentEvent.Steering]（入卷）。
@@ -127,7 +132,7 @@ public class ReActAgent internal constructor(
         // 只有确认「此刻无活跃轮次」才返回 false —— 契约：false ⟹ 调用方可安全开新轮。
         // 终止性：trySend 只在信箱已关时失败，而信箱已关的轮次必定已不在槽位里 → 每轮迭代必然推进。
         while (true) {
-            val turn = activeTurn.get() ?: return false
+            val turn = turnSlot.get() as? AgentTurn.Active ?: return false
             // 投递在闸内：与终局裁决互斥 —— 投递若挤进"判空 → 还槽 + 关信箱"那个窗口，
             // 指令会既被接受又没被消费（steer 返回 true，指令却被 Final 带走）。
             turn.lock.lock()
@@ -148,9 +153,13 @@ public class ReActAgent internal constructor(
      * 不启动回合、也不注入在途回合。
      *
      * 与 [steer] 对称：steer 管活跃期在途注入（带 [AgentEvent.Steering] 事件，随下一步推理
-     * 生效），本方法管非活跃期注入（写记忆、随下一轮推理生效）。取槽判断，有活跃回合时
-     * 拒绝注入返回 null —— 直写可能会插进在途回合「工具调用 → 工具结果」这对紧邻记忆之间，拆散其
-     * 成对关系、破坏下一轮可读历史。已关闭同样返回 null。
+     * 生效），本方法管非活跃期注入（写记忆、随下一轮推理生效）。取槽 CAS 判定：槽位是
+     * [AgentTurn.Active] 时拒绝注入返回 null —— 直写可能会插进在途回合「工具调用 → 工具结果」
+     * 这对紧邻记忆之间，拆散其成对关系、破坏下一轮可读历史。已关闭同样返回 null。
+     *
+     * 并发串行：受理时的 CAS 把槽位从 [AgentTurn.Idle] 换成带新链尾的 Idle，写入任务先 join
+     * 旧链尾再落笔 —— 多个 feed 按受理顺序 FIFO 串行；紧随的 [run] 占槽时捕获链尾，在轮内
+     * 首次触碰 memory 前 join，因此 feed 写入不会与任何轮次写入并发。
      *
      * 只追加不触发压缩（`RoundsBoundedMemory.add(entry, checkCompress = false)`）：空闲期追加把 User 条数推过上限时，
      * 压缩推迟到下一轮 loop 开头的 query add 触发 —— 那时 hook 已挂、事件落在活轮次、
@@ -158,10 +167,22 @@ public class ReActAgent internal constructor(
      */
     override fun feed(query: AgentQuery): Job? {
         if (!scope.isActive) return null
-        if (activeTurn.get() != null) return null
-        return scope.launch {
-            val archived = modalityAdapter.archive(ChatMessage.User(query.parts))
-            memory.add(MemoryEntry(archived, label = query.label), checkCompress = false)
+        while (true) {
+            // 仅空闲态可受理；active 直接拒绝（含锁等待重试：CAS 失败重读最新槽位）。
+            val idle = turnSlot.get() as? AgentTurn.Idle ?: return null
+            // LAZY：先 CAS 入槽（发布）再 start —— 未发布成功的 job 绝不落笔；
+            // 发布后 run 可能立即捕获它并 join，start 在其后紧跟执行。
+            val writeJob = scope.launch(start = CoroutineStart.LAZY) {
+                idle.feedTail?.join()
+                val archived = modalityAdapter.archive(ChatMessage.User(query.parts))
+                memory.add(MemoryEntry(archived, label = query.label), checkCompress = false)
+            }
+            if (turnSlot.compareAndSet(idle, AgentTurn.Idle(feedTail = writeJob))) {
+                writeJob.start()
+                return writeJob
+            }
+            // CAS 失败：被并发 feed（换了 Idle）或 run（换成 Active）抢走 —— 丢弃未启动的 job 重试。
+            writeJob.cancel()
         }
     }
 
@@ -180,7 +201,7 @@ public class ReActAgent internal constructor(
      *   也可以不等待 —— 不等待时收尾完成前再次 run() 仍可能撞上并发拒绝。
      */
     override fun cancel(cause: String?): Job? {
-        val turn = activeTurn.get() ?: return null // 无活跃轮次 → no-op（幂等）
+        val turn = turnSlot.get() as? AgentTurn.Active ?: return null // 无活跃轮次 → no-op（幂等）
         // 收尾句柄就是执行体 job：活跃轮次的 job 恒非 null（先建 job 再 CAS 占槽），
         // join(job) 返回即执行体彻底结束 —— 槽位已还、信箱已关。
         return turn.job?.also { it.cancel(CancellationException(cause)) }
@@ -199,20 +220,40 @@ public class ReActAgent internal constructor(
      * 回合的公共骨架：占活跃槽位 → 在 agent scope 内启动执行体 → 返回广播流。
      * 启动即执行，收尾在执行体 —— 与订阅彻底解耦（孤儿回合语义）。
      *
-     * job 必须先登记到 [AgentTurn.job]、再让轮次出现在 [activeTurn]：否则并发
-     * [cancel] 读到活跃轮次却解引用到 null job，成了静默 no-op，该轮逃过取消。
-     * 故用 [CoroutineStart.LAZY] 建 job（体不启动）→ 登记 job → CAS 占槽 → start()。
-     * CAS 成功即建立 happens-before：写 job 先于写槽位（AtomicReference），
-     * 经 [activeTurn] 观察到轮次的读者必能看到 job —— job 无需 @Volatile。
-     * 顺序不可颠倒：CAS 之后才写 job，并发 [cancel] 会在窗口里读到 null job 静默落空。
-     * CAS 失败路径无害：job 尚未 start，cancel 即丢弃。
+     * 占槽是 CAS：只有槽位为 [AgentTurn.Idle] 才能换成本轮。CAS 失败若因为并发 feed
+     * 换过 Idle（换了新链尾）则重读重试、捕获最新链尾；只有槽位已是 [AgentTurn.Active]
+     * 才判定并发 run 并拒绝。成功时从 [AgentTurn.Idle] 接管的链尾在执行体触碰 memory 前
+     * join —— 比本轮的 feed 写入全部先落盘（排队式，而非拒绝式）。
      *
-     * born-cancelled 兜底：窗口不止存在于 start 之前 —— start 同步返回后、执行体被
-     * 调度执行之前，shutdown 仍可能抢先取消 job，见方法体。
+     * feed 链尾的持久归属只有 [AgentTurn.Idle.feedTail] 一处（Active 不缓存 feed job）：
+     * 占槽时取一份快照、在 runTurn 局部变量里持有并 join；若等链期间被取消，
+     * 退场时把仍在途的链尾归还给 [AgentTurn.Idle]。
+     *
+     * job 必须先登记到 [AgentTurn.Active.job]、再让轮次出现在 [turnSlot]：否则并发
+     * [cancel] 读到活跃轮次却解引用到 null job，成了静默 no-op，该轮逃过取消。
+     * 故用 [CoroutineStart.LAZY] 建 job（体不启动）→ 登记 job → CAS 占槽
+     * （失败重试）→ 捕获链尾快照 → 注册兜底 → start()。CAS 成功即建立 happens-before：
+     * 写 job 先于写槽位（AtomicReference），经 [turnSlot] 观察到轮次的读者必能看到 job ——
+     * 无需 @Volatile。顺序不可颠倒：CAS 之后才写 job，并发 [cancel] 会在窗口里读到
+     * null job 静默落空。并发 run 被拒路径无害：job 尚未 start，cancel 即丢弃。
+     *
+     * 等链期间取消：本轮尚未触碰 memory（也没发 Initial / 没调 hook），取消异常原样上抛到
+     * job 终局兜底 —— 只还槽 + 补发 Canceled，不调 repairOrphans（会写 memory，与仍在途的
+     * feed 撞上）。兜底还槽时把仍在途的 feed 链尾一并归还 [AgentTurn.Idle]，
+     * 后续 feed / run 继续排在它后面，单写者不变量不因提前退场而破。
      */
-    private fun runTurn(turn: AgentTurn): Flow<AgentEvent> {
+    private fun runTurn(turn: AgentTurn.Active): Flow<AgentEvent> {
         if (!scope.isActive) throw Agent.Shutdownable.ShutdownError()
+        // 占槽时从 Idle 接管的 feed 链尾快照 —— 只是 runTurn 的局部控制流：
+        // 链尾的持久归属只有 Idle.feedTail 一处，Active 不缓存 feed job。
+        var pendingFeeds: Job? = null
         val job = scope.launch(start = CoroutineStart.LAZY) {
+            // 等链屏障：先等在槽位捕获的 feed 写入链尾全部落盘，再触碰 memory。
+            // 刻意放在 loop 的 try 之外：此处被取消时取消异常直接出 job 体，由 invokeOnCompletion
+            // 兜底收口（未触碰 memory / 未发 Initial / 未调 hook，只还槽 + 补发 Canceled，不调 repairOrphans）；
+            // 一旦进入 loop 的 try，必已越过屏障（join 返回后到 loop 内首次挂起点之间无挂起点，
+            // 取消只会在其后被观察 ⇒ Initial 已入队、onRunStarted 已调），取消一律交 finishCanceled 完整收口。
+            pendingFeeds?.join()
             // 取消与 Final 不会双发：终局协议（还槽 → emit(Final)）到 job 结束之间
             // 没有挂起点（retireTurn 只是 CAS / close，emit 走无限缓冲不挂起），
             // job 不可能在此窗口被取消。
@@ -226,17 +267,26 @@ public class ReActAgent internal constructor(
                 finishFailed(turn, e)
             }
         }
-        // 先登记 job、再 CAS 占槽：写 job 先于写槽位，经 activeTurn 观察到轮次的读者
-        // 必能看到 job（并发 cancel 不会解引用到 null）；CAS 失败即并发，job 尚未 start，cancel 即丢弃。
         turn.job = job
-        if (!activeTurn.compareAndSet(null, turn)) {
-            job.cancel()
-            error("Concurrent run not supported: another run is active, rejected: ${turn.query}")
+        // CAS 失败（并发 feed 换了新链尾，或并发 run 占了槽）→ 落到下一轮重读重试，
+        // 直到占槽成功或确认已有活跃轮次。
+        while (true) {
+            val current = turnSlot.get()
+            if (current !is AgentTurn.Idle) {
+                job.cancel()
+                error("Concurrent run not supported: another run is active, rejected: ${turn.query}")
+            }
+            if (turnSlot.compareAndSet(current, turn)) {
+                // CAS 成功后才定值：job 尚未 start，读者只有 start 之后的执行体与完成回调，
+                // 经 start / 完成回调建立 happens-before；无需在 CAS 发布前写入。
+                pendingFeeds = current.feedTail
+                break
+            }
         }
-        // 终局兜底：执行体从未跑起来（LAZY job 在派发前被取消）时补发 Canceled ——
-        // 此时没有终局事件，收集方将永久挂起。执行体启动后的取消（含失败分支写记忆
-        // 撞取消）都在 finishCanceled 里显式收口，不会走到这里；因此本兜底也不调 hook：
-        // 从未 onRunStarted 的轮次，按配对原则本就不该有终态 hook。
+        // 终局兜底：执行体从未跑起来（LAZY job 在派发前被取消）、或等链期间被取消时补发
+        // Canceled —— 此时没有终局事件，收集方将永久挂起。执行体越过等链屏障后的取消
+        // （含失败分支写记忆撞取消）都在 finishCanceled 里显式收口，不会走到这里；
+        // 因此本兜底也不调 hook：从未 onRunStarted 的轮次，按配对原则本就不该有终态 hook。
         // 槽位仍是本回合 ⟺ 还没人还过槽 ⟺ 终局事件尚未发出：补发终局 + 还槽；
         // 正常路径槽已还，判别名不成立即跳过，不会双发终局。
         // ⟹ 终局路径必须"先 retireTurn、再发终局事件"：反过来（先还槽、事件还没发
@@ -244,9 +294,9 @@ public class ReActAgent internal constructor(
         // 走到这里的完成态必为取消（终局路径里被原样传播的只有取消异常），
         // 故 cause 必为取消异常 —— 用 as 而非 is 分支，不变量被破坏时立即 CCE fail-fast。
         job.invokeOnCompletion { cause ->
-            if (activeTurn.get() !== turn) return@invokeOnCompletion
-            // 先还槽、后发终局事件（与三条终局路径同一顺序）
-            retireTurn(turn)
+            if (turnSlot.get() !== turn) return@invokeOnCompletion
+            // 先还槽、后发终局事件（与三条终局路径同一顺序）；仍在途的链尾一并归还
+            retireTurn(turn, pendingFeeds?.takeIf { !it.isCompleted })
             turn.events.tryEmit(AgentEvent.Canceled(cause as CancellationException))
         }
         job.start()
@@ -262,7 +312,7 @@ public class ReActAgent internal constructor(
      *
      * 全程 [NonCancellable]: 取消态下挂起调用会立即抛取消, 收口必须落地。
      */
-    private suspend fun finishCanceled(turn: AgentTurn, cause: CancellationException) {
+    private suspend fun finishCanceled(turn: AgentTurn.Active, cause: CancellationException) {
         withContext(NonCancellable) {
             // 修复失败只记日志：终局事件优先，不能因修复异常丢掉它。
             runCatching { RepairedMemory.repairOrphans(memory, RepairedMemory.CANCELLED) }
@@ -284,7 +334,7 @@ public class ReActAgent internal constructor(
      * (失败记录没落进记忆, 这一轮什么也没留下)。工具执行错误已被 registry 转成
      * isError 结果, 不会走到这里。
      */
-    private suspend fun finishFailed(turn: AgentTurn, cause: Throwable) {
+    private suspend fun finishFailed(turn: AgentTurn.Active, cause: Throwable) {
         // 错误伪装成 Assistant 消息写入记忆：错误发生在助手侧执行链路，模型第二轮
         // 看到的是「我上一轮输出了错误」，可据此重试/澄清；UI 按 "error" label 渲染错误气泡。
         // 写入失败只记日志：终局事件优先，不能因写记忆失败丢掉它。
@@ -336,13 +386,18 @@ public class ReActAgent internal constructor(
      *
      * 关的是信箱而不是 turn.close()：终局时执行体正是在跑的那个自身，打断自己会
      * 把成功轮次变成取消轮次。
+     *
+     * @param feedTail 归还空闲态时要一并带上的仍在途 feed 链尾（仅「等链期间取消」的
+     *   终局兜底会传）：后续 feed / run 必须继续排在它后面，单写者不变量不能因提前退场而破。
+     *   正常终局路径不传 —— 进入 loop 前链尾已 join 完成，不存在在途链尾。
      */
-    private fun retireTurn(turn: AgentTurn) {
-        activeTurn.compareAndSet(turn, null) // 还槽（认人）：槽位若已是新一轮则空操作
+    private fun retireTurn(turn: AgentTurn.Active, feedTail: Job? = null) {
+        turnSlot.compareAndSet(turn, AgentTurn.Idle(feedTail = feedTail)) // 还槽（认人）：槽位若已是新一轮则空操作
         turn.steering.close()                   // 关信箱（幂等）
     }
 
-    private suspend fun loop(turn: AgentTurn) {
+    private suspend fun loop(turn: AgentTurn.Active) {
+        // 进入本方法前 runTurn 已越过等链屏障（pendingFeeds 已 join）—— 此后本轮独占 memory 写入。
         // 本轮上下文：循环外的第 0 次 —— 第一次迭代之前就得有一个可读的。
         // 记忆压缩钩子挂在轮次开头，紧随其后的 query 归档写入就可能触发压缩
         // （老对话已超 maxMemoryRounds 时是常事），钩子要拿 context；
@@ -370,7 +425,7 @@ public class ReActAgent internal constructor(
         throw AgentException.MaxIterations(maxIterations)
     }
 
-    private suspend fun loopOnce(turn: AgentTurn): AgentResult? {
+    private suspend fun loopOnce(turn: AgentTurn.Active): AgentResult? {
         // 检查点①：迭代头注入。Instruct 在此进入 memory，本轮 buildRequest 即生效
         if (!turn.steering.isEmpty()) consumeSteering(turn, null)
 
@@ -421,7 +476,7 @@ public class ReActAgent internal constructor(
         return null
     }
 
-    private suspend fun callTools(turn: AgentTurn, response: ChatResponse) {
+    private suspend fun callTools(turn: AgentTurn.Active, response: ChatResponse) {
         val content = response.message.content?.takeIf { it != "" }
         turn.events.emit(
             AgentEvent.ToolCallExplanation(
@@ -472,7 +527,7 @@ public class ReActAgent internal constructor(
      * 正常收敛与可终结短路共用，保证协议一致性。
      * 若在途指令 (steer) 非空，放弃终局返回 null，强制再跑一轮让 LLM 带着指令重新作答。
      */
-    private suspend fun finalize(turn: AgentTurn, response: ChatResponse): AgentResult? {
+    private suspend fun finalize(turn: AgentTurn.Active, response: ChatResponse): AgentResult? {
         val result = AgentResult(
             message = response.message,
             iterations = turn.iterations,
@@ -512,7 +567,7 @@ public class ReActAgent internal constructor(
      * 本轮被抢占的产出（正常收敛路径非空，检查点①与短路路径为 null），随指令一并发出让
      * 前端不丢这段已入记忆但未发 [AgentEvent.Final] 的文本。
      */
-    private suspend fun consumeSteering(turn: AgentTurn, preemptedResult: AgentResult?) {
+    private suspend fun consumeSteering(turn: AgentTurn.Active, preemptedResult: AgentResult?) {
         val queries = turn.steering.drain().takeIf { it.isNotEmpty() } ?: return
         queries.forEach { query ->
             modalityAdapter.archive(ChatMessage.User(query.parts))
@@ -536,13 +591,13 @@ public class ReActAgent internal constructor(
      * 其余异常原样上抛（瞬时性判断已由 [io.github.yeyi.agent.llm.RetryableLlmProvider] 完成）。
      *
      * 重试守卫：仅当本次调用尚未向收集方吐出过 [AgentEvent.TextDelta]
-     * （`AgentTurn.textDeltaEmitted` 为 false）才重发 —— 流式一旦吐过文本，重发会让收集方
+     * （`AgentTurn.Active.textDeltaEmitted` 为 false）才重发 —— 流式一旦吐过文本，重发会让收集方
      * 看到重复内容。批式调用不经 delta 回调，恒为 false，不受此限。溢出实际发生在请求期、
      * 恒先于任何 delta，此处守卫仅作防御。
      */
     private suspend fun llmCall(
         request: ChatRequest,
-        turn: AgentTurn,
+        turn: AgentTurn.Active,
     ): ChatResponse {
         turn.textDeltaEmitted = false // 每次调用独立：标记只反映本次调用
         return try {
