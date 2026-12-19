@@ -151,13 +151,17 @@ public class ReActAgent internal constructor(
      * 生效），本方法管非活跃期注入（写记忆、随下一轮推理生效）。取槽判断，有活跃回合时
      * 拒绝注入返回 null —— 直写可能会插进在途回合「工具调用 → 工具结果」这对紧邻记忆之间，拆散其
      * 成对关系、破坏下一轮可读历史。已关闭同样返回 null。
+     *
+     * 只追加不触发压缩（`RoundsBoundedMemory.add(entry, checkCompress = false)`）：空闲期追加把 User 条数推过上限时，
+     * 压缩推迟到下一轮 loop 开头的 query add 触发 —— 那时 hook 已挂、事件落在活轮次、
+     * 压缩异常归本轮失败/取消收口，且 add 在 buildRequest 之前，首个请求看到的仍是压缩后历史。
      */
     override fun feed(query: AgentQuery): Job? {
         if (!scope.isActive) return null
         if (activeTurn.get() != null) return null
         return scope.launch {
-            modalityAdapter.archive(ChatMessage.User(query.parts))
-                .addToMemory(memory, query.label)
+            val archived = modalityAdapter.archive(ChatMessage.User(query.parts))
+            memory.add(MemoryEntry(archived, label = query.label), checkCompress = false)
         }
     }
 

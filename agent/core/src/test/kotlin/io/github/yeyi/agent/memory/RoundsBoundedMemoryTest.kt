@@ -106,6 +106,50 @@ class RoundsBoundedMemoryTest {
     }
 
     @Test
+    fun `checkCompress false appends without triggering compression`() = runTest {
+        val llmProvider = FakeLlmProvider()
+        val memory = RoundsBoundedMemory(
+            underlying = InMemoryMemory(),
+            llmProvider = llmProvider,
+            maxRounds = 2,
+        )
+        (1..5).forEach { i ->
+            memory.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("d$i")))), checkCompress = false)
+        }
+
+        assertTrue(llmProvider.recordedRequests.isEmpty(), "checkCompress = false 越过 maxRounds 也不应发起压缩调用")
+        assertEquals(5, memory.history().size)
+    }
+
+    @Test
+    fun `deferred compression triggers on the next in-turn add`() = runTest {
+        val llmProvider = FakeLlmProvider(
+            nonStreamResponses = listOf(
+                ChatResponse(
+                    ChatMessage.Assistant(content = "deferred summary"),
+                    finishReason = FinishReason.Stop
+                ),
+            )
+        )
+        val memory = RoundsBoundedMemory(
+            underlying = InMemoryMemory(),
+            llmProvider = llmProvider,
+            maxRounds = 2,
+        )
+        (1..3).forEach { i ->
+            memory.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("d$i")))), checkCompress = false)
+        }
+        assertTrue(llmProvider.recordedRequests.isEmpty())
+
+        // 下一轮轮内的首次 User 写入（如 loop 开头的 query）才触发压缩
+        memory.add(ChatMessage.User(listOf(ContentPart.Text("turn query"))))
+
+        assertEquals(1, llmProvider.recordedRequests.size)
+        val summary = memory.history().first().message as ChatMessage.System
+        assertTrue(summary.content.contains("deferred summary"))
+    }
+
+    @Test
     fun `add does not fail when compression LLM call overflows context`() = runTest {
         // 压缩 LLM 调用抛出 ContextOverflow 时应降级硬裁剪，而不是让 add 向外抛异常；
         // 否则新条目已写入 underlying，后续每轮越界 add 都会重试仍超限的压缩，

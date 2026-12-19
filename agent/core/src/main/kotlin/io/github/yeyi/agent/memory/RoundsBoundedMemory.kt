@@ -29,7 +29,21 @@ internal class RoundsBoundedMemory(
     }
 
     override suspend fun add(entry: MemoryEntry) {
+        add(entry, checkCompress = true)
+    }
+
+    /**
+     * 可选是否执行压缩检查的写入入口 —— `checkCompress = false` 为空闲期（feed）专用：只追加、
+     * 跳过「User 条数 > maxRounds → 压缩」检查。
+     *
+     * 追加是即时的；被推迟的是压缩：压缩以「发请求前把历史压进预算」为目的，只在轮内发生才语义完整
+     * （hook 已挂、事件落在活轮次、压缩异常归 turn 的失败/取消收口）。空闲期追加的条目若把 User 条数
+     * 推过 maxRounds，压缩推迟到下一轮 loop 开头的 query add 触发（那一步在 buildRequest
+     * 之前），首个请求拿到的仍是压缩后的历史。
+     */
+    internal suspend fun add(entry: MemoryEntry, checkCompress: Boolean) {
         underlying.add(entry)
+        if (!checkCompress) return
         ensureInitialized()
 
         if (entry.message is ChatMessage.User) {
