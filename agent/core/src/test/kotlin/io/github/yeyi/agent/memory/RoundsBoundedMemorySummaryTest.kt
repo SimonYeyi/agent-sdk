@@ -14,9 +14,14 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
-/** 测试辅助：老风格 add(ChatMessage) 自动包装为 [MemoryEntry]。 */
+/** 测试辅助：老风格 add(ChatMessage) 自动包装为 [MemoryEntry]；User 作为轮首自动赋递增 turnId。 */
 private suspend fun Memory.add(message: ChatMessage) {
-    add(MemoryEntry(message))
+    if (message is ChatMessage.User) {
+        val turnId = (history().mapNotNull { it.turnId }.maxOrNull() ?: 0L) + 1
+        add(MemoryEntry(message, turnId = turnId))
+    } else {
+        add(MemoryEntry(message))
+    }
 }
 
 class RoundsBoundedMemorySummaryTest {

@@ -95,6 +95,29 @@ class ChatMessageSerializationTest {
         assertEquals("ir", decoded.metadata!!["card"]!!.jsonPrimitive.content)
     }
 
+    @Test
+    fun `turnId defaults to null for legacy entries and survives round trip`() {
+        // 带 turnId 的轮首条目 roundtrip 完整保留
+        val tagged = MemoryEntry(
+            ChatMessage.User(listOf(ContentPart.Text("u"))),
+            turnId = 42L,
+        )
+        val decoded = json.decodeFromString<MemoryEntry>(json.encodeToString(tagged))
+        assertEquals(42L, decoded.turnId)
+        assertEquals("u", (decoded.message as ChatMessage.User).parts[0].let { (it as ContentPart.Text).text })
+
+        // 旧版本持久化的条目没有 turnId 字段：反序列化回退默认 null，会话数据不破坏。
+        val untagged = MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("legacy"))))
+        val full = json.encodeToString(untagged)
+        val withoutTurnId = buildJsonObject {
+            json.parseToJsonElement(full).jsonObject.filterKeys { it != "turnId" }
+                .forEach { (k, v) -> put(k, v) }
+        }.toString()
+        val legacy = json.decodeFromString<MemoryEntry>(withoutTurnId)
+        assertNull(legacy.turnId)
+        assertEquals("legacy", (legacy.message as ChatMessage.User).parts[0].let { (it as ContentPart.Text).text })
+    }
+
     private fun encode(message: ChatMessage): String =
         json.encodeToString(MemoryEntry.serializer(), MemoryEntry(message))
 

@@ -28,26 +28,25 @@ internal class RoundsBoundedMemory(
         this.agentContext = agentContext
     }
 
-    override suspend fun add(entry: MemoryEntry) {
-        add(entry, checkCompress = true)
-    }
+    override suspend fun add(entry: MemoryEntry) = add(entry, checkCompress = true)
 
     /**
      * 可选是否执行压缩检查的写入入口 —— `checkCompress = false` 为空闲期（feed）专用：只追加、
-     * 跳过「User 条数 > maxRounds → 压缩」检查。
+     * 跳过「轮数 > maxRounds → 压缩」检查。
      *
      * 追加是即时的；被推迟的是压缩：压缩以「发请求前把历史压进预算」为目的，只在轮内发生才语义完整
-     * （hook 已挂、事件落在活轮次、压缩异常归 turn 的失败/取消收口）。空闲期追加的条目若把 User 条数
-     * 推过 maxRounds，压缩推迟到下一轮 loop 开头的 query add 触发（那一步在 buildRequest
-     * 之前），首个请求拿到的仍是压缩后的历史。
+     * （hook 已挂、事件落在活轮次、压缩异常归 turn 的失败/取消收口）。feed 不带 turnId 不推进轮数；
+     * 轮首 query（带 turnId）在下一轮 loop 开头写入时触发压缩（那一步在 buildRequest 之前），
+     * 首个请求拿到的仍是压缩后的历史。
      */
     internal suspend fun add(entry: MemoryEntry, checkCompress: Boolean) {
         underlying.add(entry)
         if (!checkCompress) return
         ensureInitialized()
 
-        if (entry.message is ChatMessage.User) {
-            val currentRounds = underlying.history().count { it.message is ChatMessage.User }
+        // 只有轮首（带 turnId 的 run query）写入时才检查压缩
+        if (entry.turnId != null) {
+            val currentRounds = countRounds(underlying.history())
             if (currentRounds > maxRounds) compress()
         }
     }
@@ -57,9 +56,16 @@ internal class RoundsBoundedMemory(
         return underlying.history()
     }
 
-    override suspend fun rebuild(entries: List<MemoryEntry>) {
-        underlying.rebuild(entries)
-    }
+    /**
+     * 历史中最大的 turnId（无则 0），供下一轮续号使用。
+     *
+     * turnId 属于记忆层的轮次概念，扫描逻辑归本层所有；最新轮首总在保留窗口内，
+     * 故压缩/裁剪后 max 不丢失（单写者前提）。
+     */
+    internal suspend fun maxTurnId(): Long =
+        underlying.history().mapNotNull { it.turnId }.maxOrNull() ?: 0L
+
+    override suspend fun rebuild(entries: List<MemoryEntry>) = underlying.rebuild(entries)
 
     private suspend fun ensureInitialized() {
         if (summaries != null) return
@@ -107,7 +113,8 @@ internal class RoundsBoundedMemory(
                 if (e.isContextOverflow().not()) throw e
                 log.warn("memory overflow during compression, performing crop", e)
                 // 降级裁剪：本层已由外层 before 打开，只需把裁剪结局交回同一个 after
-                return@compressWithHook CompressResult(summary = null, compressed = crop(withHook = false))
+                val compressed = crop(withHook = false)
+                return@compressWithHook CompressResult(summary = null, compressed = compressed)
             }
 
             summaries.add(summary)
@@ -209,27 +216,49 @@ internal class RoundsBoundedMemory(
         rebuild(toRebuild)
     }
 
+    /**
+     * 从后往前按有效轮首找保留窗口的起点：每个有效轮首一轮，取最后 [retainWindow] 轮；
+     * 窗口至少保留最后一个有效轮首（当前新增轮），故 retainWindow 为 0 或 1 时都只保留它；
+     * retainWindow > 1 时，尾部未答轮（最后一个有效轮首之后无非 User 条目）额外保留、不占窗口；
+     * 轮首上方紧邻的连续 User（无论是否带 turnId）都归入该轮一起保留。
+     */
     private fun extractRetainedIndices(
         history: List<MemoryEntry>,
         retainWindow: Int
     ): List<Int> {
-        val result = mutableListOf<Int>()
-        var roundsFound = 0
-        var skippingTrailingUsers = true
+        val turnHeads = effectiveTurnHeads(history)
+        val tailHead = turnHeads.lastOrNull()
+        val tailFree = retainWindow > 1 && tailHead != null &&
+                history.subList(tailHead + 1, history.size).all { it.message is ChatMessage.User }
+        val keepRounds = (retainWindow + if (tailFree) 1 else 0).coerceAtLeast(1)
+        val boundary = turnHeads.getOrNull(turnHeads.size - keepRounds) ?: 0
+        var start = boundary
+        while (start > 0 && history[start - 1].message is ChatMessage.User) start--
+        return (start..history.lastIndex).toList()
+    }
 
+    /**
+     * 有效轮首索引（升序）：每个轮首向前收编紧邻的连续 User（无论是否带 turnId）。
+     * 同一连续 User 块中的多个 turnId（例如取消后重 run、模型一直未回复）只算一轮，
+     * 取块内最后一个 turnId 条目作为该轮的轮首。
+     */
+    private fun effectiveTurnHeads(history: List<MemoryEntry>): List<Int> {
+        val heads = mutableListOf<Int>()
+        var blockHasLaterTurn = false
         for (index in history.indices.reversed()) {
-            val msg = history[index].message
-            result.add(index)
-            if (msg is ChatMessage.User) {
-                if (skippingTrailingUsers && retainWindow > 1) continue
-                if (++roundsFound >= retainWindow) break
-            } else {
-                skippingTrailingUsers = false
+            val entry = history[index]
+            if (entry.message !is ChatMessage.User) {
+                blockHasLaterTurn = false
+            } else if (entry.turnId != null) {
+                if (!blockHasLaterTurn) heads.add(index)
+                blockHasLaterTurn = true
             }
         }
-
-        return result
+        return heads.asReversed()
     }
+
+    /** 按有效轮首统计轮次（与保留窗口同一收编口径）。 */
+    private fun countRounds(history: List<MemoryEntry>): Int = effectiveTurnHeads(history).size
 
     /**
      * 获取压缩窗口的索引（排除保留窗口的部分）。
@@ -302,7 +331,8 @@ internal class RoundsBoundedMemory(
 
     /**
      * 按轮次裁剪旧消息，系数默认 0.3，硬裁剪不调 LLM。
-     * 裁剪完整的一轮（从 User 到下一个 User 之前的所有消息）。
+     * 裁剪完整的一轮（按有效轮首划分：每个有效轮首到下一个有效轮首之前归属该轮；
+     * 轮首上方紧邻的连续 User 无论是否带 turnId 都向前收编，不另起一轮）。
      * 用于 context 超限时的第二层兜底。
      *
      * @return 本次被丢弃的条目（不含保留下来的摘要条目：它的内容会被重建保留）；
@@ -315,14 +345,16 @@ internal class RoundsBoundedMemory(
             log.warn("Cannot truncate by coefficient: only one user message.")
             return emptyList()
         }
-        val currentRounds = history.count { it.message is ChatMessage.User }
+        val currentRounds = countRounds(history)
         val toRemove = (currentRounds * coefficient).toInt().coerceAtLeast(1)
         val toRetain = currentRounds - toRemove
 
         // 只剩一轮对话的情况
         if (toRetain < 1) {
-            val kept = history.filter { it.message is ChatMessage.System || it.message is ChatMessage.User }
-            val dropped = history.filterNot { it.message is ChatMessage.System || it.message is ChatMessage.User }
+            val kept =
+                history.filter { it.message is ChatMessage.System || it.message is ChatMessage.User }
+            val dropped =
+                history.filterNot { it.message is ChatMessage.System || it.message is ChatMessage.User }
             rebuild(kept)
             return dropped
         }

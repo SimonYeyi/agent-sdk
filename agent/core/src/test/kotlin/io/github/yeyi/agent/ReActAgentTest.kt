@@ -322,7 +322,7 @@ class ReActAgentTest {
         // 模拟:上次 run 留下尾部孤儿(类似进程崩溃的残留历史),
         // 新 run 启动时应在 add(User) 之前自动闭合孤儿,使新 run 能正常拼 request。
         val mem = InMemoryMemory()
-        mem.add(ChatMessage.User(listOf(ContentPart.Text("q1"))))
+        mem.add(io.github.yeyi.agent.memory.MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("q1"))), turnId = 1L))
         mem.add(ChatMessage.Assistant(toolCalls = listOf(ToolCall("c1", "search", JsonNull))))
         // 注意:不写 c1 的 ToolResult,模拟崩溃
 
@@ -1063,6 +1063,38 @@ class ReActAgentTest {
             agent.run(AgentQuery.text("again")).toList()
             assertEquals(1, provider.recordedRequests.size, "第一轮从未开跑，第二轮才真正调用了 LLM")
         }
+
+    @Test
+    fun `turnId continues from max persisted turnId across agent restarts`() = runTest {
+        val provider = FakeLlmProvider(
+            nonStreamResponses = listOf(
+                ChatResponse(ChatMessage.Assistant(content = "a1"), finishReason = FinishReason.Stop),
+                ChatResponse(ChatMessage.Assistant(content = "a2"), finishReason = FinishReason.Stop),
+            )
+        )
+        val mem = InMemoryMemory()
+        // 模拟重启后读回的持久化历史：最大 turnId = 41
+        mem.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("old"))), turnId = 41L))
+        mem.add(ChatMessage.Assistant(content = "old-a"))
+
+        val agent = ReActAgent(
+            id = "test",
+            persona = AgentPersona(""),
+            llmProvider = provider,
+            toolRegistry = registryOf(),
+            memory = mem,
+            modalityAdapter = DefaultModalityAdapter(null),
+            maxMemoryRounds = 20,
+            maxIterations = 5,
+            dispatcher = StandardTestDispatcher(testScheduler)
+        )
+        agent.run(AgentQuery.text("q1")).awaitResult()
+        agent.run(AgentQuery.text("q2")).awaitResult()
+
+        // 新 run 的 query 续号为 42、43；旧历史保持自己的 turnId；Assistant 无 turnId
+        assertEquals(listOf(41L, 42L, 43L), mem.history().mapNotNull { it.turnId })
+        assertTrue(mem.history().filter { it.message is ChatMessage.Assistant }.all { it.turnId == null })
+    }
 
     @Test
     fun `终局处理自身失败也不丢终局事件 —— 仍以 Failed 收尾`() = runTest {

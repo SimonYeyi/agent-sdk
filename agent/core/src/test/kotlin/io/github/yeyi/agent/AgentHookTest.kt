@@ -196,7 +196,7 @@ class AgentHookTest {
         // 裁剪无进展时 llmCall 会直接放弃重试（见 ReActAgentLlmRetryTest）。
         val memory = InMemoryMemory()
         repeat(8) { i ->
-            memory.add(ChatMessage.User(listOf(ContentPart.Text("prev-$i"))))
+            memory.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("prev-$i"))), turnId = (i + 1).toLong()))
             memory.add(ChatMessage.Assistant("prev-a-$i"))
             memory.add(ChatMessage.ToolResult("c$i", "echo", listOf(ContentPart.Text("prev-r-$i"))))
         }

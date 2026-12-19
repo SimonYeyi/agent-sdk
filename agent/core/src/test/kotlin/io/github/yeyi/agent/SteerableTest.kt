@@ -15,6 +15,7 @@ import io.github.yeyi.agent.llm.LlmProvider
 import io.github.yeyi.agent.llm.text
 import io.github.yeyi.agent.llm.ToolCall
 import io.github.yeyi.agent.memory.InMemoryMemory
+import io.github.yeyi.agent.memory.MemoryEntry
 import io.github.yeyi.agent.modality.DefaultModalityAdapter
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -506,6 +507,52 @@ class SteerableTest {
             userTexts.any { it.contains("must be consumed") },
             "steer instruction must be consumed into memory, not dropped"
         )
+    }
+
+    /**
+     * steer 注入不带 turnId，不单独计为一轮。
+     *
+     * 预置 1 轮历史（带 turnId） + 本轮 query（turnId=2）恰为 maxMemoryRounds=2 的上限；
+     * 轮内 steer 若被当成新一轮会越界触发压缩 LLM 调用（本 provider 只有 2 个 gate，越界即失败）。
+     */
+    @Test
+    fun `steer injection does not count as a new memory round`() = runTest(UnconfinedTestDispatcher()) {
+        val provider = ControllableLlmProvider(
+            listOf(
+                ChatResponse(ChatMessage.Assistant(content = "first answer"), finishReason = FinishReason.Stop),
+                ChatResponse(ChatMessage.Assistant(content = "final"), finishReason = FinishReason.Stop)
+            )
+        )
+        val mem = InMemoryMemory()
+        mem.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("u0"))), turnId = 1L))
+        mem.add(MemoryEntry(ChatMessage.Assistant(content = "a0")))
+        val agent = ReActAgent(
+            id = "test",
+            persona = AgentPersona(""),
+            llmProvider = provider,
+            toolRegistry = registryOf(),
+            memory = mem,
+            modalityAdapter = DefaultModalityAdapter(null),
+            maxMemoryRounds = 2,
+            maxIterations = 5,
+            dispatcher = StandardTestDispatcher(testScheduler)
+        )
+
+        backgroundScope.launch {
+            agent.run(AgentQuery.text("hi")).collect { }
+        }
+        advanceUntilIdle()
+        assertTrue(agent.steer(AgentQuery.text("steer inside current round")))
+
+        provider.completeNext()
+        advanceUntilIdle()
+        provider.completeNext()
+        advanceUntilIdle()
+
+        // 仅本轮两次推理请求，没有因 steer 多算出一轮而触发的压缩调用
+        assertEquals(2, provider.recordedRequests.size)
+        // 只有预置 u0(turnId=1) 与本轮 query(turnId=2) 两个轮首，steer 无 turnId
+        assertEquals(listOf(1L, 2L), mem.history().mapNotNull { it.turnId })
     }
 
     /**

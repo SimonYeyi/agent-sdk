@@ -34,10 +34,24 @@ private fun ChatMessage.contentOrFirstText(): String = when (this) {
     is ChatMessage.System -> content
 }
 
-/** 测试辅助：老风格 add(ChatMessage) 自动包装为 [MemoryEntry]。 */
+/** 测试辅助：老风格 add(ChatMessage) 自动包装为 [MemoryEntry]；User 作为轮首自动赋递增 turnId。 */
 private suspend fun Memory.add(message: ChatMessage) {
+    if (message is ChatMessage.User) {
+        val turnId = (history().mapNotNull { it.turnId }.maxOrNull() ?: 0L) + 1
+        add(MemoryEntry(message, turnId = turnId))
+    } else {
+        add(MemoryEntry(message))
+    }
+}
+
+/** 测试辅助：写入不带 turnId 的 User（feed / steer 等非轮首条目）。 */
+private suspend fun Memory.addUntagged(message: ChatMessage) {
     add(MemoryEntry(message))
 }
+
+/** 测试辅助：构造 steer 注入 User 条目（不带 turnId，归属当前轮）。 */
+private fun steerUser(text: String): MemoryEntry =
+    MemoryEntry(ChatMessage.User(listOf(ContentPart.Text(text))))
 
 private class FailingMemory(private val failOnRebuild: Boolean = true) : Memory {
     private val entries = mutableListOf<MemoryEntry>()
@@ -136,12 +150,18 @@ class RoundsBoundedMemoryTest {
             llmProvider = llmProvider,
             maxRounds = 2,
         )
+        // 已有 2 轮完整对话，未超阈值
+        (1..2).forEach { i ->
+            memory.add(ChatMessage.User(listOf(ContentPart.Text("u$i"))))
+            memory.add(ChatMessage.Assistant(content = "a$i"))
+        }
+        // 空闲期连续 feed：只追加不检查压缩，且不带 turnId 不推进轮数
         (1..3).forEach { i ->
             memory.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("d$i")))), checkCompress = false)
         }
         assertTrue(llmProvider.recordedRequests.isEmpty())
 
-        // 下一轮轮内的首次 User 写入（如 loop 开头的 query）才触发压缩
+        // 下一轮轮内的 query 写入（带 turnId 的轮首）才触发压缩：3 轮 > maxRounds=2
         memory.add(ChatMessage.User(listOf(ContentPart.Text("turn query"))))
 
         assertEquals(1, llmProvider.recordedRequests.size)
@@ -324,6 +344,7 @@ class RoundsBoundedMemoryTest {
                     message = ChatMessage.User(listOf(ContentPart.Text("u$i"))),
                     createAt = base.plusSeconds(i.toLong()),
                     label = "steering",
+                    turnId = i.toLong(),
                 )
             )
             memory.add(MemoryEntry(ChatMessage.Assistant(content = "a$i")))
@@ -341,10 +362,58 @@ class RoundsBoundedMemoryTest {
         assertEquals("u3", (retainedUser.message as ChatMessage.User).contentOrFirstText())
         assertEquals("steering", retainedUser.label)
         assertEquals(base.plusSeconds(3), retainedUser.createAt)
+        assertEquals(3L, retainedUser.turnId)
     }
 
     @Test
-    fun `trailing users are included in effective retain window`() = runTest {
+    fun `maxTurnId returns zero when empty and historical maximum otherwise`() = runTest {
+        val memory = RoundsBoundedMemory(
+            underlying = InMemoryMemory(),
+            llmProvider = FakeLlmProvider(),
+            maxRounds = 20,
+        )
+        assertEquals(0L, memory.maxTurnId())
+
+        memory.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("u1"))), turnId = 3L))
+        memory.add(MemoryEntry(ChatMessage.Assistant(content = "a1")))
+        // feed 等无 turnId 条目不参与取号
+        memory.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("f1")))), checkCompress = false)
+        memory.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("u2"))), turnId = 7L))
+
+        assertEquals(7L, memory.maxTurnId())
+    }
+
+    @Test
+    fun `max turnId survives compression and truncation`() = runTest {
+        val llmProvider = FakeLlmProvider(
+            nonStreamResponses = listOf(
+                ChatResponse(ChatMessage.Assistant(content = "summary"), finishReason = FinishReason.Stop)
+            )
+        )
+        val memory = RoundsBoundedMemory(
+            underlying = InMemoryMemory(),
+            llmProvider = llmProvider,
+            maxRounds = 2, // retainWindow = 0
+        )
+        (1..3).forEach { i ->
+            memory.add(ChatMessage.User(listOf(ContentPart.Text("u$i"))))
+            memory.add(ChatMessage.Assistant(content = "a$i"))
+        }
+        // 压缩后最新轮首的 turnId 必须存活，重启续号才能接续
+        assertEquals(1, llmProvider.recordedRequests.size)
+        assertEquals(3L, memory.history().mapNotNull { it.turnId }.maxOrNull())
+
+        memory.add(ChatMessage.User(listOf(ContentPart.Text("u4"))))
+        memory.add(ChatMessage.Assistant(content = "a4"))
+        assertEquals(4L, memory.history().mapNotNull { it.turnId }.maxOrNull())
+
+        // 兜底裁剪（truncate）后最新 turnId 仍存活
+        memory.crop(withHook = false)
+        assertEquals(4L, memory.history().mapNotNull { it.turnId }.maxOrNull())
+    }
+
+    @Test
+    fun `trailing unanswered round is retained without consuming retain window`() = runTest {
         val llmProvider = FakeLlmProvider(
             nonStreamResponses = listOf(
                 ChatResponse(
@@ -356,28 +425,77 @@ class RoundsBoundedMemoryTest {
         val memory = RoundsBoundedMemory(
             underlying = InMemoryMemory(),
             llmProvider = llmProvider,
-            maxRounds = 3,
+            maxRounds = 7, // retainWindow = 2
         )
-        // Add 3 complete rounds
-        (1..3).forEach { i ->
+        // 7 轮完整对话
+        (1..7).forEach { i ->
             memory.add(ChatMessage.User(listOf(ContentPart.Text("u$i"))))
             memory.add(ChatMessage.Assistant(content = "a$i"))
         }
-        // Add 2 trailing users (no assistant responses)
-        memory.add(ChatMessage.User(listOf(ContentPart.Text("u4"))))
-        memory.add(ChatMessage.User(listOf(ContentPart.Text("u5"))))
+        // 尾部未答轮（带 turnId 的 query，尚无 Assistant）：第 8 轮 = 8 > maxRounds=7 触发压缩
+        memory.add(ChatMessage.User(listOf(ContentPart.Text("u8"))))
 
-        // Compression triggers because currentRounds=3 > maxRounds=3 (trailing users not counted for rounds)
-        // But effective retain window = 1 + 2 = 3, so all 3 rounds are retained
         assertEquals(1, llmProvider.recordedRequests.size)
         val history = memory.history()
-        // Trailing users should be preserved in the effective retain window
-        assertEquals("u4", (history[history.size - 2].message as ChatMessage.User).contentOrFirstText())
-        assertEquals("u5", (history[history.size - 1].message as ChatMessage.User).contentOrFirstText())
+        // 尾部未答轮不占 retainWindow：保留窗口 2 轮 + u8 一起保留
+        val texts = history.map { it.message.contentOrFirstText() }
+        listOf("u6", "a6", "u7", "a7", "u8").forEach { assertTrue(it in texts) }
+        assertTrue("u5" !in texts)
+        assertEquals("u8", (history.last().message as ChatMessage.User).contentOrFirstText())
     }
 
     @Test
-    fun `trailing users extend effective retain window`() = runTest {
+    fun `retainWindow zero keeps only latest turn head when compressing`() = runTest {
+        val llmProvider = FakeLlmProvider(
+            nonStreamResponses = listOf(
+                ChatResponse(ChatMessage.Assistant(content = "summary"), finishReason = FinishReason.Stop)
+            )
+        )
+        val memory = RoundsBoundedMemory(
+            underlying = InMemoryMemory(),
+            llmProvider = llmProvider,
+            maxRounds = 2, // retainWindow = 0
+        )
+        (1..2).forEach { i ->
+            memory.add(ChatMessage.User(listOf(ContentPart.Text("u$i"))))
+            memory.add(ChatMessage.Assistant(content = "a$i"))
+        }
+        // 第 3 个轮首触发压缩：retainWindow=0 仍至少保留最新轮首 u3
+        memory.add(ChatMessage.User(listOf(ContentPart.Text("u3"))))
+
+        assertEquals(1, llmProvider.recordedRequests.size)
+        val texts = memory.history().map { it.message.contentOrFirstText() }
+        assertTrue("u3" in texts)
+        listOf("u1", "a1", "u2", "a2").forEach { assertTrue(it !in texts, "$it 应已压缩") }
+    }
+
+    @Test
+    fun `retainWindow one keeps only latest turn head without free trailing round`() = runTest {
+        val llmProvider = FakeLlmProvider(
+            nonStreamResponses = listOf(
+                ChatResponse(ChatMessage.Assistant(content = "summary"), finishReason = FinishReason.Stop)
+            )
+        )
+        val memory = RoundsBoundedMemory(
+            underlying = InMemoryMemory(),
+            llmProvider = llmProvider,
+            maxRounds = 5, // retainWindow = 1
+        )
+        (1..5).forEach { i ->
+            memory.add(ChatMessage.User(listOf(ContentPart.Text("u$i"))))
+            memory.add(ChatMessage.Assistant(content = "a$i"))
+        }
+        // 第 6 个轮首触发压缩：retainWindow=1 尾部未答轮不额外免费，仅保留 u6
+        memory.add(ChatMessage.User(listOf(ContentPart.Text("u6"))))
+
+        assertEquals(1, llmProvider.recordedRequests.size)
+        val texts = memory.history().map { it.message.contentOrFirstText() }
+        assertTrue("u6" in texts)
+        listOf("u1", "a1", "u5", "a5").forEach { assertTrue(it !in texts, "$it 应已压缩") }
+    }
+
+    @Test
+    fun `trailing feed users do not count as rounds and stay with next turn`() = runTest {
         val llmProvider = FakeLlmProvider(
             nonStreamResponses = listOf(
                 ChatResponse(
@@ -389,50 +507,335 @@ class RoundsBoundedMemoryTest {
         val memory = RoundsBoundedMemory(
             underlying = InMemoryMemory(),
             llmProvider = llmProvider,
-            maxRounds = 3,
+            maxRounds = 7, // retainWindow = 2
         )
-        // Add 3 complete rounds + 2 trailing users (no assistant responses)
-        (1..3).forEach { i ->
+        // 7 轮完整对话
+        (1..7).forEach { i ->
             memory.add(ChatMessage.User(listOf(ContentPart.Text("u$i"))))
             memory.add(ChatMessage.Assistant(content = "a$i"))
         }
-        memory.add(ChatMessage.User(listOf(ContentPart.Text("u4"))))
-        memory.add(ChatMessage.User(listOf(ContentPart.Text("u5"))))
+        // 空闲期两条 feed（无 turnId）：不推进轮数，不触发压缩
+        memory.addUntagged(ChatMessage.User(listOf(ContentPart.Text("f1"))))
+        memory.addUntagged(ChatMessage.User(listOf(ContentPart.Text("f2"))))
+        assertTrue(llmProvider.recordedRequests.isEmpty())
 
-        // Trigger compression by adding another user to make total rounds exceed maxRounds
-        memory.add(ChatMessage.User(listOf(ContentPart.Text("u6"))))
+        // 下一轮 query（第 8 轮）：8 > 7 触发压缩
+        memory.add(ChatMessage.User(listOf(ContentPart.Text("q8"))))
 
-        val history = memory.history()
-        // Should have summary + trailing users + recent rounds
-        val summaryMsg = history.first().message as ChatMessage.System
-        assertTrue(summaryMsg.content.contains("\"summaries\""))
+        assertEquals(1, llmProvider.recordedRequests.size)
+        val texts = memory.history().map { it.message.contentOrFirstText() }
+        // feed 前缀归属 q8 这一轮，与保留窗口一起保留
+        listOf("f1", "f2", "q8", "u6", "a6", "u7", "a7").forEach { assertTrue(it in texts) }
+        assertTrue("u5" !in texts)
     }
 
     @Test
-    fun `extractRetainedIndices skips trailing users for round count`() = runTest {
+    fun `extractRetainedIndices treats untagged trailing users as free tail`() = runTest {
+        val llmProvider = FakeLlmProvider(
+            nonStreamResponses = listOf(
+                ChatResponse(ChatMessage.Assistant(content = "summary"), finishReason = FinishReason.Stop)
+            )
+        )
         val underlying = InMemoryMemory()
-        // history: [System(summary), U1,A1, U2,A2, U3,A3, U4,U5,U6]
         underlying.add(ChatMessage.System("{\"summaries\":[]}"))
-        (1..3).forEach { i ->
+        (1..7).forEach { i ->
             underlying.add(ChatMessage.User(listOf(ContentPart.Text("u$i"))))
             underlying.add(ChatMessage.Assistant(content = "a$i"))
         }
-        underlying.add(ChatMessage.User(listOf(ContentPart.Text("u4"))))
-        underlying.add(ChatMessage.User(listOf(ContentPart.Text("u5"))))
-        underlying.add(ChatMessage.User(listOf(ContentPart.Text("u6"))))
+        (4..6).forEach { i -> underlying.addUntagged(ChatMessage.User(listOf(ContentPart.Text("t$i")))) }
 
-        val llmProvider = FakeLlmProvider()
         val memory = RoundsBoundedMemory(
             underlying = underlying,
             llmProvider = llmProvider,
-            maxRounds = 3,
+            maxRounds = 7, // retainWindow = 2
         )
+        memory.add(ChatMessage.User(listOf(ContentPart.Text("u8")))) // 第 8 轮触发压缩
 
-        // Trailing users should not be counted as rounds for compression
-        // effective retain window should be retainWindow + 3 trailing users = 1 + 3 = 4
-        val history = memory.history()
-        // History should be: summary + u4,u5,u6 (trailing) + u3,a3 (last complete round)
-        assertTrue(history.size >= 6)
+        assertEquals(1, llmProvider.recordedRequests.size)
+        val texts = memory.history().map { it.message.contentOrFirstText() }
+        // 尾部无 turnId 的 User 不计入轮数，与保留的 2 轮（u6/u7）一起留在历史中
+        listOf("t4", "t5", "t6", "u6", "a6", "u7", "a7", "u8").forEach { assertTrue(it in texts) }
+        assertTrue("u1" !in texts)
+    }
+
+    @Test
+    fun `feed users do not count as rounds for compression trigger`() = runTest {
+        val llmProvider = FakeLlmProvider(
+            nonStreamResponses = listOf(
+                ChatResponse(ChatMessage.Assistant(content = "summary"), finishReason = FinishReason.Stop)
+            )
+        )
+        val memory = RoundsBoundedMemory(
+            underlying = InMemoryMemory(),
+            llmProvider = llmProvider,
+            maxRounds = 2,
+        )
+        memory.add(ChatMessage.User(listOf(ContentPart.Text("u1"))))
+        memory.add(ChatMessage.Assistant(content = "a1"))
+        // 空闲期连续 feed（无 turnId）不推进轮数；紧随的 query 才是第 2 轮轮首
+        (1..5).forEach { i ->
+            memory.add(
+                MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("feed$i")))),
+                checkCompress = false,
+            )
+        }
+        memory.add(ChatMessage.User(listOf(ContentPart.Text("query"))))
+
+        // 1 轮历史 + query 轮 = 2 轮，不超过 maxRounds=2，不应触发压缩
+        assertTrue(llmProvider.recordedRequests.isEmpty())
+        assertEquals(8, memory.history().size)
+        assertEquals(2L, memory.history().last().turnId)
+    }
+
+    @Test
+    fun `feed users preceding a query are absorbed into its retained round`() = runTest {
+        val llmProvider = FakeLlmProvider(
+            nonStreamResponses = listOf(
+                ChatResponse(ChatMessage.Assistant(content = "summary"), finishReason = FinishReason.Stop)
+            )
+        )
+        val underlying = InMemoryMemory()
+        (1..8).forEach { i ->
+            underlying.add(ChatMessage.User(listOf(ContentPart.Text("u$i"))))
+            underlying.add(ChatMessage.Assistant(content = "a$i"))
+        }
+        // 一轮内连续的 4 条 feed（无 turnId）+ 带 turnId 的 query，随后才有 Assistant
+        (1..4).forEach { i -> underlying.addUntagged(ChatMessage.User(listOf(ContentPart.Text("f$i")))) }
+        underlying.add(ChatMessage.User(listOf(ContentPart.Text("q"))))
+        underlying.add(ChatMessage.Assistant(content = "a_feed"))
+        (9..10).forEach { i ->
+            underlying.add(ChatMessage.User(listOf(ContentPart.Text("u$i"))))
+            underlying.add(ChatMessage.Assistant(content = "a$i"))
+        }
+        val memory = RoundsBoundedMemory(
+            underlying = underlying,
+            llmProvider = llmProvider,
+            maxRounds = 10, // retainWindow = 3
+        )
+        memory.add(ChatMessage.User(listOf(ContentPart.Text("u11")))) // 触发压缩
+
+        val texts = memory.history().map { it.message.contentOrFirstText() }
+        // 保留窗口回扫到 q 轮首时向前收编紧邻的 feed 前缀，不得从中间切开压掉 f1/f2
+        (1..4).forEach { i -> assertTrue("f$i" in texts) }
+        assertTrue("q" in texts)
+        assertTrue("a_feed" in texts)
+        // 8 个旧轮次应已被压成摘要
+        assertTrue("u1" !in texts)
+        assertTrue((memory.history().first().message as ChatMessage.System).content.contains("summary"))
+    }
+
+    @Test
+    fun `steer users inside a round do not count as a new round`() = runTest {
+        val llmProvider = FakeLlmProvider(
+            nonStreamResponses = listOf(
+                ChatResponse(ChatMessage.Assistant(content = "summary"), finishReason = FinishReason.Stop)
+            )
+        )
+        val memory = RoundsBoundedMemory(
+            underlying = InMemoryMemory(),
+            llmProvider = llmProvider,
+            maxRounds = 2,
+        )
+        memory.add(ChatMessage.User(listOf(ContentPart.Text("u1"))))
+        memory.add(ChatMessage.Assistant(content = "a1"))
+        memory.add(ChatMessage.User(listOf(ContentPart.Text("u2"))))
+        memory.add(ChatMessage.Assistant(content = "a2-partial"))
+        // steer 注入归属当前第 2 轮：即使位于 Assistant 之后也不得算作第 3 轮
+        memory.add(steerUser("steer"))
+        memory.add(ChatMessage.Assistant(content = "a2-final"))
+
+        assertTrue(llmProvider.recordedRequests.isEmpty())
+        assertEquals(6, memory.history().size)
+    }
+
+    @Test
+    fun `steer users do not consume retained round window`() = runTest {
+        val llmProvider = FakeLlmProvider(
+            nonStreamResponses = listOf(
+                ChatResponse(ChatMessage.Assistant(content = "summary"), finishReason = FinishReason.Stop)
+            )
+        )
+        val underlying = InMemoryMemory()
+        (1..8).forEach { i ->
+            underlying.add(ChatMessage.User(listOf(ContentPart.Text("u$i"))))
+            underlying.add(ChatMessage.Assistant(content = "a$i"))
+        }
+        // 第 9 轮内含一次 steer 注入
+        underlying.add(ChatMessage.User(listOf(ContentPart.Text("q9"))))
+        underlying.add(ChatMessage.Assistant(content = "a9-partial"))
+        underlying.add(steerUser("steer9"))
+        underlying.add(ChatMessage.Assistant(content = "a9-final"))
+        // 第 10 轮
+        underlying.add(ChatMessage.User(listOf(ContentPart.Text("u10"))))
+        underlying.add(ChatMessage.Assistant(content = "a10"))
+        val memory = RoundsBoundedMemory(
+            underlying = underlying,
+            llmProvider = llmProvider,
+            maxRounds = 10, // retainWindow = 3
+        )
+        memory.add(ChatMessage.User(listOf(ContentPart.Text("u11")))) // 11 轮 > 10 触发压缩
+
+        val texts = memory.history().map { it.message.contentOrFirstText() }
+        // 第 8..10 轮 + 尾部 u11 保留；若 steer 单独算一轮会挤掉第 8 轮
+        listOf("u8", "a8", "q9", "a9-partial", "steer9", "a9-final", "u10", "a10", "u11")
+            .forEach { assertTrue(it in texts) }
+        assertTrue("u7" !in texts)
+        assertTrue((memory.history().first().message as ChatMessage.System).content.contains("summary"))
+        assertEquals(1, llmProvider.recordedRequests.size)
+    }
+
+    @Test
+    fun `truncate treats steer users as part of their round`() = runTest {
+        val underlying = InMemoryMemory()
+        underlying.add(ChatMessage.User(listOf(ContentPart.Text("u1"))))
+        underlying.add(ChatMessage.Assistant(content = "a1"))
+        underlying.add(ChatMessage.User(listOf(ContentPart.Text("q2"))))
+        underlying.add(ChatMessage.Assistant(content = "a2a"))
+        underlying.add(steerUser("steer2"))
+        underlying.add(ChatMessage.Assistant(content = "a2b"))
+        (3..7).forEach { i ->
+            underlying.add(ChatMessage.User(listOf(ContentPart.Text("u$i"))))
+            underlying.add(ChatMessage.Assistant(content = "a$i"))
+        }
+        val memory = RoundsBoundedMemory(
+            underlying = underlying,
+            llmProvider = FakeLlmProvider(),
+            maxRounds = 20,
+        )
+        memory.history() // 初始化 summaries，直接走兜底裁剪
+
+        // 7 轮裁 30% → 去 2 轮：第 2 轮连同其中的 steer 注入整轮丢弃，不得残留半轮
+        val dropped = memory.crop(withHook = false).map { it.message.contentOrFirstText() }.toSet()
+        assertEquals(setOf("u1", "a1", "q2", "a2a", "steer2", "a2b"), dropped)
+        val remaining = memory.history().map { it.message.contentOrFirstText() }
+        assertTrue("u3" in remaining)
+        assertTrue("steer2" !in remaining)
+    }
+
+    @Test
+    fun `truncate keeps feed users with the following turn`() = runTest {
+        val underlying = InMemoryMemory()
+        underlying.add(ChatMessage.User(listOf(ContentPart.Text("u1"))))
+        underlying.add(ChatMessage.Assistant(content = "a1"))
+        // 10 条 feed（无 turnId）+ 第 2 轮 query（带 turnId）
+        (1..10).forEach { i -> underlying.addUntagged(ChatMessage.User(listOf(ContentPart.Text("f$i")))) }
+        underlying.add(ChatMessage.User(listOf(ContentPart.Text("q"))))
+        underlying.add(ChatMessage.Assistant(content = "a_after"))
+        val memory = RoundsBoundedMemory(
+            underlying = underlying,
+            llmProvider = FakeLlmProvider(),
+            maxRounds = 20,
+        )
+        memory.history() // 初始化 summaries，直接走兜底裁剪
+
+        // 2 轮（u1 轮 + q 轮），裁 30% → 去 1 轮：只丢 u1/a1，feed 前缀随 q 轮一起保留
+        val dropped = memory.crop(withHook = false).map { it.message.contentOrFirstText() }.toSet()
+        assertEquals(setOf("u1", "a1"), dropped)
+        val remaining = memory.history().map { it.message.contentOrFirstText() }
+        (1..10).forEach { i -> assertTrue("f$i" in remaining) }
+        assertTrue("q" in remaining)
+        assertTrue("a_after" in remaining)
+    }
+
+    @Test
+    fun `truncate absorbs contiguous users before retained round regardless of turnId`() = runTest {
+        // 轮首前残留的无 turnId User（如上一轮取消残留 steer）被向前收编进该轮
+        val underlying1 = InMemoryMemory()
+        underlying1.add(ChatMessage.User(listOf(ContentPart.Text("u1"))))
+        underlying1.add(ChatMessage.Assistant(content = "a1"))
+        underlying1.addUntagged(ChatMessage.User(listOf(ContentPart.Text("leftover steer"))))
+        underlying1.add(ChatMessage.User(listOf(ContentPart.Text("u2"))))
+        underlying1.add(ChatMessage.Assistant(content = "a2"))
+        underlying1.add(ChatMessage.User(listOf(ContentPart.Text("u3"))))
+        underlying1.add(ChatMessage.Assistant(content = "a3"))
+        val memory1 = RoundsBoundedMemory(
+            underlying = underlying1,
+            llmProvider = FakeLlmProvider(),
+            maxRounds = 20,
+        )
+        memory1.history() // 初始化 summaries，直接走兜底裁剪
+
+        // 3 轮裁 30% → 去 1 轮：只丢 u1/a1，残留 steer 归属 u2 轮一起保留
+        val dropped1 = memory1.crop(withHook = false).map { it.message.contentOrFirstText() }.toSet()
+        assertEquals(setOf("u1", "a1"), dropped1)
+        val remaining1 = memory1.history().map { it.message.contentOrFirstText() }
+        assertTrue("leftover steer" in remaining1)
+        listOf("u2", "a2", "u3", "a3").forEach { assertTrue(it in remaining1) }
+
+        // 带 turnId 的连续 User 同样归入下方轮首所在轮（不按 turnId 截断）
+        val underlying2 = InMemoryMemory()
+        underlying2.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("u1"))), turnId = 1L))
+        underlying2.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("u2"))), turnId = 2L))
+        underlying2.add(ChatMessage.Assistant(content = "a2"))
+        underlying2.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("u3"))), turnId = 3L))
+        underlying2.add(ChatMessage.Assistant(content = "a3"))
+        val memory2 = RoundsBoundedMemory(
+            underlying = underlying2,
+            llmProvider = FakeLlmProvider(),
+            maxRounds = 20,
+        )
+        memory2.history()
+
+        // 两轮裁 30% → 去 1 轮：u1+u2+a2 作为被收编的同一轮整体裁掉，而非只丢 u1
+        val dropped2 = memory2.crop(withHook = false).map { it.message.contentOrFirstText() }.toSet()
+        assertEquals(setOf("u1", "u2", "a2"), dropped2)
+        val remaining2 = memory2.history().map { it.message.contentOrFirstText() }
+        listOf("u3", "a3").forEach { assertTrue(it in remaining2) }
+    }
+
+    @Test
+    fun `consecutive turn heads without reply count as one round`() = runTest {
+        val llmProvider = FakeLlmProvider(
+            nonStreamResponses = listOf(
+                ChatResponse(ChatMessage.Assistant(content = "summary"), finishReason = FinishReason.Stop)
+            )
+        )
+        val memory = RoundsBoundedMemory(
+            underlying = InMemoryMemory(),
+            llmProvider = llmProvider,
+            maxRounds = 1,
+        )
+        // 第一次 run 未获回复就取消，第二次 run 的 query 与它连续：向前收编后仍是 1 轮
+        memory.add(ChatMessage.User(listOf(ContentPart.Text("u1"))))
+        memory.add(ChatMessage.User(listOf(ContentPart.Text("u2"))))
+        assertTrue(llmProvider.recordedRequests.isEmpty(), "连续轮首折叠为 1 轮，不应触发压缩")
+        memory.add(ChatMessage.Assistant(content = "a2"))
+        memory.add(ChatMessage.User(listOf(ContentPart.Text("u3"))))
+
+        assertEquals(1, llmProvider.recordedRequests.size)
+        val texts = memory.history().map { it.message.contentOrFirstText() }
+        assertTrue("u3" in texts)
+        listOf("u1", "u2", "a2").forEach { assertTrue(it !in texts, "$it 应随合并轮的压缩一并移除") }
+    }
+
+    @Test
+    fun `retention window collapses consecutive turn heads into one round`() = runTest {
+        val llmProvider = FakeLlmProvider(
+            nonStreamResponses = listOf(
+                ChatResponse(ChatMessage.Assistant(content = "summary"), finishReason = FinishReason.Stop)
+            )
+        )
+        val memory = RoundsBoundedMemory(
+            underlying = InMemoryMemory(),
+            llmProvider = llmProvider,
+            maxRounds = 7, // retainWindow = 2
+        )
+        // 首轮是取消后重 run 的连续两条 query（u1/u2），折叠为一轮；后续 u3..u8 各一轮
+        memory.add(ChatMessage.User(listOf(ContentPart.Text("u1"))))
+        memory.add(ChatMessage.User(listOf(ContentPart.Text("u2"))))
+        memory.add(ChatMessage.Assistant(content = "a2"))
+        (3..8).forEach { i ->
+            memory.add(ChatMessage.User(listOf(ContentPart.Text("u$i"))))
+            memory.add(ChatMessage.Assistant(content = "a$i"))
+        }
+        // 第 9 个轮首触发压缩：有效轮数 8 > 7
+        memory.add(ChatMessage.User(listOf(ContentPart.Text("u9"))))
+
+        assertEquals(1, llmProvider.recordedRequests.size)
+        val texts = memory.history().map { it.message.contentOrFirstText() }
+        // 保留最后 2 个已完成轮（u7/u8）+ 尾部未答轮 u9；被折叠的 u1/u2 同属首轮整体压掉
+        listOf("u7", "a7", "u8", "a8", "u9").forEach { assertTrue(it in texts) }
+        listOf("u1", "u2", "a2", "u6", "a6").forEach { assertTrue(it !in texts, "$it 应已压缩") }
     }
 
     @Test

@@ -219,6 +219,11 @@ class FeedableTest {
             )
         )
         val agent = agentOf(provider, mem, maxMemoryRounds = 2)
+        // 先有 2 轮完整对话（未超阈值）
+        (1..2).forEach { i ->
+            mem.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("u$i"))), turnId = i.toLong()))
+            mem.add(MemoryEntry(ChatMessage.Assistant(content = "a$i")))
+        }
 
         (1..3).forEach { i ->
             val job = agent.feed(AgentQuery.text("fed-$i"))
@@ -226,9 +231,14 @@ class FeedableTest {
             job.join()
         }
         assertTrue(provider.recordedRequests.isEmpty(), "feed 越过 maxMemoryRounds 不应触发压缩 LLM 调用")
-        assertEquals(3, mem.history().size)
+        assertEquals(7, mem.history().size)
+        // feed 条目均不带 turnId，轮首仍是预填的两轮
+        assertEquals(listOf(1L, 2L), mem.history().mapNotNull { it.turnId })
 
+        // feed 不带 turnId 不推进轮数；轮内 query 拿到第 3 个 turnId：3 轮 > maxMemoryRounds=2，触发压缩
         agent.run(AgentQuery.text("hi")).toList()
+        // 压缩后只保留最新一轮（含 feed 前缀），轮首仍是续号得到的 turnId=3
+        assertEquals(listOf(3L), mem.history().mapNotNull { it.turnId })
 
         // 首次调用是轮内 query add 触发的压缩（先于 buildRequest），第二次才是本轮推理
         assertEquals(2, provider.recordedRequests.size)

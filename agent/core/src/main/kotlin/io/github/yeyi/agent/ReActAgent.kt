@@ -159,9 +159,10 @@ public class ReActAgent internal constructor(
      * 旧链尾再落笔 —— 多个 feed 按受理顺序 FIFO 串行；紧随的 [run] 占槽时捕获链尾，在轮内
      * 首次触碰 memory 前 join，因此 feed 写入不会与任何轮次写入并发。
      *
-     * 只追加不触发压缩（`RoundsBoundedMemory.add(entry, checkCompress = false)`）：空闲期追加把 User 条数推过上限时，
-     * 压缩推迟到下一轮 loop 开头的 query add 触发 —— 那时 hook 已挂、事件落在活轮次、
-     * 压缩异常归本轮失败/取消收口，且 add 在 buildRequest 之前，首个请求看到的仍是压缩后历史。
+     * 只追加不触发压缩（`RoundsBoundedMemory.add(entry, checkCompress = false)`）：空闲期追加不带 turnId，
+     * 不推进轮数，也不会在 idle 期触发压缩；压缩始终由下一轮 loop 开头的 query add（带 turnId 的轮首）
+     * 触发 —— 那时 hook 已挂、事件落在活轮次、压缩异常归本轮失败/取消收口，
+     * 且 add 在 buildRequest 之前，首个请求看到的仍是压缩后历史。
      */
     override fun feed(query: AgentQuery): Job? {
         if (!scope.isActive) return null
@@ -321,7 +322,13 @@ public class ReActAgent internal constructor(
             turn.iterationContext
         )
         modalityAdapter.archive(ChatMessage.User(turn.query.parts))
-            .addToMemory(memory, turn.query.label)
+            // 轮首标记：turnId 在本轮 query 上赋值，续号取有界记忆返回的最大 turnId + 1；
+            // 最新一轮始终在保留窗口内，max 不会丢失（单写者前提，无需外部计数器）。
+            .addToMemory(
+                memory,
+                label = turn.query.label,
+                turnId = memory.maxTurnId() + 1,
+            )
 
         while (turn.iterations < maxIterations) {
             turn.iterations++
@@ -477,6 +484,7 @@ public class ReActAgent internal constructor(
         val queries = turn.steering.drain().takeIf { it.isNotEmpty() } ?: return
         queries.forEach { query ->
             modalityAdapter.archive(ChatMessage.User(query.parts))
+                // steer 不带 turnId：不算新一轮，归属当前轮
                 .addToMemory(memory, label = query.label)
         }
         turn.events.emit(AgentEvent.Steering(queries, preemptedResult))

@@ -223,8 +223,9 @@ class ReActAgentLlmRetryTest {
 
     @Test
     fun `context overflow stops when crop makes no progress`() = runTest {
-        // 历史全是 User 消息：dropToolMessages 无工具消息可删，truncate 的保留窗口又覆盖全部条目，
-        // crop 什么也裁不掉 → 再试也是同样的请求，必须终止而不是空转。
+        // 预置两条不带 turnId 的历史 User（非轮首）；本轮 query 拿到 turnId=1，历史只有 1 轮：
+        // dropToolMessages 无工具消息可删，truncate 算得 toRetain=0 走“只留 System/User”分支，
+        // 同样什么也裁不掉 → 再试也是同样的请求，必须终止而不是空转。
         val memory = InMemoryMemory()
         memory.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("prev-1")))))
         memory.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("prev-2")))))
