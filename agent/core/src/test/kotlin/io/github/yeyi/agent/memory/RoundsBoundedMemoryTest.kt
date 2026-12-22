@@ -136,6 +136,35 @@ class RoundsBoundedMemoryTest {
     }
 
     @Test
+    fun `checkCompress false still compresses when entry carries turnId`() = runTest {
+        val llmProvider = FakeLlmProvider(
+            nonStreamResponses = listOf(
+                ChatResponse(ChatMessage.Assistant(content = "summary"), finishReason = FinishReason.Stop)
+            )
+        )
+        val memory = RoundsBoundedMemory(
+            underlying = InMemoryMemory(),
+            llmProvider = llmProvider,
+            maxRounds = 2,
+        )
+        // 已有 2 轮完整对话，未超阈值
+        (1..2).forEach { i ->
+            memory.add(ChatMessage.User(listOf(ContentPart.Text("u$i"))))
+            memory.add(ChatMessage.Assistant(content = "a$i"))
+        }
+        // 轮首（带 turnId）不允许走免检路径：即便调用方传 checkCompress = false，
+        // 3 轮 > maxRounds=2 仍应触发压缩，不得漏压。
+        memory.add(
+            MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("turn query"))), turnId = 3L),
+            checkCompress = false,
+        )
+
+        assertEquals(1, llmProvider.recordedRequests.size)
+        val summary = memory.history().first().message as ChatMessage.System
+        assertTrue(summary.content.contains("summary"))
+    }
+
+    @Test
     fun `deferred compression triggers on the next in-turn add`() = runTest {
         val llmProvider = FakeLlmProvider(
             nonStreamResponses = listOf(

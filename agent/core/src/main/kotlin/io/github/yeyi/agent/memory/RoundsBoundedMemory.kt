@@ -34,6 +34,9 @@ internal class RoundsBoundedMemory(
      * 可选是否执行压缩检查的写入入口 —— `checkCompress = false` 为空闲期（feed）专用：只追加、
      * 跳过「轮数 > maxRounds → 压缩」检查。
      *
+     * 免检只对**非轮首**追加生效：轮首（带 turnId）是压缩的唯一触发点，不允许因
+     * `checkCompress = false` 跳过检查，否则越界的轮首会漏压，迟到的下一轮才补压。
+     *
      * 追加是即时的；被推迟的是压缩：压缩以「发请求前把历史压进预算」为目的，只在轮内发生才语义完整
      * （hook 已挂、事件落在活轮次、压缩异常归 turn 的失败/取消收口）。feed 不带 turnId 不推进轮数；
      * 轮首 query（带 turnId）在下一轮 loop 开头写入时触发压缩（那一步在 buildRequest 之前），
@@ -41,7 +44,8 @@ internal class RoundsBoundedMemory(
      */
     internal suspend fun add(entry: MemoryEntry, checkCompress: Boolean) {
         underlying.add(entry)
-        if (!checkCompress) return
+        // 免检仅限不带 turnId 的追加：带 turnId 的轮首始终走压缩检查
+        if (!checkCompress && entry.turnId == null) return
         ensureInitialized()
 
         // 只有轮首（带 turnId 的 run query）写入时才检查压缩
