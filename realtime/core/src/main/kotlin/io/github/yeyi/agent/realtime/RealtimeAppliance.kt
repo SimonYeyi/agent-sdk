@@ -9,10 +9,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 
 public interface RealtimeAppliance {
     public val delegation: RealtimeDelegation?
@@ -54,12 +54,12 @@ private class DefaultRealtimeAppliance(
             onReply = { text -> session.injectAndRespond(text) },
             onReplacementAck = { ack ->
                 session.cancelResponse()
-                val event = withTimeoutOrNull(500) {
-                    session.events.filter {
+                val event = withTimeoutOrNull(500.milliseconds) {
+                    session.events.first {
                         it is RealtimeEvent.ResponseCanceled
                                 || it is RealtimeEvent.Error
                                 || it is RealtimeEvent.UserTranscriptStarted
-                    }.first()
+                    }
                 }
                 if (event !is RealtimeEvent.UserTranscriptStarted) {
                     session.injectAndRespond(ack)

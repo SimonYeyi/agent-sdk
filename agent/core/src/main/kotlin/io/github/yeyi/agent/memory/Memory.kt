@@ -5,9 +5,9 @@ import io.github.yeyi.agent.llm.MediaSource
 /**
  * 对话历史存储接口，Agent 在多轮对话中通过它读写历史消息。
  *
- * 实现者需保证线程安全：ReActAgent 可能并发调用多个 suspend 方法。
- *
- * SDK 内部使用 [RoundsBoundedMemory] 装饰此接口，实现历史轮次上限和摘要压缩。
+ * 使用约束：本接口表示有序对话历史，同一实例的 [add] / [history] / [rebuild]
+ * 必须串行调用 —— 并发读写会打乱记忆顺序、破坏压缩与重建的一致性，属调用方违约。
+ * 实现者无需承担并发同步责任，按单写者语义实现即可。
  *
  * 记忆层统一操作 [MemoryEntry]（消息 + 元数据），与 LLM 线格式 [io.github.yeyi.agent.llm.ChatMessage]
  * 保持领域边界：调用方在构造 [io.github.yeyi.agent.llm.ChatRequest] 前自行
@@ -62,8 +62,8 @@ public interface MediaArchivable {
  * **只**承担 IO 能力,不决定"什么 Data 值得单独存文件"——归档阈值由持久化
  * [Memory] 实现在 `add()` 内决定。
  *
- * 方法声明为 `suspend` 是为了让实现内部用 `Mutex.withLock` 序列化并发 IO(与
- * [Memory] 的线程安全契约保持一致);同步实现可以直接 `return` 不挂起。
+ * 方法声明为 `suspend` 是为了让实现内部可以挂起等待存储 IO；
+ * 同步实现可以直接 `return` 不挂起。
  *
  * 实现由 caller 注入(持久化场景)或 [Memory] 自己实例化(单 session 场景)。
  */

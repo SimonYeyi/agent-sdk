@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlin.time.Duration.Companion.milliseconds
 
 public interface RealtimeDelegation {
     public val classifier: IntentionClassifier? get() = null
@@ -175,7 +176,7 @@ internal class DelegationProcessor(
 
                 is RealtimeEvent.UserTranscriptCompleted -> {
                     val intent = try {
-                        withTimeout(classifier.timeout) {
+                        withTimeout(classifier.timeout.milliseconds) {
                             classifier.classify(event.text, chatHistories)
                         }
                     } catch (_: Throwable) {
