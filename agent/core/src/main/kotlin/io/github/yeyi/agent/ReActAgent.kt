@@ -324,11 +324,7 @@ public class ReActAgent internal constructor(
         modalityAdapter.archive(ChatMessage.User(turn.query.parts))
             // 轮首标记：turnId 在本轮 query 上赋值，续号取有界记忆返回的最大 turnId + 1；
             // 最新一轮始终在保留窗口内，max 不会丢失（单写者前提，无需外部计数器）。
-            .addToMemory(
-                memory,
-                label = turn.query.label,
-                turnId = memory.maxTurnId() + 1,
-            )
+            .addToMemory(memory, label = turn.query.label, turnId = memory.maxTurnId() + 1)
 
         while (turn.iterations < maxIterations) {
             turn.iterations++
