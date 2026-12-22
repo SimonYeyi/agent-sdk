@@ -159,8 +159,8 @@ public class ReActAgent internal constructor(
      * 旧链尾再落笔 —— 多个 feed 按受理顺序 FIFO 串行；紧随的 [run] 占槽时捕获链尾，在轮内
      * 首次触碰 memory 前 join，因此 feed 写入不会与任何轮次写入并发。
      *
-     * 只追加不触发压缩（`RoundsBoundedMemory.add(entry, checkCompress = false)`）：空闲期追加不带 turnId，
-     * 不推进轮数，也不会在 idle 期触发压缩；压缩始终由下一轮 loop 开头的 query add（带 turnId 的轮首）
+     * 只追加不触发压缩：空闲期追加不带 turnId，记忆层只在带 turnId 的轮首写入时检查压缩，因此不推进轮数，
+     * 也不会在 idle 期触发压缩；压缩始终由下一轮 loop 开头的 query add（带 turnId 的轮首）
      * 触发 —— 那时 hook 已挂、事件落在活轮次、压缩异常归本轮失败/取消收口，
      * 且 add 在 buildRequest 之前，首个请求看到的仍是压缩后历史。
      */
@@ -169,7 +169,7 @@ public class ReActAgent internal constructor(
         // 是否空闲、CAS 受理与链尾 join 都在 [AgentTurnSlot.appendTail] 内；活跃态返回 null。
         return turnSlot.appendTail {
             val archived = modalityAdapter.archive(ChatMessage.User(query.parts))
-            memory.add(MemoryEntry(archived, label = query.label), checkCompress = false)
+            memory.add(MemoryEntry(archived, label = query.label))
         }
     }
 

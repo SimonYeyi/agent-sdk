@@ -120,7 +120,7 @@ class RoundsBoundedMemoryTest {
     }
 
     @Test
-    fun `checkCompress false appends without triggering compression`() = runTest {
+    fun `untagged appends do not trigger compression even over maxRounds`() = runTest {
         val llmProvider = FakeLlmProvider()
         val memory = RoundsBoundedMemory(
             underlying = InMemoryMemory(),
@@ -128,40 +128,11 @@ class RoundsBoundedMemoryTest {
             maxRounds = 2,
         )
         (1..5).forEach { i ->
-            memory.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("d$i")))), checkCompress = false)
+            memory.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("d$i")))))
         }
 
-        assertTrue(llmProvider.recordedRequests.isEmpty(), "checkCompress = false 越过 maxRounds 也不应发起压缩调用")
+        assertTrue(llmProvider.recordedRequests.isEmpty(), "不带 turnId 的追加越过 maxRounds 也不应发起压缩调用")
         assertEquals(5, memory.history().size)
-    }
-
-    @Test
-    fun `checkCompress false still compresses when entry carries turnId`() = runTest {
-        val llmProvider = FakeLlmProvider(
-            nonStreamResponses = listOf(
-                ChatResponse(ChatMessage.Assistant(content = "summary"), finishReason = FinishReason.Stop)
-            )
-        )
-        val memory = RoundsBoundedMemory(
-            underlying = InMemoryMemory(),
-            llmProvider = llmProvider,
-            maxRounds = 2,
-        )
-        // 已有 2 轮完整对话，未超阈值
-        (1..2).forEach { i ->
-            memory.add(ChatMessage.User(listOf(ContentPart.Text("u$i"))))
-            memory.add(ChatMessage.Assistant(content = "a$i"))
-        }
-        // 轮首（带 turnId）不允许走免检路径：即便调用方传 checkCompress = false，
-        // 3 轮 > maxRounds=2 仍应触发压缩，不得漏压。
-        memory.add(
-            MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("turn query"))), turnId = 3L),
-            checkCompress = false,
-        )
-
-        assertEquals(1, llmProvider.recordedRequests.size)
-        val summary = memory.history().first().message as ChatMessage.System
-        assertTrue(summary.content.contains("summary"))
     }
 
     @Test
@@ -184,9 +155,9 @@ class RoundsBoundedMemoryTest {
             memory.add(ChatMessage.User(listOf(ContentPart.Text("u$i"))))
             memory.add(ChatMessage.Assistant(content = "a$i"))
         }
-        // 空闲期连续 feed：只追加不检查压缩，且不带 turnId 不推进轮数
+        // 空闲期连续 feed：不带 turnId，只追加不推进轮数也不检查压缩
         (1..3).forEach { i ->
-            memory.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("d$i")))), checkCompress = false)
+            memory.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("d$i")))))
         }
         assertTrue(llmProvider.recordedRequests.isEmpty())
 
@@ -406,7 +377,7 @@ class RoundsBoundedMemoryTest {
         memory.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("u1"))), turnId = 3L))
         memory.add(MemoryEntry(ChatMessage.Assistant(content = "a1")))
         // feed 等无 turnId 条目不参与取号
-        memory.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("f1")))), checkCompress = false)
+        memory.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("f1")))))
         memory.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("u2"))), turnId = 7L))
 
         assertEquals(7L, memory.maxTurnId())
@@ -603,10 +574,7 @@ class RoundsBoundedMemoryTest {
         memory.add(ChatMessage.Assistant(content = "a1"))
         // 空闲期连续 feed（无 turnId）不推进轮数；紧随的 query 才是第 2 轮轮首
         (1..5).forEach { i ->
-            memory.add(
-                MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("feed$i")))),
-                checkCompress = false,
-            )
+            memory.add(MemoryEntry(ChatMessage.User(listOf(ContentPart.Text("feed$i")))))
         }
         memory.add(ChatMessage.User(listOf(ContentPart.Text("query"))))
 
