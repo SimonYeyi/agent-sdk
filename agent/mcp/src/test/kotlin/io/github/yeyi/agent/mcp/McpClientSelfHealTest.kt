@@ -5,6 +5,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -160,9 +161,16 @@ class McpClientSelfHealTest {
         }
 
         // notifyCancelledIfOpen dispatches via fire-and-forget launch on
-        // Dispatchers.IO (real thread pool, not the test scheduler). Allow the
-        // IO coroutine to run before asserting on captured notifications.
-        kotlinx.coroutines.runBlocking { delay(50) }
+        // Dispatchers.IO (real thread pool, not the test scheduler). Poll the
+        // captured notifications until the cancelled notification lands, with a
+        // generous timeout — a fixed delay races the IO thread under load.
+        kotlinx.coroutines.runBlocking {
+            withTimeout(2_000) {
+                while (transport.sentNotifications.none { it.method == McpMethods.NOTIFICATIONS_CANCELLED }) {
+                    delay(5)
+                }
+            }
+        }
 
         val cancelled = transport.sentNotifications.filter {
             it.method == McpMethods.NOTIFICATIONS_CANCELLED
@@ -197,7 +205,7 @@ class McpClientSelfHealTest {
         assertEquals(1, transport.sentRequests.size)
 
         // And no cancelled notification fired for any of the failed calls.
-        kotlinx.coroutines.runBlocking { delay(50) }
+        // close() already cancelled cancellationScope, so nothing can land late.
         val cancelled = transport.sentNotifications.filter {
             it.method == McpMethods.NOTIFICATIONS_CANCELLED
         }
