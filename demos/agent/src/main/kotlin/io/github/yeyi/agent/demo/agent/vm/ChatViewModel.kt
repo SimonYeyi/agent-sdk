@@ -270,6 +270,9 @@ class ChatViewModel(
                     UiMessage.User(text = query.parts.text, id = nextUiId())
                 }
                 _messages.update { it + listOfNotNull(finalMsg) + userMsgs }
+                // 被抢占 delta 的收敛点：抢占结果已固化为正式气泡，清空临时预览，
+                // 下一轮答案的 TextDelta 从空开始，不与被抢占的答案拼接。
+                _liveBubble.value = null
                 // 签收时的提示到这儿归位：指令已经进了对话。
                 _steerHint.value = null
             }
