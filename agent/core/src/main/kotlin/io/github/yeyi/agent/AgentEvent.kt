@@ -132,8 +132,13 @@ public sealed interface AgentEvent {
      * 模型看得见的内容）。轮次若在消费前终结，指令随轮作废 —— 既没有本事件，
      * 记忆里也没有它，两边一致。
      *
-     * [preemptedResult] 携带本轮被抢占的产出:正常收敛路径 LLM 已生成 Final 文本并入记忆,
-     * 但因在途指令未消费而没发 [Final] 事件,此处补发让前端不丢这段产出;
+     * [preemptedResult] 携带本轮被抢占的答案正文,其存在的唯一必要理由是**流式 delta 泄露**:
+     * 正常收敛路径的答案文本已通过 [TextDelta] 流到前端,此刻若被 steer 抢占,[Final] 不会发出,
+     * 这些已流出的 delta 是"半成品",故把完整正文挂到本事件上补发,作为这些 delta 的收敛点,
+     * 把预览固化成完整答案。
+     * [preemptedResult] 不构成 [AgentResult] 的第二条出口,唯一合法出口仍是 [Final]。
+     * 其载荷与 [Final] 事件携带的 [AgentResult] 完全一致——就是那个因抢占而未发出的 [Final]
+     * 载荷,消费者可复用处理 [Final] 载荷的同一套逻辑。
      * 检查点①(迭代头注入)与可终结短路路径无产出,为 null。
      */
     public data class Steering(

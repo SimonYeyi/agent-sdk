@@ -473,8 +473,8 @@ public class ReActAgent internal constructor(
      * 消费在途指令 —— 排空信箱,逐条写入记忆,一次发出单个 [AgentEvent.Steering]。
      *
      * 写入即"纳入推理"：指令进了本轮对话，随下一次模型请求生效。[preemptedResult] 携带
-     * 本轮被抢占的产出（正常收敛路径非空，检查点①与短路路径为 null），随指令一并发出让
-     * 前端不丢这段已入记忆但未发 [AgentEvent.Final] 的文本。
+     * 本轮被抢占的答案正文（正常收敛路径非空，检查点①与短路路径为 null），存在意义只在
+     * 流式 delta 收敛——详见 [AgentEvent.Steering.preemptedResult]。
      */
     private suspend fun consumeSteering(turn: AgentTurn.Active, preemptedResult: AgentResult?) {
         val queries = turn.steering.drain().takeIf { it.isNotEmpty() } ?: return
