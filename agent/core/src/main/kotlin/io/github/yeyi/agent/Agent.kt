@@ -121,6 +121,11 @@ public interface Agent {
      * 可通过前置 [Steerable.steer] 以防 [feed] 遭拒：steer 返回 `false`（无活跃回合）后紧接
      * feed 必定成功；返回 `true` 则内容已由 steer 注入在途回合，不必再 feed。
      *
+     * [feed] 的语义本质是**同步**的——「投喂一条消息」即「写一条消息进记忆」，完成时机就是
+     * 写入完成、可控，故可用句柄覆盖：返回 [Job] 而非 [Boolean]。用 [Boolean] 会把 feed 误建模成
+     * 只给「受理确认」的异步接口、丢掉「完成」这层同步语义；对比 [Steerable.steer] 才是真异步模型——
+     * 其完成时机（指令被消费、进模型）由模型执行进度决定、不可控，只能用 [AgentEvent.Steering] 事件表达。
+     *
      * [feed] 返回写入任务的句柄 [Job]（非 suspend），与 [Cancelable.cancel] 风格对齐：
      * 调用方可自主选择是否 [Job.join] 等待写入完成。
      * - 非 null [Job]：写入任务已提交到 agent 私有 scope，[Job.join] 即确保消息落进记忆；
