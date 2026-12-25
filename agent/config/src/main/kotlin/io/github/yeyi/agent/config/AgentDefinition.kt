@@ -1,14 +1,7 @@
 package io.github.yeyi.agent.config
 
 import io.github.yeyi.agent.Agent.Shutdownable
-import io.github.yeyi.agent.llm.LlmProvider
 import io.github.yeyi.agent.memory.Memory
-import io.github.yeyi.agent.mcp.HttpTransport
-import io.github.yeyi.agent.mcp.Mcp
-import io.github.yeyi.agent.mcp.McpClient
-import io.github.yeyi.agent.mcp.StdioTransport
-import io.github.yeyi.agent.providers.anthropic.AnthropicProvider
-import io.github.yeyi.agent.providers.openai.OpenAiProvider
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
@@ -347,50 +340,6 @@ public data class AgentDefinition(
 }
 
 /**
- * 把完整形态的 LLM provider 条目转换为运行时 [LlmProvider] 实例。
- */
-public fun AgentDefinition.LlmProvider.Defined.toLlmProvider(): LlmProvider = when (this) {
-    is AgentDefinition.LlmProvider.Defined.OpenAi -> OpenAiProvider(
-        name = name,
-        baseUrl = baseUrl,
-        apiKey = apiKey,
-        model = model
-    )
-
-    is AgentDefinition.LlmProvider.Defined.Anthropic -> AnthropicProvider(
-        name = name,
-        baseUrl = baseUrl,
-        apiKey = apiKey,
-        model = model
-    )
-}
-
-/**
- * 把完整形态的 MCP 条目转换为可注册的运行时 [Mcp] 实例。
- */
-public fun AgentDefinition.Mcp.Defined.toMcp(): Mcp {
-    val t = transport
-    return object : Mcp() {
-        override val name: String = this@toMcp.name
-        override val description: String = this@toMcp.description
-        override val client: McpClient = McpClient(
-            when (t) {
-                is AgentDefinition.Mcp.Transport.Stdio -> StdioTransport(
-                    command = listOf(t.command) + t.args,
-                    env = t.env,
-                    workingDirectory = t.workingDirectory
-                )
-
-                is AgentDefinition.Mcp.Transport.Http -> HttpTransport(
-                    endpoint = t.url,
-                    httpHeaders = t.headers
-                )
-            }
-        )
-    }
-}
-
-/**
  * 快捷方法：解析出本定义的 [AgentScope] 并立即组装 agent。
  *
  * 缓存 `runtime.resolve(...)` 得到的 scope，是为了在 agent 运行期间继续调整运行时组件
@@ -408,7 +357,7 @@ public fun AgentDefinition.Mcp.Defined.toMcp(): Mcp {
  * 共享、连接归 runtime，spawn/shutdown 不关闭。
  * @param agentId agent 身份标识，典型取值为会话唯一标识（session.uniqueKey），唯一性由调用方保证。
  * @param memory 会话记忆，本次 spawn 产出的 agent 独占
- * @param model 初始实例级 model 覆盖：null 表示不指定，沿用定义中 [LlmProvider.Ref.model]
+ * @param model 初始实例级 model 覆盖：null 表示不指定，沿用定义中 [AgentDefinition.LlmProvider.Ref.model]
  *   （定义无覆盖则跟随基础 provider 默认）；非 null 时覆盖定义中的模型
  * @return [SpawnedAgent]，可通过 [Shutdownable.shutdown] 永久关闭并回收资源
  */

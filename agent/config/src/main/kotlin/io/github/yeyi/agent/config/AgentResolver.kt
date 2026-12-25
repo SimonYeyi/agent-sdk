@@ -3,9 +3,15 @@ package io.github.yeyi.agent.config
 import io.github.yeyi.agent.hook.copy
 import io.github.yeyi.agent.llm.LlmProvider
 import io.github.yeyi.agent.mcp.ClientInfo
+import io.github.yeyi.agent.mcp.HttpTransport
+import io.github.yeyi.agent.mcp.Mcp
+import io.github.yeyi.agent.mcp.McpClient
 import io.github.yeyi.agent.mcp.McpRegistry
+import io.github.yeyi.agent.mcp.StdioTransport
 import io.github.yeyi.agent.mcp.copy
 import io.github.yeyi.agent.memory.Memory
+import io.github.yeyi.agent.providers.anthropic.AnthropicProvider
+import io.github.yeyi.agent.providers.openai.OpenAiProvider
 import io.github.yeyi.agent.skill.Skill
 import io.github.yeyi.agent.skill.SkillRegistry
 import io.github.yeyi.agent.subagent.SubagentRegistry
@@ -199,6 +205,50 @@ internal object AgentResolver {
             }
         }
         return resolved
+    }
+}
+
+/**
+ * 把完整形态的 LLM provider 条目转换为运行时 [LlmProvider] 实例。
+ */
+internal fun AgentDefinition.LlmProvider.Defined.toLlmProvider(): LlmProvider = when (this) {
+    is AgentDefinition.LlmProvider.Defined.OpenAi -> OpenAiProvider(
+        name = name,
+        baseUrl = baseUrl,
+        apiKey = apiKey,
+        model = model
+    )
+
+    is AgentDefinition.LlmProvider.Defined.Anthropic -> AnthropicProvider(
+        name = name,
+        baseUrl = baseUrl,
+        apiKey = apiKey,
+        model = model
+    )
+}
+
+/**
+ * 把完整形态的 MCP 条目转换为可注册的运行时 [Mcp] 实例。
+ */
+internal fun AgentDefinition.Mcp.Defined.toMcp(): Mcp {
+    val t = transport
+    return object : Mcp() {
+        override val name: String = this@toMcp.name
+        override val description: String = this@toMcp.description
+        override val client: McpClient = McpClient(
+            when (t) {
+                is AgentDefinition.Mcp.Transport.Stdio -> StdioTransport(
+                    command = listOf(t.command) + t.args,
+                    env = t.env,
+                    workingDirectory = t.workingDirectory
+                )
+
+                is AgentDefinition.Mcp.Transport.Http -> HttpTransport(
+                    endpoint = t.url,
+                    httpHeaders = t.headers
+                )
+            }
+        )
     }
 }
 
