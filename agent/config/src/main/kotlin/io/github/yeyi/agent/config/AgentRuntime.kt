@@ -112,8 +112,8 @@ public class AgentRuntime(
     public var toolsetRegistry: ToolsetRegistry? = toolsetRegistry
         private set
 
-    /** 技能分组注册表；只能经 [update] 换表。null 表示不提供该能力（[update] 不会为已解析 scope 补建）。 */
-    public var skillBundleRegistry: SkillBundleRegistry? = skillBundleRegistry
+    /** 技能分组注册表；只能经 [update] 变更。null 表示不提供该能力（[update] 不会为已解析 scope 补建）。 */
+    public var skillBundleRegistry: SkillBundleRegistry? = skillBundleRegistry?.copy()
         private set
 
     /** 子代理注册表；只能经 [update] 换表。null 表示不提供该能力（[update] 不会为已解析 scope 补建）。 */
@@ -267,16 +267,20 @@ public class AgentRuntime(
      * [HookPipeline.register] 以 name 为唯一键，scope 私有同名实例与新表条目不同实例时
      * 按撞名跳过、保留私有。
      *
-     * **skill 契约**：[skillBundle] 是单 bundle 粒度而非整表——bundle 对应一个目录，目录
-     * 重载产出新的 [SkillBundle]，update 只同名替换/新增这一个 bundle，其余分组不动。scope
-     * 侧 skill 表是「按名单从多分组投影合并」的扁平表且重名靠前优先，故同步仍逐 scope 重算
-     * 全量投影做增删（而非单 bundle 局部 diff）。runtime 未提供 skill 表（null）时忽略本次。
+     * **skill 契约**：[skillBundles] 与其它表通道同构，整表替换。但 skill 表混着 owner
+     * 私有表（[SkillBundle.owner] 非空的 Defined 内联分组，由各 agent 加载器分别填充），
+     * 不是单一文件反序列化产物，无法重扫全目录重建整表，故额外支持「原表传入」：调用方在
+     * 自持的原表上就地 register/unregister 后传回本表即可，无需构造全新实例。runtime 恒持有
+     * 独立快照（构造与每次换表都 copy 隔离），差异以「换表前快照 vs 新表」为基准；删除由
+     * 「新表缺少该分组」自然表达。scope 侧 skill 表是「按名单从多分组投影合并」的扁平表且
+     * 重名靠前优先，故同步逐 scope 重算全量投影做增删（而非单 bundle 局部 diff）。runtime
+     * 未提供 skill 表（null）时首次传表即建表（lazy enable，只影响后续 resolve）。
      */
     public fun update(
         tools: ToolRegistry? = null,
         lazyTools: LazyToolRegistry? = null,
         toolsets: ToolsetRegistry? = null,
-        skillBundle: SkillBundle? = null,
+        skillBundles: SkillBundleRegistry? = null,
         subagents: SubagentRegistry? = null,
         mcps: McpRegistry? = null,
         llmProviders: LlmProviderRegistry? = null,
@@ -357,13 +361,13 @@ public class AgentRuntime(
                 { r, n -> r.unregister(n) },
             )
         }
-        skillBundle?.let { newBundle ->
-            val registry = skillBundleRegistry
-            if (registry == null) {
-                log.warn("Runtime skill bundle registry is null; update of '${newBundle.name}' ignored")
-            } else {
-                syncSkills(agentScopes, registry, newBundle)
-            }
+        skillBundles?.let { newTable ->
+            // 支持原表传入：skill 表混着 owner 私有表，调用方就地改自持原表后传回即可；
+            // runtime 恒持有独立快照（构造与每次换表都 copy），差异以「换表前快照 vs 新表」为基准。
+            val oldTable = skillBundleRegistry
+            val newSnapshot = newTable.copy()
+            skillBundleRegistry = newSnapshot
+            syncSkillBundles(agentScopes, oldTable, newSnapshot)
         }
         subagents?.let { newTable ->
             val oldTable = subagentRegistry
@@ -479,40 +483,40 @@ public class AgentRuntime(
     }
 
     /**
-     * skill 通道的单 bundle 差异同步。bundle 对应一个目录，目录重载产出新的 [SkillBundle]，
-     * 以 bundle 为更新单位：同名替换、新名新增，其余分组不动。scope 的 skill 表是「按定义
-     * 名单从多个分组投影合并」的扁平表，且重名靠前优先——单 bundle 局部 diff 无法表达「删除
-     * 靠前分组的同名 skill 后由靠后分组补位」，故仍逐 scope 重算全量投影后做增删同步。投影
-     * 判定与 [projectSkills] 同源，保证 resolve 与 update 判读一致（名单 scope 只进名单内
-     * 分组、全量 scope 合并全部，重名靠前优先）。
+     * skill 通道的整表同步：把 [newTable]（刚替换进 runtime 的快照）相对 [oldTable] 的差异
+     * 落到各 scope 的私有 skill 表。scope 的 skill 表是「按定义名单从多分组投影合并」的扁平表
+     * 且重名靠前优先——删除靠前分组会让靠后同名 skill 补位，无法做单名精确 diff，故逐 scope
+     * 重算全量投影后按引用级 diff 增删。投影判定与 [projectSkills] 同源，保证 resolve 与
+     * update 判读一致；私有 owner 过滤、Defined 独享、null 全量跟随都内聚在投影里，无需
+     * 额外按 owner 筛 scope。
      *
-     * 只影响持有 skill 表的 scope（[AgentScope.skillRegistry] 非 null）；scope 自有条目
-     * （非分组投影而来）只要不与投影同名就不受影响。与通用 [sync] 一致：同步是 [update] 的
+     * [oldTable] 为 null 表示首次装配（runtime 此前无此能力），按空投影参与 diff：只补入、
+     * 无从删除。只影响持有 skill 表的 scope（[AgentScope.skillRegistry] 非 null）；scope 自有
+     * 条目（非分组投影而来）只要不与投影同名就不受影响。与通用 [sync] 一致：同步是 [update] 的
      * 附带动作，按条目 best-effort，注册失败（如 scope 自有同名不同实例）只跳过并告警，
      * 不中断其它条目。
      */
-    private fun syncSkills(
+    private fun syncSkillBundles(
         agentScopes: List<AgentScope>,
-        registry: SkillBundleRegistry,
-        newBundle: SkillBundle,
+        oldTable: SkillBundleRegistry?,
+        newTable: SkillBundleRegistry,
     ) {
-        // 先按替换前的表重算各 scope 旧投影，再原地替换该 bundle，最后按新投影做增删同步。
-        val oldProjections = agentScopes.map { projectSkills(it.definition, registry) }
-        registry.register(newBundle)
-        agentScopes.forEachIndexed { index, scope ->
-            val target = scope.skillRegistry ?: return@forEachIndexed
-            val old = oldProjections[index]
-            val new = projectSkills(scope.definition, registry)
+        agentScopes.forEach { scope ->
+            val target = scope.skillRegistry ?: return@forEach
+            val oldProjection = oldTable?.let { projectSkills(scope.definition, it) }.orEmpty()
+            val newProjection = projectSkills(scope.definition, newTable)
 
             // 先删后增：替换场景先腾出名字再注册新实例。
-            old.filter { (name, skill) -> new[name] !== skill }.keys.forEach { target.unregister(it) }
-            new.filter { (name, skill) -> old[name] !== skill }.forEach { (name, skill) ->
-                try {
-                    target.register(skill)
-                } catch (e: Exception) {
-                    log.warn("Skip syncing skill '$name': ${e::class.simpleName}: ${e.message}")
+            oldProjection.filter { (name, skill) -> newProjection[name] !== skill }
+                .keys.forEach { target.unregister(it) }
+            newProjection.filter { (name, skill) -> oldProjection[name] !== skill }
+                .forEach { (name, skill) ->
+                    try {
+                        target.register(skill)
+                    } catch (e: Exception) {
+                        log.warn("Skip syncing skill '$name': ${e::class.simpleName}: ${e.message}")
+                    }
                 }
-            }
         }
     }
 }

@@ -87,13 +87,14 @@ class AgentResolverTest {
 
 
     private fun createTestDefinition(
+        name: String = "testAgent",
         tools: List<String>? = null,
         toolsets: List<String>? = null,
         skillbundles: List<AgentDefinition.SkillBundle>? = null,
         subagents: List<String>? = null,
         mcps: List<AgentDefinition.Mcp>? = null
     ) = AgentDefinition(
-        name = "testAgent",
+        name = name,
         persona = "Test persona",
         provider = AgentDefinition.LlmProvider.Defined.Anthropic(
             name = "anthropic",
@@ -854,6 +855,82 @@ class AgentResolverTest {
         )
 
         assertSame(later.all().single(), scope.skillRegistry!!.all().single())
+    }
+
+    @Test
+    fun `update removing a bundle lets later bundle fill in same-named skill`() = runTest {
+        val earlier = io.github.yeyi.agent.skill.SkillRegistry().apply {
+            register(createSkill("skillX"))
+        }
+        val later = io.github.yeyi.agent.skill.SkillRegistry().apply {
+            register(createSkill("skillX"))
+        }
+        val runtime = AgentRuntime(skillBundleRegistry = SkillBundleRegistry().apply {
+            register(SkillBundle("a", earlier))
+            register(SkillBundle("b", later))
+        })
+        val scope = runtime.resolveForTest(createTestDefinition(skillbundles = null))
+
+        // 靠前优先：初始命中 a 的 skillX
+        assertSame(earlier.all().single(), scope.skillRegistry!!.all().single())
+
+        // 删除靠前 bundle a（目录消失）→ 靠后 b 补位
+        runtime.update(removedSkillBundle = SkillBundle("a", io.github.yeyi.agent.skill.SkillRegistry()))
+
+        assertSame(later.all().single(), scope.skillRegistry!!.all().single())
+    }
+
+    @Test
+    fun `first skill bundle update lazy-enables a null registry for later scopes`() = runTest {
+        // 初始未提供 skill 表（null）：resolve 的 scope 无 skill 通道
+        val runtime = AgentRuntime()
+        val before = runtime.resolveForTest(createTestDefinition(skillbundles = null))
+        assertNull(before.skillRegistry)
+
+        // 首个 bundle 到来：lazy enable 建表，只影响后续 resolve
+        runtime.update(
+            skillBundle = SkillBundle("", io.github.yeyi.agent.skill.SkillRegistry().apply {
+                register(createSkill("skill1"))
+            })
+        )
+
+        // 已解析 scope 不补建
+        assertNull(before.skillRegistry)
+
+        // 之后 resolve 的新 scope 获得 skill 通道
+        val after = runtime.resolveForTest(createTestDefinition(skillbundles = null))
+        assertEquals(setOf("skill1"), after.skillRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `Defined skillbundles are isolated per owner and never leak into shared projection`() = runTest {
+        val onlyA = io.github.yeyi.agent.skill.SkillRegistry().apply { register(createSkill("onlyA")) }
+        val onlyB = io.github.yeyi.agent.skill.SkillRegistry().apply { register(createSkill("onlyB")) }
+        val runtime = AgentRuntime(skillBundleRegistry = SkillBundleRegistry().apply {
+            register(SkillBundle("inline", onlyA, owner = "agentA"))
+            register(SkillBundle("inline", onlyB, owner = "agentB"))
+        })
+
+        val scopeA = runtime.resolveForTest(
+            createTestDefinition(
+                name = "agentA",
+                skillbundles = listOf(AgentDefinition.SkillBundle.Defined("inline", "/path/a"))
+            )
+        )
+        val scopeB = runtime.resolveForTest(
+            createTestDefinition(
+                name = "agentB",
+                skillbundles = listOf(AgentDefinition.SkillBundle.Defined("inline", "/path/b"))
+            )
+        )
+
+        // 同名内联 bundle 各自独享，互不覆盖
+        assertEquals(setOf("onlyA"), scopeA.skillRegistry!!.all().map { it.name }.toSet())
+        assertEquals(setOf("onlyB"), scopeB.skillRegistry!!.all().map { it.name }.toSet())
+
+        // 内联不进共享域：null 全量的其他 agent 看不到任何内联 skill
+        val scopeC = runtime.resolveForTest(createTestDefinition(name = "other", skillbundles = null))
+        assertTrue(scopeC.skillRegistry!!.all().isEmpty())
     }
 
     @Test

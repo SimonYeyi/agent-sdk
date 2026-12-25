@@ -255,22 +255,26 @@ internal fun AgentDefinition.Mcp.Defined.toMcp(): Mcp {
 /**
  * 按定义名单把 [SkillBundleRegistry] 投影成单个 agent 的扁平 skill 表。
  *
- * [AgentDefinition.skillBundles] 为 null 时全量跟随（按注册顺序合并所有分组）；非空名单
- * 按名挑选分组：[AgentDefinition.SkillBundle.Ref] 与 [AgentDefinition.SkillBundle.Defined]
- * 在此同构——都只按 [AgentDefinition.SkillBundle.name] 从 registry 关联同名分组，未命中只
- * 告警（名单先声明、分组后注册是合法场景，表保留待 [AgentRuntime.update] 补入）。Defined
- * 的 [AgentDefinition.SkillBundle.Defined.path] 不在 resolve 阶段解析：由 resolve 之前的外层
- * 加载器把 path 扫描出的分组预加载进 registry，保持本函数纯函数、无 I/O。
- * 合并时重名靠前优先：注册顺序靠前分组内的同名 skill 先命中，后面的不覆盖。
+ * [AgentDefinition.skillBundles] 为 null 时全量跟随共享域（按注册顺序合并所有共享分组）；
+ * 非空名单按名挑选分组，但按条目形态分流：[AgentDefinition.SkillBundle.Ref] 从共享域关联
+ * 同名分组，[AgentDefinition.SkillBundle.Defined] 从私有域（owner = [AgentDefinition.name]）
+ * 关联同名分组——Defined 独享，不进共享域、不参与 null 全量。未命中只告警（名单先声明、
+ * 分组后注册是合法场景，表保留待 [AgentRuntime.update] 补入）。Defined 的
+ * [AgentDefinition.SkillBundle.Defined.path] 不在 resolve 阶段解析：由 resolve 之前的外层
+ * 加载器把 path 扫描出的分组预加载进 registry 私有域，保持本函数纯函数、无 I/O。
+ * 合并时重名靠前优先：名单靠前分组内的同名 skill 先命中，后面的不覆盖。
  */
 internal fun projectSkills(
     definition: AgentDefinition,
     registry: SkillBundleRegistry
 ): Map<String, Skill> {
     val bundles = definition.skillBundles
-    val enabled = bundles?.mapNotNull { entry ->
-        val bundle = registry.getOrNull(entry.name)
-        if (bundle == null) log.warn("Runtime SkillBundle not found: ${entry.name}")
+    val enabled = bundles?.mapNotNull {
+        val bundle = when (it) {
+            is AgentDefinition.SkillBundle.Ref -> registry.getOrNull(null, it.name)
+            is AgentDefinition.SkillBundle.Defined -> registry.getOrNull(definition.name, it.name)
+        }
+        if (bundle == null) log.warn("Runtime SkillBundle not found: ${it.name}")
         bundle
     } ?: registry.all()
 

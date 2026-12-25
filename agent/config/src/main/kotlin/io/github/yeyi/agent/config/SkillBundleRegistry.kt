@@ -1,45 +1,74 @@
 package io.github.yeyi.agent.config
 
 import io.github.yeyi.agent.skill.SkillRegistry
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * A named grouping of skills: a configuration-level shortcut, not a capability
  * (it is never exposed to the LLM). Members are held by a [SkillRegistry].
  *
- * Bundles are selected by name in [AgentDefinition.skillBundles] (Ref entries) and merged
+ * Bundles are selected by name from [AgentDefinition.skillBundles] entries — both
+ * [AgentDefinition.SkillBundle.Ref] and [AgentDefinition.SkillBundle.Defined] — and merged
  * in registration order; on name collision the earlier bundle wins.
  *
  * @param name bundle name
  * @param skills member table of this bundle
+ * @param owner 归属：null 表示全局共享（[AgentDefinition.SkillBundle.Ref] 的目标），非空表示
+ *   局部共享、归该 definition（= [AgentDefinition.name]）。同名时不同 owner 的私有 bundle
+ *   与共享 bundle 互不覆盖。
  */
 public class SkillBundle(
     public val name: String,
     public val skills: SkillRegistry,
+    public val owner: String? = null,
 )
 
 /**
- * [SkillBundle] 的完整注册表：skill 的完整容器，内部装多个命名子注册表（[SkillBundle]）。
+ * [SkillBundle] 的完整注册表：skill 的完整容器，内部持有一组 [SkillBundle]。
  *
  * 轻量非能力注册表——[SkillBundle] 不是能力，无法复用
- * [io.github.yeyi.agent.capability.CapabilityRegistry]。[AgentDefinition.skillBundles] 为 null
- * 时全量跟随本表（按注册顺序合并所有分组，重名靠前优先）；非空名单按名挑选分组
- * （[AgentDefinition.SkillBundle.Ref] 条目），未命中只告警，待 [AgentRuntime.update] 补入。
+ * [io.github.yeyi.agent.capability.CapabilityRegistry]。每个 [SkillBundle] 自带
+ * [SkillBundle.owner] 表达归属：null 为全局共享（[AgentDefinition.SkillBundle.Ref] 的
+ * 目标 + null 全量默认集，按 name 选取），非空为局部共享
+ * （[AgentDefinition.SkillBundle.Defined] 的内联分组，归该 agent，按 (owner, name) 选取，
+ * 各 agent 独享、互不覆盖、不进 null 全量）。
+ *
+ * 内部按注册顺序单表保存：注册顺序即合并顺序（重名靠前优先），(owner, name) 组合唯一，
+ * 同名覆盖原位替换、不改变顺序。私有域 owner 的唯一性由 [AgentRegistry] 的 name 去重
+ * 保证（runtime 内唯一）；私有域由加载器扫描 path 填充，热更时加载器重扫产出带 owner
+ * 的新 bundle，经 [AgentRuntime.update] 传入同步。
  */
 public class SkillBundleRegistry {
-    private val bundles: MutableMap<String, SkillBundle> = ConcurrentHashMap()
+    private val bundles = CopyOnWriteArrayList<SkillBundle>()
 
-    /** 注册一个 bundle，同名覆盖。 */
+    /** 注册 bundle，按 (owner, name) 定位：已有同属同名则原位替换，否则追加；保持注册顺序。 */
     public fun register(bundle: SkillBundle) {
-        bundles[bundle.name] = bundle
+        val index = bundles.indexOfFirst { it.owner == bundle.owner && it.name == bundle.name }
+        if (index >= 0) bundles[index] = bundle else bundles.add(bundle)
     }
 
-    /** 按名查找，找不到返回 null。 */
-    public fun getOrNull(name: String): SkillBundle? = bundles[name]
+    /** 删除 (owner, name) 的 bundle，返回是否删除成功；owner 为 null 时删共享 bundle。 */
+    public fun unregister(owner: String? = null, name: String): Boolean {
+        val index = bundles.indexOfFirst { it.owner == owner && it.name == name }
+        if (index < 0) return false
+        bundles.removeAt(index)
+        return true
+    }
 
-    /** 返回所有已注册 bundle。 */
-    public fun all(): List<SkillBundle> = bundles.values.toList()
+    /** 按 (owner, name) 查找，找不到返回 null；owner 为 null 时查共享 bundle。 */
+    public fun getOrNull(owner: String? = null, name: String): SkillBundle? =
+        bundles.find { it.owner == owner && it.name == name }
 
-    /** 是否为空（无任何 bundle）。 */
-    public fun isEmpty(): Boolean = bundles.isEmpty()
+    /** 返回该域所有已注册 bundle（注册顺序）；owner 为 null 时返回共享 bundle。 */
+    public fun all(owner: String? = null): List<SkillBundle> =
+        bundles.filter { it.owner == owner }
+
+    /** 该域是否为空（无任何 bundle）；owner 为 null 时判共享 bundle。 */
+    public fun isEmpty(owner: String? = null): Boolean =
+        bundles.none { it.owner == owner }
+
+    /** 浅拷贝当前全部 bundle（含各 owner 域）为独立注册表；runtime 构造与每次换表都靠它
+     *  隔离调用方实例，从而支持「原表传入 update」就地改后传回（拷贝只复制 bundle 引用）。 */
+    internal fun copy(): SkillBundleRegistry =
+        SkillBundleRegistry().also { copy -> copy.bundles.addAll(bundles) }
 }
