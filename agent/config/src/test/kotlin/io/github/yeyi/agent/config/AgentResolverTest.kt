@@ -822,11 +822,14 @@ class AgentResolverTest {
         )
         assertEquals(setOf("skillA", "skillB1"), scope.skillRegistry!!.all().map { it.name }.toSet())
 
-        // 单 bundle 热更新：只替换 cockpit 分组为 skillB2，散装分组不动
+        // 整表替换：新表含散装分组 + 新 cockpit 分组（skillB2），散装分组不动
         runtime.update(
-            skillBundle = SkillBundle("cockpit", io.github.yeyi.agent.skill.SkillRegistry().apply {
-                register(createSkill("skillB2"))
-            })
+            skillBundles = SkillBundleRegistry().apply {
+                register(SkillBundle("", loose))
+                register(SkillBundle("cockpit", io.github.yeyi.agent.skill.SkillRegistry().apply {
+                    register(createSkill("skillB2"))
+                }))
+            }
         )
 
         assertEquals(setOf("skillA", "skillB2"), scope.skillRegistry!!.all().map { it.name }.toSet())
@@ -849,9 +852,12 @@ class AgentResolverTest {
         // 靠前优先：初始命中 a 的 skillX
         assertSame(earlier.all().single(), scope.skillRegistry!!.all().single())
 
-        // 更新靠前 bundle 移除 skillX → 靠后 b 补位
+        // 更新靠前 bundle 移除 skillX → 靠后 b 补位（整表替换：a 换空表，b 保留）
         runtime.update(
-            skillBundle = SkillBundle("a", io.github.yeyi.agent.skill.SkillRegistry())
+            skillBundles = SkillBundleRegistry().apply {
+                register(SkillBundle("a", io.github.yeyi.agent.skill.SkillRegistry()))
+                register(SkillBundle("b", later))
+            }
         )
 
         assertSame(later.all().single(), scope.skillRegistry!!.all().single())
@@ -874,8 +880,12 @@ class AgentResolverTest {
         // 靠前优先：初始命中 a 的 skillX
         assertSame(earlier.all().single(), scope.skillRegistry!!.all().single())
 
-        // 删除靠前 bundle a（目录消失）→ 靠后 b 补位
-        runtime.update(removedSkillBundle = SkillBundle("a", io.github.yeyi.agent.skill.SkillRegistry()))
+        // 删除靠前 bundle a（目录消失）→ 靠后 b 补位（整表替换：不再含 a）
+        runtime.update(
+            skillBundles = SkillBundleRegistry().apply {
+                register(SkillBundle("b", later))
+            }
+        )
 
         assertSame(later.all().single(), scope.skillRegistry!!.all().single())
     }
@@ -887,11 +897,13 @@ class AgentResolverTest {
         val before = runtime.resolveForTest(createTestDefinition(skillbundles = null))
         assertNull(before.skillRegistry)
 
-        // 首个 bundle 到来：lazy enable 建表，只影响后续 resolve
+        // 首个 skill 表到来：lazy enable 建表，只影响后续 resolve
         runtime.update(
-            skillBundle = SkillBundle("", io.github.yeyi.agent.skill.SkillRegistry().apply {
-                register(createSkill("skill1"))
-            })
+            skillBundles = SkillBundleRegistry().apply {
+                register(SkillBundle("", io.github.yeyi.agent.skill.SkillRegistry().apply {
+                    register(createSkill("skill1"))
+                }))
+            }
         )
 
         // 已解析 scope 不补建
@@ -1714,9 +1726,11 @@ class AgentResolverTest {
         assertTrue(scope.skillRegistry!!.all().isEmpty())
 
         runtime.update(
-            skillBundle = SkillBundle("missing", io.github.yeyi.agent.skill.SkillRegistry().apply {
-                register(createSkill("k8sSkill"))
-            })
+            skillBundles = SkillBundleRegistry().apply {
+                register(SkillBundle("missing", io.github.yeyi.agent.skill.SkillRegistry().apply {
+                    register(createSkill("k8sSkill"))
+                }))
+            }
         )
 
         assertEquals(setOf("k8sSkill"), scope.skillRegistry!!.all().map { it.name }.toSet())

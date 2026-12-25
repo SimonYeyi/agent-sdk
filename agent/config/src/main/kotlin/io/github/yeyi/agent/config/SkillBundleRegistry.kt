@@ -34,9 +34,12 @@ public class SkillBundle(
  * 各 agent 独享、互不覆盖、不进 null 全量）。
  *
  * 内部按注册顺序单表保存：注册顺序即合并顺序（重名靠前优先），(owner, name) 组合唯一，
- * 同名覆盖原位替换、不改变顺序。私有域 owner 的唯一性由 [AgentRegistry] 的 name 去重
- * 保证（runtime 内唯一）；私有域由加载器扫描 path 填充，热更时加载器重扫产出带 owner
- * 的新 bundle，经 [AgentRuntime.update] 传入同步。
+ * 同名覆盖原位替换、不改变顺序。owner 取 [AgentDefinition.name]，(owner, name) 的唯一性
+ * 由建表方保证（本表只按该键定位做原位替换，不校验去重）；私有域由加载器扫描 path 填充，
+ * 热更时加载器重扫产出带 owner 的新 bundle，经 [AgentRuntime.update] 传入同步。
+ *
+ * 线程安全：读操作（[getOrNull]/[all]/[isEmpty]）与遍历并发读安全；写操作
+ * （[register]/[unregister]）不提供并发写原子性，同一实例须由调用方保证单归属线程写表。
  */
 public class SkillBundleRegistry {
     private val bundles = CopyOnWriteArrayList<SkillBundle>()
