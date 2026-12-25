@@ -157,21 +157,18 @@ public class AgentRuntime(
     /**
      * 已关联进本 runtime 的 scope，强引用持有：关联与解除显式管理——[AgentScope.spawn]
      * 组装时自动关联、产物 shutdown 时自动解除；自定义组装路径由调用方经 [add] / [remove]
-     * 自行处理。
+     * 自行处理。同时作为自身与 [resolvedAgentScopes] 的同步锁。
      */
-    private val scopes: MutableSet<AgentScope> = mutableSetOf()
+    private val agentScopes: MutableSet<AgentScope> = mutableSetOf()
 
     /**
      * resolve 出、尚未登记（未 spawn / 未 [add]）的 scope，弱引用跟踪：存活期间照常接收
      * [update] 的差异同步，但不阻止回收——resolve 与 spawn 之间因此没有盲区（含删除），
-     * 也不需要额外的基线快照。[add] 时移入 [scopes]，[remove] 时一并移出。
+     * 也不需要额外的基线快照。[add] 时移入 [agentScopes]，[remove] 时一并移出。
      *
      * 标准库没有弱引用 Set，用 [Collections.newSetFromMap] 包装弱 map 的 key 集合。
      */
-    private val resolved: MutableSet<AgentScope> = Collections.newSetFromMap(WeakHashMap())
-
-    /** 同步集合的锁：[scopes] 与 [resolved] 必须一致地读写。 */
-    private val scopeLock: Any = Any()
+    private val resolvedAgentScopes: MutableSet<AgentScope> = Collections.newSetFromMap(WeakHashMap())
 
     /**
      * 由 [resolve] 调用：把新解析出的 scope 挂进弱跟踪集合，等 [add] 提升为强持有。
@@ -180,7 +177,7 @@ public class AgentRuntime(
      * [AgentScope.definition]）对随后读它的同步线程可见——勿改成无锁集合。
      */
     internal fun track(scope: AgentScope) {
-        synchronized(scopeLock) { resolved.add(scope) }
+        synchronized(agentScopes) { resolvedAgentScopes.add(scope) }
     }
 
     /**
@@ -196,9 +193,9 @@ public class AgentRuntime(
      * 注册」的同源判读，登记到非来源 runtime 是未定义行为。
      */
     public fun add(scope: AgentScope) {
-        synchronized(scopeLock) {
-            resolved.remove(scope)
-            scopes.add(scope)
+        synchronized(agentScopes) {
+            resolvedAgentScopes.remove(scope)
+            agentScopes.add(scope)
         }
     }
 
@@ -208,10 +205,10 @@ public class AgentRuntime(
      * 移出——本 runtime 以强引用持有已登记的 scope，不移出会阻止其回收。幂等。
      */
     public fun remove(scope: AgentScope) {
-        synchronized(scopeLock) {
-            scopes.remove(scope)
+        synchronized(agentScopes) {
+            agentScopes.remove(scope)
             // 未登记就 remove 的 scope 也要切断：resolve 后它已在弱跟踪集合里
-            resolved.remove(scope)
+            resolvedAgentScopes.remove(scope)
         }
     }
 
@@ -287,7 +284,7 @@ public class AgentRuntime(
     ) {
         // 同步目标 = 强持有的已登记 scope + 弱持有但存活的未登记 scope：resolve 之后、
         // spawn 之前的换表同样落到该 scope，不存在需要事后补齐的窗口。
-        val snapshot = synchronized(scopeLock) { (scopes + resolved).toList() }
+        val agentScopes = synchronized(agentScopes) { (agentScopes + resolvedAgentScopes).toList() }
 
         // MCP 处理整体置于其它通道之前：校验、换表、sync、退役聚合一处，不在中间穿插——
         // 校验 fail-fast 时其它通道尚未替换，不留下「只改一半」的中间状态。真正重载
@@ -307,7 +304,7 @@ public class AgentRuntime(
             }
             mcpRegistry = newTable
             sync(
-                snapshot, oldTable, newTable,
+                agentScopes, oldTable, newTable,
                 { it.mcpRegistry },
                 { it.mcps?.map { m -> m.name } },
                 Mcp::name,
@@ -325,7 +322,7 @@ public class AgentRuntime(
             val oldTable = toolRegistry
             toolRegistry = newTable
             sync(
-                snapshot, oldTable, newTable,
+                agentScopes, oldTable, newTable,
                 { it.toolRegistry },
                 { it.tools },
                 Tool::name,
@@ -338,7 +335,7 @@ public class AgentRuntime(
             val oldTable = lazyToolRegistry
             lazyToolRegistry = newTable
             sync(
-                snapshot, oldTable, newTable,
+                agentScopes, oldTable, newTable,
                 { it.lazyToolRegistry },
                 { it.tools },
                 LazyTool::name,
@@ -351,7 +348,7 @@ public class AgentRuntime(
             val oldTable = toolsetRegistry
             toolsetRegistry = newTable
             sync(
-                snapshot, oldTable, newTable,
+                agentScopes, oldTable, newTable,
                 { it.toolsetRegistry },
                 { it.toolsets },
                 Toolset::name,
@@ -365,14 +362,14 @@ public class AgentRuntime(
             if (registry == null) {
                 log.warn("Runtime skill bundle registry is null; update of '${newBundle.name}' ignored")
             } else {
-                syncSkills(snapshot, registry, newBundle)
+                syncSkills(agentScopes, registry, newBundle)
             }
         }
         subagents?.let { newTable ->
             val oldTable = subagentRegistry
             subagentRegistry = newTable
             sync(
-                snapshot, oldTable, newTable,
+                agentScopes, oldTable, newTable,
                 { it.subagentRegistry },
                 { it.subagents },
                 Subagent::name,
@@ -391,7 +388,7 @@ public class AgentRuntime(
         // 缺省语义一致——否则 update 后默认槽停在旧实例，新旧 agent 会用上不同模型。
         llmProviders?.let { newTable ->
             llmProviderRegistry = newTable
-            snapshot.forEach { scope ->
+            agentScopes.forEach { scope ->
                 val newLlmProvider = when (val definition = scope.definition.provider) {
                     is AgentDefinition.LlmProvider.Ref -> newTable.getOrNull(definition.name)
                     null -> newTable.getDefault()
@@ -408,7 +405,7 @@ public class AgentRuntime(
             val oldTable = hookPipeline
             hookPipeline = newTable
             sync(
-                snapshot, oldTable, newTable,
+                agentScopes, oldTable, newTable,
                 { it.hookPipeline },
                 { null },
                 Hook::name,
@@ -438,7 +435,7 @@ public class AgentRuntime(
      * 无从删除。
      */
     private fun <C, R> sync(
-        snapshot: List<AgentScope>,
+        agentScopes: List<AgentScope>,
         oldTable: R?,
         newTable: R,
         scopeTable: (AgentScope) -> R?,
@@ -458,7 +455,7 @@ public class AgentRuntime(
         val added = newByName.values.filter { oldByName[nameOf(it)] !== it }
         val removed = oldByName.values.filter { newByName[nameOf(it)] !== it }
 
-        snapshot.forEach { scope ->
+        agentScopes.forEach { scope ->
             val target = scopeTable(scope) ?: return@forEach
             val names = definitionNames(scope.definition)
             // 先删后增：替换场景先腾出名字再注册新实例。
@@ -495,14 +492,14 @@ public class AgentRuntime(
      * 不中断其它条目。
      */
     private fun syncSkills(
-        snapshot: List<AgentScope>,
+        agentScopes: List<AgentScope>,
         registry: SkillBundleRegistry,
         newBundle: SkillBundle,
     ) {
         // 先按替换前的表重算各 scope 旧投影，再原地替换该 bundle，最后按新投影做增删同步。
-        val oldProjections = snapshot.map { projectSkills(it.definition, registry) }
+        val oldProjections = agentScopes.map { projectSkills(it.definition, registry) }
         registry.register(newBundle)
-        snapshot.forEachIndexed { index, scope ->
+        agentScopes.forEachIndexed { index, scope ->
             val target = scope.skillRegistry ?: return@forEachIndexed
             val old = oldProjections[index]
             val new = projectSkills(scope.definition, registry)
