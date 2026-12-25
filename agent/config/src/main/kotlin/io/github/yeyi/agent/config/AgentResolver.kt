@@ -6,8 +6,8 @@ import io.github.yeyi.agent.mcp.ClientInfo
 import io.github.yeyi.agent.mcp.McpRegistry
 import io.github.yeyi.agent.mcp.copy
 import io.github.yeyi.agent.memory.Memory
+import io.github.yeyi.agent.skill.Skill
 import io.github.yeyi.agent.skill.SkillRegistry
-import io.github.yeyi.agent.skill.copy
 import io.github.yeyi.agent.subagent.SubagentRegistry
 import io.github.yeyi.agent.subagent.copy
 import io.github.yeyi.agent.tool.ToolRegistry
@@ -112,18 +112,13 @@ internal object AgentResolver {
     }
 
     private fun resolveSkills(runtime: AgentRuntime, definition: AgentDefinition): SkillRegistry? {
-        val runtimeRegistry = runtime.skillRegistry ?: return null
-        // 全量：拷贝一份给本 agent —— scope 是单 agent 私有的。
-        if (definition.skills == null) return runtimeRegistry.copy()
-
-        // 空名单：不装该类通道（spawn 不安装对应插件）
-        if (definition.skills.isEmpty()) return null
+        val bundleRegistry = runtime.skillBundleRegistry ?: return null
+        // 空名单：不装 skill 通道（spawn 不安装对应插件）
+        val bundles = definition.skillBundles
+        if (bundles != null && bundles.isEmpty()) return null
 
         val resolved = SkillRegistry()
-        definition.skills.forEach { name ->
-            runtimeRegistry.getOrNull(name)?.let { resolved.register(it) }
-                ?: log.warn("Runtime Skill not found: $name")
-        }
+        projectSkills(definition, bundleRegistry).values.forEach { resolved.register(it) }
         return resolved
     }
 
@@ -205,4 +200,39 @@ internal object AgentResolver {
         }
         return resolved
     }
+}
+
+/**
+ * 按定义名单把 [SkillBundleRegistry] 投影成单个 agent 的扁平 skill 表。
+ *
+ * [AgentDefinition.skillBundles] 为 null 时全量跟随（按注册顺序合并所有分组）；非空名单
+ * 按名挑选分组：[AgentDefinition.SkillBundle.Ref] 与 [AgentDefinition.SkillBundle.Defined]
+ * 在此同构——都只按 [AgentDefinition.SkillBundle.name] 从 registry 关联同名分组，未命中只
+ * 告警（名单先声明、分组后注册是合法场景，表保留待 [AgentRuntime.update] 补入）。Defined
+ * 的 [AgentDefinition.SkillBundle.Defined.path] 不在 resolve 阶段解析：由 resolve 之前的外层
+ * 加载器把 path 扫描出的分组预加载进 registry，保持本函数纯函数、无 I/O。
+ * 合并时重名靠前优先：注册顺序靠前分组内的同名 skill 先命中，后面的不覆盖。
+ */
+internal fun projectSkills(
+    definition: AgentDefinition,
+    registry: SkillBundleRegistry
+): Map<String, Skill> {
+    val bundles = definition.skillBundles
+    val enabled = bundles?.mapNotNull { entry ->
+        val bundle = registry.getOrNull(entry.name)
+        if (bundle == null) log.warn("Runtime SkillBundle not found: ${entry.name}")
+        bundle
+    } ?: registry.all()
+
+    val result = LinkedHashMap<String, Skill>()
+    enabled.forEach { bundle ->
+        bundle.skills.all().forEach { skill ->
+            if (skill.name in result) {
+                log.warn("Skill '${skill.name}' in bundle '${bundle.name}' is shadowed by an earlier bundle")
+            } else {
+                result[skill.name] = skill
+            }
+        }
+    }
+    return result
 }

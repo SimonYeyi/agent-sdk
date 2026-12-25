@@ -51,7 +51,7 @@ class AgentDefinitionTest {
             maxMemoryRounds = 30,
             tools = listOf("getWeather", "controlTV"),
             toolsets = listOf("iotToolset"),
-            skills = listOf("weatherSkill"),
+            skillBundles = listOf(AgentDefinition.SkillBundle.Ref("weatherSkill")),
             subagents = listOf("helpSubagent"),
             mcps = listOf(
                 AgentDefinition.Mcp.Defined(
@@ -76,7 +76,7 @@ class AgentDefinitionTest {
         assertEquals(30, decoded.maxIterations)
         assertEquals(listOf("getWeather", "controlTV"), decoded.tools)
         assertEquals(listOf("iotToolset"), decoded.toolsets)
-        assertEquals(listOf("weatherSkill"), decoded.skills)
+        assertEquals(listOf(AgentDefinition.SkillBundle.Ref("weatherSkill")), decoded.skillBundles)
         assertEquals(listOf("helpSubagent"), decoded.subagents)
         assertEquals(1, decoded.mcps?.size)
         assertEquals("filesystem", decoded.mcps!![0].name)
@@ -137,7 +137,7 @@ class AgentDefinitionTest {
             maxMemoryRounds = 40,
             tools = listOf("tool1", "tool2"),
             toolsets = listOf("toolset1"),
-            skills = listOf("skill1"),
+            skillBundles = listOf(AgentDefinition.SkillBundle.Ref("skill1")),
             subagents = listOf("subagent1"),
             mcps = listOf(
                 AgentDefinition.Mcp.Defined(
@@ -177,7 +177,7 @@ class AgentDefinitionTest {
         assertTrue(jsonStr.contains("\"tool2\""))
         assertTrue(jsonStr.contains("\"toolsets\": ["))
         assertTrue(jsonStr.contains("\"toolset1\""))
-        assertTrue(jsonStr.contains("\"skills\": ["))
+        assertTrue(jsonStr.contains("\"skillBundles\": ["))
         assertTrue(jsonStr.contains("\"skill1\""))
         assertTrue(jsonStr.contains("\"subagents\": ["))
         assertTrue(jsonStr.contains("\"subagent1\""))
@@ -211,20 +211,20 @@ class AgentDefinitionTest {
             ),
             tools = null,
             toolsets = null,
-            skills = null,
+            skillBundles = null,
             subagents = null
         )
 
         assertEquals(null, definition.tools)
         assertEquals(null, definition.toolsets)
-        assertEquals(null, definition.skills)
+        assertEquals(null, definition.skillBundles)
         assertEquals(null, definition.subagents)
 
         val jsonStr = json.encodeToString(definition)
         val decoded = json.decodeFromString<AgentDefinition>(jsonStr)
         assertEquals(null, decoded.tools)
         assertEquals(null, decoded.toolsets)
-        assertEquals(null, decoded.skills)
+        assertEquals(null, decoded.skillBundles)
         assertEquals(null, decoded.subagents)
     }
 
@@ -241,13 +241,13 @@ class AgentDefinitionTest {
             ),
             tools = emptyList(),
             toolsets = emptyList(),
-            skills = emptyList(),
+            skillBundles = emptyList(),
             subagents = emptyList()
         )
 
         assertEquals(emptyList<String>(), definition.tools)
         assertEquals(emptyList<String>(), definition.toolsets)
-        assertEquals(emptyList<String>(), definition.skills)
+        assertEquals(emptyList<AgentDefinition.SkillBundle>(), definition.skillBundles)
         assertEquals(emptyList<String>(), definition.subagents)
     }
 
@@ -305,6 +305,51 @@ class AgentDefinitionTest {
         // 引用形态在 JSON 里就是字符串，不带 type 判别
         assertEquals("\"weather\"", jsonStr)
         assertEquals(AgentDefinition.Mcp.Ref("weather"), decoded)
+    }
+
+    @Test
+    fun `SkillBundle Ref serialization as plain string`() {
+        val bundle: AgentDefinition.SkillBundle = AgentDefinition.SkillBundle.Ref("cockpit")
+
+        val jsonStr = json.encodeToString(bundle)
+        val decoded = json.decodeFromString<AgentDefinition.SkillBundle>(jsonStr)
+
+        // 引用形态在 JSON 里就是字符串
+        assertEquals("\"cockpit\"", jsonStr)
+        assertEquals(AgentDefinition.SkillBundle.Ref("cockpit"), decoded)
+    }
+
+    @Test
+    fun `SkillBundle Defined serialization as object`() {
+        val bundle: AgentDefinition.SkillBundle = AgentDefinition.SkillBundle.Defined(
+            name = "cockpit",
+            path = "/skills/cockpit",
+            skills = listOf("driving_mode", "rest_mode")
+        )
+
+        val jsonStr = json.encodeToString(bundle)
+        val decoded = json.decodeFromString<AgentDefinition.SkillBundle>(jsonStr)
+
+        assertEquals(bundle, decoded)
+        assertTrue(jsonStr.contains("\"name\": \"cockpit\""))
+        assertTrue(jsonStr.contains("\"path\": \"/skills/cockpit\""))
+        assertTrue(jsonStr.contains("\"skills\": ["))
+        assertTrue(jsonStr.contains("\"driving_mode\""))
+    }
+
+    @Test
+    fun `SkillBundle Defined without skills whitelist omits it`() {
+        val bundle = AgentDefinition.SkillBundle.Defined(
+            name = "cockpit",
+            path = "/skills/cockpit"
+        )
+
+        assertNull(bundle.skills)
+
+        val jsonStr = json.encodeToString<AgentDefinition.SkillBundle>(bundle)
+        assertFalse(jsonStr.contains("\"skills\""), "缺省 skills 白名单不写入 JSON")
+
+        assertNull(json.decodeFromString<AgentDefinition.SkillBundle.Defined>(jsonStr).skills)
     }
 
     @Test

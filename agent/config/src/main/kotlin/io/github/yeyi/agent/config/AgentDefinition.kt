@@ -48,13 +48,23 @@ public data class AgentDefinition(
     val maxIterations: Int = 20,
     val maxMemoryRounds: Int = 20,
     /**
-     * 能力名单，与 [toolsets] / [skills] / [subagents] 同构：null 表示全量跟随 runtime 表
+     * 能力名单，与 [toolsets] / [skillBundles] / [subagents] 同构：null 表示全量跟随 runtime 表
      * （runtime 不提供则该 agent 也不提供）；空列表表示本 agent 不装该类通道；非空列表
      * 只跟随名单内的名字（未命中只告警，表保留待 update 补入）。
      */
     val tools: List<String>? = null,
     val toolsets: List<String>? = null,
-    val skills: List<String>? = null,
+    /**
+     * 技能分组清单，两种条目可混排（见 [SkillBundle]）：
+     * - [SkillBundle.Ref]：引用形态，只含名字，从 [AgentRuntime.skillBundleRegistry] 关联同名分组；
+     * - [SkillBundle.Defined]：完整形态（名字 + 加载路径 + 可选 skills 白名单），与
+     *   skill-bundles.json 条目同构，本 agent 独享。
+     *
+     * null 表示全量跟随全局注册表（按注册顺序合并所有分组，重名靠前优先）；空名单不装
+     * skill 通道。与 'mcps' 一致：全量模式在 runtime 未提供全局表时得不到 skill 通道；
+     * 引用名可由 [AgentRuntime.update] 补入。
+     */
+    val skillBundles: List<SkillBundle>? = null,
     val subagents: List<String>? = null,
     /**
      * MCP 清单，两种条目可混排（见 [Mcp]）：
@@ -64,7 +74,8 @@ public data class AgentDefinition(
      *
      * null 表示全量跟随全局注册表；空名单不装 MCP 通道。与其他能力名单一致：
      * 全量模式在 runtime 未提供全局表时得不到 MCP 通道；非空名单恒建私有表
-     * （承载完整形态条目），引用名可由 [AgentRuntime.update] 补入。
+     * （承载完整形态条目），引用名可由 [AgentRuntime.update] 补入。与
+     *   mcp-servers.json 条目同构，本 agent 独享。
      */
     val mcps: List<Mcp>? = null,
 ) {
@@ -202,8 +213,8 @@ public data class AgentDefinition(
      * MCP 条目 —— 3 态：引用（仅名字）或完整（名字 + 传输）。
      *
      * JSON 里引用形态是字符串 `"weather"`；完整形态是对象
-     * `{"name": ..., "transport": {...}}`。引用条目从 [AgentRuntime.mcpRegistry]
-     * 关联同名全局配置。
+     * `{"name": ..., "transport": {...}}`，与 mcp-servers.json 条目同构。
+     * 引用条目从 [AgentRuntime.mcpRegistry] 关联同名全局配置。
      *
      * @see Ref 引用形态
      * @see Defined 完整形态
@@ -217,7 +228,10 @@ public data class AgentDefinition(
         @Serializable
         public data class Ref(override val name: String) : Mcp
 
-        /** 完整形态：名字 + 传输配置，本 agent 独享连接。JSON 里是对象。 */
+        /**
+         * 完整形态：名字 + 传输配置，本 agent 独享连接。
+         * JSON 里是对象，结构与 mcp-servers.json 条目一致。
+         **/
         @Serializable
         public data class Defined(
             override val name: String,
@@ -262,6 +276,65 @@ public data class AgentDefinition(
 
             override fun deserialize(decoder: Decoder): Mcp {
                 require(decoder is JsonDecoder) { "Mcp only supports JSON deserialization" }
+                val element = decoder.decodeJsonElement()
+                return if (element is JsonPrimitive && element.isString) {
+                    Ref(element.content)
+                } else {
+                    decoder.json.decodeFromJsonElement(Defined.serializer(), element)
+                }
+            }
+        }
+    }
+
+    /**
+     * 技能分组条目 —— 双态：引用（仅名字）或完整（名字 + 加载路径 + 可选 skills 白名单）。
+     *
+     * JSON 里引用形态是字符串 `"cockpit"`；完整形态是对象
+     * `{"name": ..., "path": ..., "skills": [...]}`，与 skill-bundles.json 条目同构。
+     * 引用条目从 [AgentRuntime.skillBundleRegistry] 关联同名分组；完整形态内联声明本 agent
+     * 独享（由路径加载器从 [Defined.path] 加载，缺省白名单时取目录下全部 skill）。
+     *
+     * @see Ref 引用形态
+     * @see Defined 完整形态
+     */
+    @Serializable(with = SkillBundle.Serializer::class)
+    public sealed interface SkillBundle {
+        /** 条目名字；引用形态即全局注册表里的分组名。 */
+        public val name: String
+
+        /** 引用形态：仅名字，关联全局同名分组。JSON 里是字符串。 */
+        @Serializable
+        public data class Ref(override val name: String) : SkillBundle
+
+        /**
+         * 完整形态：名字 + 加载路径 + 可选 skills 白名单（缺省 = 目录下全部 skill）。
+         * JSON 里是对象，结构与 skill-bundles.json 条目一致。
+         */
+        @Serializable
+        public data class Defined(
+            override val name: String,
+            val path: String,
+            val skills: List<String>? = null,
+        ) : SkillBundle
+
+        /**
+         * 把「引用字符串 / 完整对象」映射为双态条目的序列化器。
+         * [Ref] 序列化为 JSON 字符串，[Defined] 序列化为 JSON 对象。
+         */
+        public object Serializer : KSerializer<SkillBundle> {
+            override val descriptor: SerialDescriptor = buildClassSerialDescriptor("SkillBundle")
+
+            override fun serialize(encoder: Encoder, value: SkillBundle) {
+                require(encoder is JsonEncoder) { "SkillBundle only supports JSON serialization" }
+                val element = when (value) {
+                    is Ref -> JsonPrimitive(value.name)
+                    is Defined -> encoder.json.encodeToJsonElement(Defined.serializer(), value)
+                }
+                encoder.encodeJsonElement(element)
+            }
+
+            override fun deserialize(decoder: Decoder): SkillBundle {
+                require(decoder is JsonDecoder) { "SkillBundle only supports JSON deserialization" }
                 val element = decoder.decodeJsonElement()
                 return if (element is JsonPrimitive && element.isString) {
                     Ref(element.content)

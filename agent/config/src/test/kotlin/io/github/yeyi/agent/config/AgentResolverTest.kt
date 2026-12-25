@@ -89,7 +89,7 @@ class AgentResolverTest {
     private fun createTestDefinition(
         tools: List<String>? = null,
         toolsets: List<String>? = null,
-        skills: List<String>? = null,
+        skillbundles: List<AgentDefinition.SkillBundle>? = null,
         subagents: List<String>? = null,
         mcps: List<AgentDefinition.Mcp>? = null
     ) = AgentDefinition(
@@ -103,7 +103,7 @@ class AgentResolverTest {
         ),
         tools = tools,
         toolsets = toolsets,
-        skills = skills,
+        skillBundles = skillbundles,
         subagents = subagents,
         mcps = mcps
     )
@@ -695,13 +695,15 @@ class AgentResolverTest {
     }
 
     @Test
-    fun `resolve with null skills returns all`() = runTest {
+    fun `resolve with null skillbundles follows all bundles`() = runTest {
         val skillRegistry = io.github.yeyi.agent.skill.SkillRegistry().apply {
             register(createSkill("skill1"))
             register(createSkill("skill2"))
         }
-        val runtime = AgentRuntime(skillRegistry = skillRegistry)
-        val definition = createTestDefinition(skills = null)
+        val runtime = AgentRuntime(skillBundleRegistry = SkillBundleRegistry().apply {
+            register(SkillBundle("", skillRegistry))
+        })
+        val definition = createTestDefinition(skillbundles = null)
 
         val info = runtime.resolveForTest(definition)
 
@@ -709,12 +711,14 @@ class AgentResolverTest {
     }
 
     @Test
-    fun `resolve with emptyList skills returns null`() = runTest {
+    fun `resolve with empty skillbundles returns null`() = runTest {
         val skillRegistry = io.github.yeyi.agent.skill.SkillRegistry().apply {
             register(createSkill("skill1"))
         }
-        val runtime = AgentRuntime(skillRegistry = skillRegistry)
-        val definition = createTestDefinition(skills = emptyList())
+        val runtime = AgentRuntime(skillBundleRegistry = SkillBundleRegistry().apply {
+            register(SkillBundle("", skillRegistry))
+        })
+        val definition = createTestDefinition(skillbundles = emptyList())
 
         val info = runtime.resolveForTest(definition)
 
@@ -722,17 +726,134 @@ class AgentResolverTest {
     }
 
     @Test
-    fun `resolve with null skills copies runtime registry for the agent scope`() = runTest {
+    fun `resolve with null skillbundles isolates the agent scope registry`() = runTest {
         val skillRegistry = io.github.yeyi.agent.skill.SkillRegistry().apply {
             register(createSkill("skill1"))
         }
-        val runtime = AgentRuntime(skillRegistry = skillRegistry)
+        val runtime = AgentRuntime(skillBundleRegistry = SkillBundleRegistry().apply {
+            register(SkillBundle("", skillRegistry))
+        })
 
-        val info = runtime.resolveForTest(createTestDefinition(skills = null))
+        val info = runtime.resolveForTest(createTestDefinition(skillbundles = null))
 
         assertNotSame(skillRegistry, info.skillRegistry)
         skillRegistry.register(createSkill("skill2"))
         assertEquals(setOf("skill1"), info.skillRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `resolve with null skillbundles merges bundles in registration order`() = runTest {
+        val loose = io.github.yeyi.agent.skill.SkillRegistry().apply {
+            register(createSkill("skillA"))
+        }
+        val dedicated = io.github.yeyi.agent.skill.SkillRegistry().apply {
+            register(createSkill("skillB"))
+        }
+        val runtime = AgentRuntime(skillBundleRegistry = SkillBundleRegistry().apply {
+            register(SkillBundle("", loose))
+            register(SkillBundle("cockpit", dedicated))
+        })
+
+        val scope = runtime.resolveForTest(createTestDefinition(skillbundles = null))
+
+        assertEquals(setOf("skillA", "skillB"), scope.skillRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `resolve with null skillbundles lets earlier bundle win on name collision`() = runTest {
+        val loose = io.github.yeyi.agent.skill.SkillRegistry().apply {
+            register(createSkill("skillX"))
+        }
+        val dedicated = io.github.yeyi.agent.skill.SkillRegistry().apply {
+            register(createSkill("skillX"))
+        }
+        val runtime = AgentRuntime(skillBundleRegistry = SkillBundleRegistry().apply {
+            register(SkillBundle("", loose))
+            register(SkillBundle("cockpit", dedicated))
+        })
+
+        val scope = runtime.resolveForTest(createTestDefinition(skillbundles = null))
+
+        val skill = scope.skillRegistry!!.all().single()
+        assertEquals("skillX", skill.name)
+        assertSame(loose.all().single(), skill)
+    }
+
+    @Test
+    fun `resolve with ref skillbundles picks only named bundles`() = runTest {
+        val loose = io.github.yeyi.agent.skill.SkillRegistry().apply {
+            register(createSkill("skillA"))
+        }
+        val dedicated = io.github.yeyi.agent.skill.SkillRegistry().apply {
+            register(createSkill("skillB"))
+        }
+        val runtime = AgentRuntime(skillBundleRegistry = SkillBundleRegistry().apply {
+            register(SkillBundle("", loose))
+            register(SkillBundle("cockpit", dedicated))
+        })
+
+        val scope = runtime.resolveForTest(
+            createTestDefinition(skillbundles = listOf(AgentDefinition.SkillBundle.Ref("cockpit")))
+        )
+
+        assertEquals(setOf("skillB"), scope.skillRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `update with a single skill bundle replaces that bundle and re-projects scope skills`() = runTest {
+        val loose = io.github.yeyi.agent.skill.SkillRegistry().apply {
+            register(createSkill("skillA"))
+        }
+        val dedicated = io.github.yeyi.agent.skill.SkillRegistry().apply {
+            register(createSkill("skillB1"))
+        }
+        val runtime = AgentRuntime(skillBundleRegistry = SkillBundleRegistry().apply {
+            register(SkillBundle("", loose))
+            register(SkillBundle("cockpit", dedicated))
+        })
+        val scope = runtime.resolveForTest(
+            createTestDefinition(
+                skillbundles = listOf(
+                    AgentDefinition.SkillBundle.Ref(""),
+                    AgentDefinition.SkillBundle.Ref("cockpit")
+                )
+            )
+        )
+        assertEquals(setOf("skillA", "skillB1"), scope.skillRegistry!!.all().map { it.name }.toSet())
+
+        // 单 bundle 热更新：只替换 cockpit 分组为 skillB2，散装分组不动
+        runtime.update(
+            skillBundle = SkillBundle("cockpit", io.github.yeyi.agent.skill.SkillRegistry().apply {
+                register(createSkill("skillB2"))
+            })
+        )
+
+        assertEquals(setOf("skillA", "skillB2"), scope.skillRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `update removing a skill from earlier bundle lets later bundle fill in`() = runTest {
+        val earlier = io.github.yeyi.agent.skill.SkillRegistry().apply {
+            register(createSkill("skillX"))
+        }
+        val later = io.github.yeyi.agent.skill.SkillRegistry().apply {
+            register(createSkill("skillX"))
+        }
+        val runtime = AgentRuntime(skillBundleRegistry = SkillBundleRegistry().apply {
+            register(SkillBundle("a", earlier))
+            register(SkillBundle("b", later))
+        })
+        val scope = runtime.resolveForTest(createTestDefinition(skillbundles = null))
+
+        // 靠前优先：初始命中 a 的 skillX
+        assertSame(earlier.all().single(), scope.skillRegistry!!.all().single())
+
+        // 更新靠前 bundle 移除 skillX → 靠后 b 补位
+        runtime.update(
+            skillBundle = SkillBundle("a", io.github.yeyi.agent.skill.SkillRegistry())
+        )
+
+        assertSame(later.all().single(), scope.skillRegistry!!.all().single())
     }
 
     @Test
@@ -1506,14 +1627,20 @@ class AgentResolverTest {
     }
 
     @Test
-    fun `resolve keeps an empty skill registry when a listed name is missing`() = runTest {
-        val skillRegistry = io.github.yeyi.agent.skill.SkillRegistry()
-        val runtime = AgentRuntime(skillRegistry = skillRegistry)
-        val scope = runtime.resolveForTest(createTestDefinition(skills = listOf("k8sSkill")))
+    fun `resolve keeps an empty skill registry when a listed bundle is missing`() = runTest {
+        val runtime = AgentRuntime(skillBundleRegistry = SkillBundleRegistry())
+        val scope = runtime.resolveForTest(
+            createTestDefinition(skillbundles = listOf(AgentDefinition.SkillBundle.Ref("missing")))
+        )
 
+        // 零命中：表存在但为空（不是 null）—— null 只表示未配置或显式禁用
         assertTrue(scope.skillRegistry!!.all().isEmpty())
 
-        runtime.update(skills = skillRegistry.copy().apply { register(createSkill("k8sSkill")) })
+        runtime.update(
+            skillBundle = SkillBundle("missing", io.github.yeyi.agent.skill.SkillRegistry().apply {
+                register(createSkill("k8sSkill"))
+            })
+        )
 
         assertEquals(setOf("k8sSkill"), scope.skillRegistry!!.all().map { it.name }.toSet())
     }

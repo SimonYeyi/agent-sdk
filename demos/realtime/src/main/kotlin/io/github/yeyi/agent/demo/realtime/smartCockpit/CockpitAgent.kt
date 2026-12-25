@@ -3,6 +3,8 @@ package io.github.yeyi.agent.demo.realtime.smartCockpit
 import io.github.yeyi.agent.config.AgentDefinition
 import io.github.yeyi.agent.config.AgentRegistry
 import io.github.yeyi.agent.config.AgentRuntime
+import io.github.yeyi.agent.config.SkillBundle
+import io.github.yeyi.agent.config.SkillBundleRegistry
 import io.github.yeyi.agent.demo.realtime.BuildConfig
 import io.github.yeyi.agent.memory.Memory
 import io.github.yeyi.agent.skill.SkillRegistry
@@ -45,7 +47,7 @@ object CockpitAgent {
         maxMemoryRounds = 40,
         tools = listOf("control_music", "get_time", "get_date", "get_car_status", "get_energy"),
         toolsets = listOf("comfort_control", "cabin_environment", "driving_assist"),
-        skills = listOf("driving_mode", "rest_mode", "movie_mode", "go_home"),
+        skillBundles = listOf(AgentDefinition.SkillBundle.Ref("")),
         subagents = listOf("media_expert", "navigation_expert"),
     )
 
@@ -65,11 +67,13 @@ object CockpitAgent {
             register(cabinEnvironmentToolset)
             register(drivingAssistToolset)
         },
-        skillRegistry = SkillRegistry().apply {
-            register(DrivingModeSkill())
-            register(RestModeSkill())
-            register(MovieModeSkill())
-            register(GoHomeSkill())
+        skillBundleRegistry = SkillBundleRegistry().apply {
+            register(SkillBundle("", SkillRegistry().apply {
+                register(DrivingModeSkill())
+                register(RestModeSkill())
+                register(MovieModeSkill())
+                register(GoHomeSkill())
+            }))
         },
         subagentRegistry = SubagentRegistry().apply {
             register(CockpitSubagents.MediaExpertSubagent())

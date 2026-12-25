@@ -7,8 +7,6 @@ import io.github.yeyi.agent.mcp.McpRegistry
 import io.github.yeyi.agent.memory.Memory
 import io.github.yeyi.agent.memory.shared.SharedMemoryConfig
 import io.github.yeyi.agent.modality.ModalityAdapter
-import io.github.yeyi.agent.skill.Skill
-import io.github.yeyi.agent.skill.SkillRegistry
 import io.github.yeyi.agent.subagent.Subagent
 import io.github.yeyi.agent.subagent.SubagentRegistry
 import io.github.yeyi.agent.tool.Tool
@@ -73,7 +71,7 @@ import java.util.WeakHashMap
  * @param lazyToolRegistry 延迟加载工具注册表；null 表示不提供 lazy 能力（该通道不安装，
  *   此后的 [update] 也不会为已解析的 scope 补建）
  * @param toolsetRegistry 工具集注册表；null 语义同 lazyToolRegistry（不提供该能力）
- * @param skillRegistry 技能注册表；null 语义同 lazyToolRegistry
+ * @param skillBundleRegistry 技能分组注册表；null 语义同 lazyToolRegistry
  * @param subagentRegistry 子代理注册表；null 语义同 lazyToolRegistry
  * @param mcpRegistry 全局 MCP 注册表；[AgentDefinition.mcps] 为 null 时全量跟随，
  *   名单引用条目从中按 name 选取。null 时全量模式得不到 MCP 通道；非空名单仍会建
@@ -91,7 +89,7 @@ public class AgentRuntime(
     toolRegistry: ToolRegistry = ToolRegistry(),
     lazyToolRegistry: LazyToolRegistry? = null,
     toolsetRegistry: ToolsetRegistry? = null,
-    skillRegistry: SkillRegistry? = null,
+    skillBundleRegistry: SkillBundleRegistry? = null,
     subagentRegistry: SubagentRegistry? = null,
     mcpRegistry: McpRegistry? = null,
     llmProviderRegistry: LlmProviderRegistry? = null,
@@ -114,8 +112,8 @@ public class AgentRuntime(
     public var toolsetRegistry: ToolsetRegistry? = toolsetRegistry
         private set
 
-    /** 技能注册表；只能经 [update] 换表。null 表示不提供该能力（[update] 不会为已解析 scope 补建）。 */
-    public var skillRegistry: SkillRegistry? = skillRegistry
+    /** 技能分组注册表；只能经 [update] 换表。null 表示不提供该能力（[update] 不会为已解析 scope 补建）。 */
+    public var skillBundleRegistry: SkillBundleRegistry? = skillBundleRegistry
         private set
 
     /** 子代理注册表；只能经 [update] 换表。null 表示不提供该能力（[update] 不会为已解析 scope 补建）。 */
@@ -271,12 +269,17 @@ public class AgentRuntime(
      * diff（新增补入、删除摘名、同名替换）。hook 没有名单概念，全量跟随；
      * [HookPipeline.register] 以 name 为唯一键，scope 私有同名实例与新表条目不同实例时
      * 按撞名跳过、保留私有。
+     *
+     * **skill 契约**：[skillBundle] 是单 bundle 粒度而非整表——bundle 对应一个目录，目录
+     * 重载产出新的 [SkillBundle]，update 只同名替换/新增这一个 bundle，其余分组不动。scope
+     * 侧 skill 表是「按名单从多分组投影合并」的扁平表且重名靠前优先，故同步仍逐 scope 重算
+     * 全量投影做增删（而非单 bundle 局部 diff）。runtime 未提供 skill 表（null）时忽略本次。
      */
     public fun update(
         tools: ToolRegistry? = null,
         lazyTools: LazyToolRegistry? = null,
         toolsets: ToolsetRegistry? = null,
-        skills: SkillRegistry? = null,
+        skillBundle: SkillBundle? = null,
         subagents: SubagentRegistry? = null,
         mcps: McpRegistry? = null,
         llmProviders: LlmProviderRegistry? = null,
@@ -357,18 +360,13 @@ public class AgentRuntime(
                 { r, n -> r.unregister(n) },
             )
         }
-        skills?.let { newTable ->
-            val oldTable = skillRegistry
-            skillRegistry = newTable
-            sync(
-                snapshot, oldTable, newTable,
-                { it.skillRegistry },
-                { it.skills },
-                Skill::name,
-                SkillRegistry::all,
-                { r, c -> r.register(c) },
-                { r, n -> r.unregister(n) },
-            )
+        skillBundle?.let { newBundle ->
+            val registry = skillBundleRegistry
+            if (registry == null) {
+                log.warn("Runtime skill bundle registry is null; update of '${newBundle.name}' ignored")
+            } else {
+                syncSkills(snapshot, registry, newBundle)
+            }
         }
         subagents?.let { newTable ->
             val oldTable = subagentRegistry
@@ -478,6 +476,44 @@ public class AgentRuntime(
                     } catch (e: Exception) {
                         log.warn("Skip syncing '$name': ${e::class.simpleName}: ${e.message}")
                     }
+                }
+            }
+        }
+    }
+
+    /**
+     * skill 通道的单 bundle 差异同步。bundle 对应一个目录，目录重载产出新的 [SkillBundle]，
+     * 以 bundle 为更新单位：同名替换、新名新增，其余分组不动。scope 的 skill 表是「按定义
+     * 名单从多个分组投影合并」的扁平表，且重名靠前优先——单 bundle 局部 diff 无法表达「删除
+     * 靠前分组的同名 skill 后由靠后分组补位」，故仍逐 scope 重算全量投影后做增删同步。投影
+     * 判定与 [projectSkills] 同源，保证 resolve 与 update 判读一致（名单 scope 只进名单内
+     * 分组、全量 scope 合并全部，重名靠前优先）。
+     *
+     * 只影响持有 skill 表的 scope（[AgentScope.skillRegistry] 非 null）；scope 自有条目
+     * （非分组投影而来）只要不与投影同名就不受影响。与通用 [sync] 一致：同步是 [update] 的
+     * 附带动作，按条目 best-effort，注册失败（如 scope 自有同名不同实例）只跳过并告警，
+     * 不中断其它条目。
+     */
+    private fun syncSkills(
+        snapshot: List<AgentScope>,
+        registry: SkillBundleRegistry,
+        newBundle: SkillBundle,
+    ) {
+        // 先按替换前的表重算各 scope 旧投影，再原地替换该 bundle，最后按新投影做增删同步。
+        val oldProjections = snapshot.map { projectSkills(it.definition, registry) }
+        registry.register(newBundle)
+        snapshot.forEachIndexed { index, scope ->
+            val target = scope.skillRegistry ?: return@forEachIndexed
+            val old = oldProjections[index]
+            val new = projectSkills(scope.definition, registry)
+
+            // 先删后增：替换场景先腾出名字再注册新实例。
+            old.filter { (name, skill) -> new[name] !== skill }.keys.forEach { target.unregister(it) }
+            new.filter { (name, skill) -> old[name] !== skill }.forEach { (name, skill) ->
+                try {
+                    target.register(skill)
+                } catch (e: Exception) {
+                    log.warn("Skip syncing skill '$name': ${e::class.simpleName}: ${e.message}")
                 }
             }
         }
