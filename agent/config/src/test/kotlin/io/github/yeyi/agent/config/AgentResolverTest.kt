@@ -933,6 +933,25 @@ class AgentResolverTest {
     }
 
     @Test
+    fun `copy isolates bundle skill members from the source registry`() = runTest {
+        val original = SkillBundleRegistry().apply {
+            register(
+                SkillBundle(
+                    "a",
+                    io.github.yeyi.agent.skill.SkillRegistry().apply { register(createSkill("skillX")) }
+                )
+            )
+        }
+        val copy = original.copy()
+
+        // 往 copy 后的 bundle.skills 原地增删 skill 成员，不应污染原表
+        copy.getOrNull(name = "a")!!.skills.register(createSkill("skillY"))
+
+        assertEquals(setOf("skillX"), original.getOrNull(name = "a")!!.skills.all().map { it.name }.toSet())
+        assertEquals(setOf("skillX", "skillY"), copy.getOrNull(name = "a")!!.skills.all().map { it.name }.toSet())
+    }
+
+    @Test
     fun `update deleting a projected skill keeps a same-named scope-owned skill`() = runTest {
         val bundle = io.github.yeyi.agent.skill.SkillRegistry().apply {
             register(createSkill("skillX"))
