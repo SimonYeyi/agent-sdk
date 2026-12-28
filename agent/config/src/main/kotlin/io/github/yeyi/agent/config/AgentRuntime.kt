@@ -2,19 +2,25 @@ package io.github.yeyi.agent.config
 
 import io.github.yeyi.agent.hook.Hook
 import io.github.yeyi.agent.hook.HookPipeline
+import io.github.yeyi.agent.hook.copy
 import io.github.yeyi.agent.mcp.Mcp
 import io.github.yeyi.agent.mcp.McpRegistry
+import io.github.yeyi.agent.mcp.copy
 import io.github.yeyi.agent.memory.Memory
 import io.github.yeyi.agent.memory.shared.SharedMemoryConfig
 import io.github.yeyi.agent.modality.ModalityAdapter
 import io.github.yeyi.agent.subagent.Subagent
 import io.github.yeyi.agent.subagent.SubagentRegistry
+import io.github.yeyi.agent.subagent.copy
 import io.github.yeyi.agent.tool.Tool
 import io.github.yeyi.agent.tool.ToolRegistry
+import io.github.yeyi.agent.tool.copy
 import io.github.yeyi.agent.tool.lazy_loading.LazyTool
 import io.github.yeyi.agent.tool.lazy_loading.LazyToolRegistry
+import io.github.yeyi.agent.tool.lazy_loading.copy
 import io.github.yeyi.agent.toolset.Toolset
 import io.github.yeyi.agent.toolset.ToolsetRegistry
+import io.github.yeyi.agent.toolset.copy
 import java.util.Collections
 import java.util.WeakHashMap
 
@@ -61,11 +67,6 @@ import java.util.WeakHashMap
  * runtime 并重新 resolve。同一个 [SharedMemoryConfig] 传给多个 agent 时，按目录共享的记忆
  * 仍只有一份。
  *
- * **全局 MCP**：[mcpRegistry] 不复制——MCP 连接是有状态资源，复制语义与
- * 「关闭连接」的拥有者动作冲突。名单引用与全量跟随均按引用共享全局实例（关联进各 scope
- * 的私有表）。连接生命周期随 [update] 退役：MCP 重载必须传全新表，旧表整体退役、连接由
- * [update] 统一关闭；spawn/shutdown 只回收内联（完整形态）MCP，不触碰全局实例。
- *
  * @param toolRegistry 工具注册表，恒存在（默认空表，空表即无工具）；工具通道没有
  *   「不启用」概念，不提供时按空表处理
  * @param lazyToolRegistry 延迟加载工具注册表；null 表示不提供 lazy 能力（该通道不安装，
@@ -99,32 +100,35 @@ public class AgentRuntime(
 ) {
     /**
      * 工具注册表，恒存在（默认空表，空表即无工具）；只能经 [update] 换表，外部不可直接
-     * 赋值绕过与已关联 scope 的差异同步。
+     * 赋值绕过与已关联 scope 的差异同步。getter 返回防御性副本，原地增删不会写回 runtime。
      */
-    public var toolRegistry: ToolRegistry = toolRegistry
+    public var toolRegistry: ToolRegistry = toolRegistry.copy()
+        get() = field.copy()
         private set
 
-    /** 延迟加载工具注册表；只能经 [update] 换表。null 表示不提供 lazy 能力（[update] 不会为已解析 scope 补建）。 */
-    public var lazyToolRegistry: LazyToolRegistry? = lazyToolRegistry
+    /** 延迟加载工具注册表；只能经 [update] 换表，getter 返回防御性副本。null 表示不提供 lazy 能力（[update] 不会为已解析 scope 补建）。 */
+    public var lazyToolRegistry: LazyToolRegistry? = lazyToolRegistry?.copy()
+        get() = field?.copy()
         private set
 
-    /** 工具集注册表；只能经 [update] 换表。null 表示不提供该能力（[update] 不会为已解析 scope 补建）。 */
-    public var toolsetRegistry: ToolsetRegistry? = toolsetRegistry
+    /** 工具集注册表；只能经 [update] 换表，getter 返回防御性副本。null 表示不提供该能力（[update] 不会为已解析 scope 补建）。 */
+    public var toolsetRegistry: ToolsetRegistry? = toolsetRegistry?.copy()
+        get() = field?.copy()
         private set
 
-    /** 技能分组注册表；只能经 [update] 换表。null 表示不提供该能力（[update] 不会为已解析 scope 补建）。 */
-    public var skillBundleRegistry: SkillBundleRegistry? = skillBundleRegistry
+    /** 技能分组注册表；只能经 [update] 换表，getter 返回防御性副本。null 表示不提供该能力（[update] 不会为已解析 scope 补建）。 */
+    public var skillBundleRegistry: SkillBundleRegistry? = skillBundleRegistry?.copy()
+        get() = field?.copy()
         private set
 
-    /** 子代理注册表；只能经 [update] 换表。null 表示不提供该能力（[update] 不会为已解析 scope 补建）。 */
-    public var subagentRegistry: SubagentRegistry? = subagentRegistry
+    /** 子代理注册表；只能经 [update] 换表，getter 返回防御性副本。null 表示不提供该能力（[update] 不会为已解析 scope 补建）。 */
+    public var subagentRegistry: SubagentRegistry? = subagentRegistry?.copy()
+        get() = field?.copy()
         private set
 
-    /**
-     * 全局 MCP 注册表；只能经 [update] 换表。null 时全量跟随得不到 MCP 通道；非空名单
-     * 仍会建私有表（承载完整形态条目），引用名可由 [update] 补入。
-     */
-    public var mcpRegistry: McpRegistry? = mcpRegistry
+    /** 全局 MCP 注册表；只能经 [update] 换表，getter 返回防御性副本。null 时全量跟随得不到 MCP 通道；非空名单仍会建私有表（承载完整形态条目），引用名可由 [update] 补入。 */
+    public var mcpRegistry: McpRegistry? = mcpRegistry?.copy()
+        get() = field?.copy()
         private set
 
     /**
@@ -134,9 +138,10 @@ public class AgentRuntime(
      * 则跟本表默认（[LlmProviderRegistry.getDefault]），查无时保持旧实例（LLM 是运行必需
      * 组件，移除不跟随）。槽的 setter 为 internal，写入入口仅 [update]。本身为 null 时
      * Ref 与缺省两种形态在 resolve 即失败（LLM 无「不提供」的可用形态）；Defined（内联）
-     * 不依赖本表。
+     * 不依赖本表。getter 返回防御性副本，原地增删不会写回 runtime。
      */
-    public var llmProviderRegistry: LlmProviderRegistry? = llmProviderRegistry
+    public var llmProviderRegistry: LlmProviderRegistry? = llmProviderRegistry?.copy()
+        get() = field?.copy()
         private set
 
     /**
@@ -149,9 +154,10 @@ public class AgentRuntime(
      *
      * 与工具表一致：本表只作为 resolve 时的快照源，原地 [HookPipeline.register] /
      * [HookPipeline.unregister] 只对之后 resolve 的 scope 生效；已解析的 scope 要跟随
-     * 必须构造新表传 [update]。
+     * 必须构造新表传 [update]。getter 返回防御性副本，原地增删不会写回 runtime。
      */
-    public var hookPipeline: HookPipeline = hookPipeline
+    public var hookPipeline: HookPipeline = hookPipeline.copy()
+        get() = field.copy()
         private set
 
     /**
@@ -289,22 +295,21 @@ public class AgentRuntime(
         val agentScopes = synchronized(agentScopes) { (agentScopes + resolvedAgentScopes).toList() }
 
         // MCP 处理整体置于其它通道之前：校验、换表、sync、退役聚合一处，不在中间穿插——
-        // 校验 fail-fast 时其它通道尚未替换，不留下「只改一半」的中间状态。真正重载
-        // （换新容器）时新表元素必须全新、不得复用旧实例——复用会在下方 unregisterAll
-        // 关闭旧连接后，让 scope 留下「条目在、连接死」的悬挂。传同表是 no-op（非重载，
-        // diff 为空），不受此约束。校验仅保证相邻两代不共享实例：跨代复用（如
-        // update(r1)→update(r2)→update(r1)，r1 已被退役关闭）不在防护范围，属极端误用，
-        // 不做实例生命周期追踪。
+        // 校验 fail-fast 时其它通道尚未替换，不留下「只改一半」的中间状态。MCP 重载必须传
+        // 全新表（新容器 + 全新实例）、不得复用旧实例——复用会在下方 unregisterAll 关闭旧
+        // 连接后，让 scope 留下「条目在、连接死」的悬挂。校验仅保证相邻两代不共享实例：
+        // 跨代复用（如 update(r1)→update(r2)→update(r1)，r1 已被退役关闭）不在防护范围，
+        // 属极端误用，不做实例生命周期追踪。
         mcps?.let { newTable ->
             val oldTable = mcpRegistry
-            if (oldTable !== null && oldTable !== newTable) {
+            if (oldTable != null) {
                 val oldInstances = oldTable.all()
                 val reused = newTable.all().filter { new -> oldInstances.any { it === new } }
                 require(reused.isEmpty()) {
                     "MCP reload must use fresh instances, not reuse old ones: ${reused.joinToString { it.name }}"
                 }
             }
-            mcpRegistry = newTable
+            mcpRegistry = newTable.copy()
             sync(
                 agentScopes, oldTable, newTable,
                 { it.mcpRegistry },
@@ -316,13 +321,13 @@ public class AgentRuntime(
             )
             // MCP 契约：传入的必须是全新表（新容器 + 全新实例），旧表整体退役。上面已把旧
             // 实例从所有 scope 摘名（close = false，连接是实例级动作），此处统一回收旧表
-            // 全部连接。传同一张表（diff 为 no-op）时跳过，避免误关当前表。
-            if (oldTable !== newTable) oldTable?.unregisterAll()
+            // 全部连接。
+            oldTable?.unregisterAll()
         }
 
         tools?.let { newTable ->
             val oldTable = toolRegistry
-            toolRegistry = newTable
+            toolRegistry = newTable.copy()
             sync(
                 agentScopes, oldTable, newTable,
                 { it.toolRegistry },
@@ -335,7 +340,7 @@ public class AgentRuntime(
         }
         lazyTools?.let { newTable ->
             val oldTable = lazyToolRegistry
-            lazyToolRegistry = newTable
+            lazyToolRegistry = newTable.copy()
             sync(
                 agentScopes, oldTable, newTable,
                 { it.lazyToolRegistry },
@@ -348,7 +353,7 @@ public class AgentRuntime(
         }
         toolsets?.let { newTable ->
             val oldTable = toolsetRegistry
-            toolsetRegistry = newTable
+            toolsetRegistry = newTable.copy()
             sync(
                 agentScopes, oldTable, newTable,
                 { it.toolsetRegistry },
@@ -361,12 +366,12 @@ public class AgentRuntime(
         }
         skillBundles?.let { newTable ->
             val oldTable = skillBundleRegistry
-            skillBundleRegistry = newTable
+            skillBundleRegistry = newTable.copy()
             syncSkillBundles(agentScopes, oldTable, newTable)
         }
         subagents?.let { newTable ->
             val oldTable = subagentRegistry
-            subagentRegistry = newTable
+            subagentRegistry = newTable.copy()
             sync(
                 agentScopes, oldTable, newTable,
                 { it.subagentRegistry },
@@ -386,7 +391,7 @@ public class AgentRuntime(
         // 定义未指定 provider（null）时跟随新表的默认（注册顺序第一个），与 resolve 侧的
         // 缺省语义一致——否则 update 后默认槽停在旧实例，新旧 agent 会用上不同模型。
         llmProviders?.let { newTable ->
-            llmProviderRegistry = newTable
+            llmProviderRegistry = newTable.copy()
             agentScopes.forEach { scope ->
                 val newLlmProvider = when (val definition = scope.definition.provider) {
                     is AgentDefinition.LlmProvider.Ref -> newTable.getOrNull(definition.name)
@@ -402,7 +407,7 @@ public class AgentRuntime(
         // 没有名单概念（definitionNames 恒 null），全量跟随。null 表示本次不更新。
         hooks?.let { newTable ->
             val oldTable = hookPipeline
-            hookPipeline = newTable
+            hookPipeline = newTable.copy()
             sync(
                 agentScopes, oldTable, newTable,
                 { it.hookPipeline },

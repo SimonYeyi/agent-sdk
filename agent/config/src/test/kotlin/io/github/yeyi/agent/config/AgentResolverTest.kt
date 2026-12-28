@@ -275,7 +275,7 @@ class AgentResolverTest {
         val firstTable = io.github.yeyi.agent.tool.ToolRegistry().apply { register(createTool("later")) }
         runtime.update(tools = firstTable)
 
-        assertSame(firstTable, runtime.toolRegistry)
+        assertEquals(setOf("later"), runtime.toolRegistry.all().map { it.name }.toSet())
         assertEquals(setOf("later"), scope.toolRegistry!!.all().map { it.name }.toSet())
     }
 
@@ -296,7 +296,7 @@ class AgentResolverTest {
         runtime.update(tools = nextTable)
 
         // 换表照常提交
-        assertSame(nextTable, runtime.toolRegistry)
+        assertEquals(setOf("a", "b"), runtime.toolRegistry.all().map { it.name }.toSet())
         // 无冲突的 scope 全量跟随：a 替换为新实例、b 新增
         assertSame(nextTable.getOrNull("a"), cleanScope.toolRegistry!!.getOrNull("a"))
         assertSame(nextTable.getOrNull("b"), cleanScope.toolRegistry!!.getOrNull("b"))
@@ -1856,7 +1856,7 @@ class AgentResolverTest {
         val firstTable = io.github.yeyi.agent.tool.ToolRegistry().apply { register(createTool("later")) }
         runtime.update(tools = firstTable)
 
-        assertSame(firstTable, runtime.toolRegistry)
+        assertEquals(setOf("later"), runtime.toolRegistry.all().map { it.name }.toSet())
         assertEquals(setOf("later"), scope.toolRegistry!!.all().map { it.name }.toSet())
     }
 
@@ -1906,22 +1906,6 @@ class AgentResolverTest {
     }
 
     @Test
-    fun `update keeps connections when the same mcp table is passed`() = runBlocking {
-        val transportA = RecordingTransport()
-        val mcpA = createMcp("weather", transportA)
-        val mcpRegistry = McpRegistry(ClientInfo("runtime", "1.0")).apply { register(mcpA) }
-        val runtime = AgentRuntime(mcpRegistry = mcpRegistry)
-        val scope = runtime.resolveForTest(createTestDefinition(mcps = null))
-
-        // 传同一张表：diff 为 no-op，旧表不退役，连接保持不动
-        runtime.update(mcps = mcpRegistry)
-
-        assertSame(mcpA, scope.mcpRegistry!!.getOrNull("weather"))
-        delay(100) // 给「误关闭」留暴露窗口
-        assertFalse(transportA.closed)
-    }
-
-    @Test
     fun `update with reused mcp instance fails fast`() {
         runBlocking {
             val mcpRegistry = McpRegistry(ClientInfo("runtime", "1.0")).apply {
@@ -1949,7 +1933,7 @@ class AgentResolverTest {
         assertFailsWith<IllegalArgumentException> {
             runtime.update(mcps = mcpRegistry.copy())
         }
-        assertSame(mcpRegistry, runtime.mcpRegistry)
+        assertSame(mcpA, runtime.mcpRegistry?.getOrNull("weather"))
         delay(100) // 给「误关闭」留暴露窗口
         assertFalse(transportA.closed)
     }
@@ -1969,8 +1953,8 @@ class AgentResolverTest {
                 mcps = mcpRegistry.copy(),
             )
         }
-        assertSame(toolRegistry, runtime.toolRegistry)
-        assertSame(mcpRegistry, runtime.mcpRegistry)
+        assertEquals(setOf("t0"), runtime.toolRegistry.all().map { it.name }.toSet())
+        assertSame(mcpA, runtime.mcpRegistry?.getOrNull("a"))
     }
 
     @Test
