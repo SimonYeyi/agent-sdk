@@ -3,7 +3,6 @@ package io.github.yeyi.agent.terminal.proot
 import android.content.Context
 import android.media.MediaScannerConnection
 import android.os.FileObserver
-import io.github.yeyi.agent.log.LoggingTagged
 import java.io.File
 
 /**
@@ -23,7 +22,6 @@ public class BridgeOutputIndexer(
     private val context: Context,
     private val outDirProvider: () -> File?,
 ) {
-    private val log = LoggingTagged("agent.terminal.proot.BridgeOutputIndexer")
 
     private val observers = HashMap<String, FileObserver>()
 

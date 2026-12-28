@@ -1,6 +1,5 @@
 package io.github.yeyi.agent.terminal.proot
 
-import io.github.yeyi.agent.log.LoggingTagged
 import java.io.File
 import java.io.InputStream
 import java.net.URL
@@ -34,7 +33,6 @@ public class RootfsProvisioner(
     private val customHostsEntries: Map<String, String> = emptyMap(),
     private val nativeProotAvailable: () -> Boolean = { false },
 ) {
-    private val log = LoggingTagged("agent.terminal.proot.RootfsProvisioner")
 
     public sealed interface ProvisionResult {
         public data object Success : ProvisionResult

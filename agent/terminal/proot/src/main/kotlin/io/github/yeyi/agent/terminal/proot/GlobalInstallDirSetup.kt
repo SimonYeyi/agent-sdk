@@ -1,6 +1,5 @@
 package io.github.yeyi.agent.terminal.proot
 
-import io.github.yeyi.agent.log.LoggingTagged
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -21,7 +20,6 @@ public class GlobalInstallDirSetup(
     private val globalInstallDirRelative: String = ProotRuntimeLocations.HOST_GLOBAL_INSTALL_DIR_RELATIVE,
     private val runtimeFamily: String = RUNTIME_FAMILY_WOLFI,
 ) {
-    private val log = LoggingTagged("agent.terminal.proot.GlobalInstallDirSetup")
 
     /**
      * 在 rootfs 首次替换前迁移旧 rootfs 里用户装的全局 pip/npm 包。

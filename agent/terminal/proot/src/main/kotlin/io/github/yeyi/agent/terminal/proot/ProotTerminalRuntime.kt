@@ -1,7 +1,6 @@
 package io.github.yeyi.agent.terminal.proot
 
 import android.content.Context
-import io.github.yeyi.agent.log.LoggingTagged
 import io.github.yeyi.agent.terminal.api.ExecRequest
 import io.github.yeyi.agent.terminal.api.ProvisionState
 import io.github.yeyi.agent.terminal.api.RuntimeCheckResult
@@ -47,7 +46,6 @@ public class ProotTerminalRuntime(
     private val externalBridgeHostRoot: (() -> File?)? = null,
     private val onNetworkChanged: () -> Unit = {},
 ) : TerminalRuntime {
-    private val log = LoggingTagged("agent.terminal.proot.ProotTerminalRuntime")
 
     // ensureReady 全程串行化。清除数据后多个协程会同时调 ensureReady，其中的准备动作作用在
     // 同一批共享路径上（libtalloc 符号链接 / rootfs 解包目录 / 全局安装目录），并发跑会互相踩。
@@ -188,14 +186,15 @@ public class ProotTerminalRuntime(
      * 使 proot 启动时动态链接器能按 SONAME 找到它。
      */
     private fun ensureTallocLink(): Boolean {
-        if (!tallocSrc.exists()) return false
-        return try {
+        return tallocSrc.exists() && try {
             libDir.mkdirs()
             val link = tallocLink.toPath()
             // 重建链接，确保指向当前安装的真实库（APK 升级后 nativeLibDir 路径会变）。
             // 先建临时链接再 ATOMIC_MOVE 替换：ATOMIC_MOVE 即 rename(2)，覆盖已存在目标时无中间窗口；
             // REPLACE_EXISTING 默认实现是 delete + rename 两步，并发读取时可能露出「链接不存在」的瞬间。
-            val tmp = libDir.resolve("libtalloc.so.2.tmp.${Thread.currentThread().id}").toPath()
+            // 临时名只需每次调用唯一，用 UUID：`Thread.id` 自 Java 19 弃用，替代的 `threadId()`
+            // 是 API 36+，minSdk 26 上调不到。
+            val tmp = libDir.resolve("libtalloc.so.2.tmp.${UUID.randomUUID()}").toPath()
             java.nio.file.Files.deleteIfExists(tmp)
             java.nio.file.Files.createSymbolicLink(tmp, tallocSrc.toPath())
             java.nio.file.Files.move(tmp, link, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
@@ -663,9 +662,9 @@ public class ProotTerminalRuntime(
                 // ② heredoc 结束标记（EOF）保持独占一行，不被重定向污染。
                 "/usr/bin/bash", "-c",
                 "(\n$command\n) > '$guestOutFile' 2> '$guestErrFile'\n" +
-                    "__runtime_status=\$?\n" +
-                    "echo \$__runtime_status > '$guestStatusFile'\n" +
-                    "exit \$__runtime_status",
+                    "__runtime_status=$?\n" +
+                    $$"echo $__runtime_status > '$$guestStatusFile'\n" +
+                    $$"exit $__runtime_status",
             )
         )
         return cmd
