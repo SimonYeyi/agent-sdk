@@ -30,6 +30,10 @@ import java.util.WeakHashMap
  * 只装「可复用的运行时组件」：[resolve] 把它与 [AgentDefinition] 解析成单个 agent 的
  * [AgentScope]；解析时各注册表会复制一份给该 scope，插件与调用方的写入都落在副本上，不会写回 runtime。
  *
+ * **构造即防御性 copy**：构造器对传入的注册表先 copy 再持有、getter 再 copy 出。
+ * 传入实例会被扁平化为标准容器——自定义实现、只读性、组合视图的实时性都不保留，
+ * 此后外部对原实例的原地增删不影响 runtime。
+ *
  * runtime 注册表的后续变更通过 [update] 更新：调用方在环境重载时构造新注册表实例传入，
  * 方法替换 runtime 自身持有的表；换表后若已有 scope 与本 runtime 关联，再把新旧表的差异
  * 同步到这些 scope（全量 scope 跟随全部；名单 scope 只跟随名单内的名字，名单是权限边界）。
@@ -490,8 +494,10 @@ public class AgentRuntime(
      * update 判读一致；私有 owner 过滤、Defined 独享、null 全量跟随都内聚在投影里，无需
      * 额外按 owner 筛 scope。
      *
-     * [oldTable] 为 null 表示首次装配（runtime 此前无此能力），按空投影参与 diff：只补入、
-     * 无从删除。只影响持有 skill 表的 scope（[AgentScope.skillRegistry] 非 null）；scope 自有
+     * [oldTable] 为 null（runtime 此前无此能力）时，此前已 resolve 的 scope 其
+     * [AgentScope.skillRegistry] 均为 null，同步循环直接跳过、不会补建私有表；新表只对
+     * 后续新 resolve 的 scope 生效（与类级「能力边界在 resolve 定型」一致）。只影响持有
+     * skill 表的 scope（[AgentScope.skillRegistry] 非 null）；scope 自有
      * 条目（非分组投影而来）不受影响：删除侧只摘仍指向旧投影实例的条目，新增侧注册失败只跳过，
      * 自有同名不同实例不会被覆盖或误删。与通用 [sync] 一致：同步是 [update] 的
      * 附带动作，按条目 best-effort，注册失败（如 scope 自有同名不同实例）只跳过并告警，
