@@ -917,6 +917,33 @@ class AgentResolverTest {
     }
 
     @Test
+    fun `update deleting a projected skill keeps a same-named scope-owned skill`() = runTest {
+        val bundle = io.github.yeyi.agent.skill.SkillRegistry().apply {
+            register(createSkill("skillX"))
+        }
+        val runtime = AgentRuntime(skillBundleRegistry = SkillBundleRegistry().apply {
+            register(SkillBundle("a", bundle))
+        })
+        val scope = runtime.resolveForTest(createTestDefinition(skillbundles = null))
+
+        // 调用方用自有实例覆盖投影：先摘投影、再注册自有同名（register 同名 fail-fast）
+        val projected = bundle.all().single()
+        assertSame(projected, scope.skillRegistry!!.getOrNull("skillX"))
+        scope.skillRegistry!!.unregister("skillX")
+        val owned = createSkill("skillX")
+        scope.skillRegistry!!.register(owned)
+
+        // 更新删掉投影的 skillX（bundle 换空表）→ 删除侧不应误删 scope 自有的同名 skill
+        runtime.update(
+            skillBundles = SkillBundleRegistry().apply {
+                register(SkillBundle("a", io.github.yeyi.agent.skill.SkillRegistry()))
+            }
+        )
+
+        assertSame(owned, scope.skillRegistry!!.getOrNull("skillX"))
+    }
+
+    @Test
     fun `first skill bundle update lazy-enables a null registry for later scopes`() = runTest {
         // 初始未提供 skill 表（null）：resolve 的 scope 无 skill 通道
         val runtime = AgentRuntime()

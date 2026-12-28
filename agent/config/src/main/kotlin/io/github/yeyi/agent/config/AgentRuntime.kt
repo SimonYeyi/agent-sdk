@@ -492,7 +492,8 @@ public class AgentRuntime(
      *
      * [oldTable] 为 null 表示首次装配（runtime 此前无此能力），按空投影参与 diff：只补入、
      * 无从删除。只影响持有 skill 表的 scope（[AgentScope.skillRegistry] 非 null）；scope 自有
-     * 条目（非分组投影而来）只要不与投影同名就不受影响。与通用 [sync] 一致：同步是 [update] 的
+     * 条目（非分组投影而来）不受影响：删除侧只摘仍指向旧投影实例的条目，新增侧注册失败只跳过，
+     * 自有同名不同实例不会被覆盖或误删。与通用 [sync] 一致：同步是 [update] 的
      * 附带动作，按条目 best-effort，注册失败（如 scope 自有同名不同实例）只跳过并告警，
      * 不中断其它条目。
      */
@@ -506,9 +507,12 @@ public class AgentRuntime(
             val oldProjection = oldTable?.let { projectSkills(scope.definition, it) }.orEmpty()
             val newProjection = projectSkills(scope.definition, newTable)
 
-            // 先删后增：替换场景先腾出名字再注册新实例。
+            // 先删后增：替换场景先腾出名字再注册新实例。删除只摘「仍指向旧投影实例」的
+            // 条目 —— 若名字已被 scope 自有实例替换（不同实例），保留自有，不误删。
             oldProjection.filter { (name, skill) -> newProjection[name] !== skill }
-                .keys.forEach { target.unregister(it) }
+                .forEach { (name, skill) ->
+                    if (target.getOrNull(name) === skill) target.unregister(name)
+                }
             newProjection.filter { (name, skill) -> oldProjection[name] !== skill }
                 .forEach { (name, skill) ->
                     try {
