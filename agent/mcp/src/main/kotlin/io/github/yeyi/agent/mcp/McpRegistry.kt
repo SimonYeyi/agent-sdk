@@ -100,8 +100,10 @@ public class McpRegistry(internal val clientInfo: ClientInfo) {
 }
 
 /**
- * 复制出一个私有表：条目按引用共享（MCP 连接是有状态资源，不复制连接），
- * 之后向任一表增删互不影响；[clientInfo] 沿用源表。
+ * 复制出一个私有表：容器独立、[Mcp] 条目按引用共享（MCP 连接是有状态资源，不复制连接），
+ * 之后向任一表增删登记关系互不影响；[clientInfo] 沿用源表。注意：因条目共享同一批实例，
+ * 在副本上 [unregisterAll] / [unregister]（[unregister] 的 'withClose' 默认 true）仍会
+ * 关闭原表也持有的连接——copy 隔离的是「登记关系」，不隔离「连接生命周期」。
  */
 public fun McpRegistry.copy(): McpRegistry {
     val source = all()

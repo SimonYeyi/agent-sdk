@@ -37,6 +37,10 @@ public fun ToolsetRegistry(): ToolsetRegistry = DefaultToolsetRegistry()
  * 复制成一张独立的默认可写表：容器独立、[Toolset] 实例按引用共享。
  *
  * 之后向任一表增删互不影响。把共享注册表交给某个 agent 时，先 [copy] 再传入即可隔离写入。
+ *
+ * copy 把 [all] 的快照落进一张新的默认可写表，因此对非默认可写实现是「扁平化」：
+ * 只读组合视图（多来源实时联动、只读保护）与自定义动态实现（构建后注册、下一轮可见）
+ * 在副本上都不保留——副本只是一份静态快照，来源表的后续增删不再反映。
  */
 public fun ToolsetRegistry.copy(): ToolsetRegistry {
     val source = all()

@@ -37,7 +37,8 @@ public class SkillBundle(
  * 内部按注册顺序单表保存：注册顺序即合并顺序（重名靠前优先），(owner, name) 组合唯一，
  * 同名重复注册抛 [IllegalArgumentException]（替换同名 bundle 需先 [unregister] 再 [register]）。
  * owner 取 [AgentDefinition.name]；私有域由加载器扫描 path 填充，热更时加载器重扫产出
- * 带 owner 的新 bundle，经 [AgentRuntime.update] 传入同步。
+ * 带 owner 的新 bundle，经 [AgentRuntime.update] 传入同步。重扫须产出全新表（或先 [copy]
+ * 再增删）再 update，不得复用旧表原地 [register]——否则第二批同名 bundle 触发 fail-fast。
  *
  * 线程安全：读操作（[getOrNull]/[all]/[isEmpty]）与遍历并发读安全；写操作
  * （[register]/[unregister]）不提供并发写原子性，同一实例须由调用方保证单归属线程写表。

@@ -30,9 +30,9 @@ import java.util.WeakHashMap
  * 只装「可复用的运行时组件」：[resolve] 把它与 [AgentDefinition] 解析成单个 agent 的
  * [AgentScope]；解析时各注册表会复制一份给该 scope，插件与调用方的写入都落在副本上，不会写回 runtime。
  *
- * **构造即防御性 copy**：构造器对传入的注册表先 copy 再持有、getter 再 copy 出。
- * 传入实例会被扁平化为标准容器——自定义实现、只读性、组合视图的实时性都不保留，
- * 此后外部对原实例的原地增删不影响 runtime。
+ * **构造即防御性 copy**：构造器对传入的注册表先 copy 再持有、getter 再 copy 出，
+ * 此后外部对原实例的原地增删不影响 runtime。copy 是浅拷贝——容器独立、隔离注册关系，
+ * 防止注册表绕过 [update] 自行修改而破坏 runtime 内部状态；但条目实例仍按引用共享、不复制。
  *
  * runtime 注册表的后续变更通过 [update] 更新：调用方在环境重载时构造新注册表实例传入，
  * 方法替换 runtime 自身持有的表；换表后若已有 scope 与本 runtime 关联，再把新旧表的差异
@@ -130,7 +130,7 @@ public class AgentRuntime(
         get() = field?.copy()
         private set
 
-    /** 全局 MCP 注册表；只能经 [update] 换表，getter 返回防御性副本。null 时全量跟随得不到 MCP 通道；非空名单仍会建私有表（承载完整形态条目），引用名可由 [update] 补入。 */
+    /** 全局 MCP 注册表；只能经 [update] 换表，getter 返回防御性副本。null 时全量跟随得不到 MCP 通道；非空名单仍会建私有表（承载完整形态条目），引用名可由 [update] 补入。副本只隔离登记关系、不隔离连接生命周期：条目按引用共享，在副本上 unregisterAll / unregister（默认 withClose）仍会关闭 runtime 内部表持有的连接。 */
     public var mcpRegistry: McpRegistry? = mcpRegistry?.copy()
         get() = field?.copy()
         private set
