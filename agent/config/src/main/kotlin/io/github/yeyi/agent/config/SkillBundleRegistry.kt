@@ -34,9 +34,9 @@ public class SkillBundle(
  * 各 agent 独享、互不覆盖、不进 null 全量）。
  *
  * 内部按注册顺序单表保存：注册顺序即合并顺序（重名靠前优先），(owner, name) 组合唯一，
- * 同名覆盖原位替换、不改变顺序。owner 取 [AgentDefinition.name]，(owner, name) 的唯一性
- * 由建表方保证（本表只按该键定位做原位替换，不校验去重）；私有域由加载器扫描 path 填充，
- * 热更时加载器重扫产出带 owner 的新 bundle，经 [AgentRuntime.update] 传入同步。
+ * 同名重复注册抛 [IllegalArgumentException]（替换同名 bundle 需先 [unregister] 再 [register]）。
+ * owner 取 [AgentDefinition.name]；私有域由加载器扫描 path 填充，热更时加载器重扫产出
+ * 带 owner 的新 bundle，经 [AgentRuntime.update] 传入同步。
  *
  * 线程安全：读操作（[getOrNull]/[all]/[isEmpty]）与遍历并发读安全；写操作
  * （[register]/[unregister]）不提供并发写原子性，同一实例须由调用方保证单归属线程写表。
@@ -44,10 +44,12 @@ public class SkillBundle(
 public class SkillBundleRegistry {
     private val bundles = CopyOnWriteArrayList<SkillBundle>()
 
-    /** 注册 bundle，按 (owner, name) 定位：已有同属同名则原位替换，否则追加；保持注册顺序。 */
+    /** 注册 bundle，(owner, name) 重复时抛 [IllegalArgumentException]（不覆盖）；否则追加、保持注册顺序。 */
     public fun register(bundle: SkillBundle) {
-        val index = bundles.indexOfFirst { it.owner == bundle.owner && it.name == bundle.name }
-        if (index >= 0) bundles[index] = bundle else bundles.add(bundle)
+        require(bundles.none { it.owner == bundle.owner && it.name == bundle.name }) {
+            "SkillBundle with owner '${bundle.owner}' and name '${bundle.name}' is already registered"
+        }
+        bundles.add(bundle)
     }
 
     /** 删除 (owner, name) 的 bundle，返回是否删除成功；owner 为 null 时删共享 bundle。 */
@@ -70,8 +72,9 @@ public class SkillBundleRegistry {
     public fun isEmpty(owner: String? = null): Boolean =
         bundles.none { it.owner == owner }
 
-    /** 浅拷贝当前全部 bundle（含各 owner 域）为独立注册表；runtime 构造与每次换表都靠它
-     *  隔离调用方实例，从而支持「原表传入 update」就地改后传回（拷贝只复制 bundle 引用）。 */
-    internal fun copy(): SkillBundleRegistry =
+    /** 复制成一张独立的注册表：容器独立、[SkillBundle] 实例按引用共享，之后向任一表的增删
+     *  互不影响。把共享注册表交给某个 agent 时先 [copy] 再传入即可把写入隔离在该 agent 内；
+     *  反之直接传共享实例，则加载器/调用方的写入对共享方可见 —— 由调用方决定。 */
+    public fun copy(): SkillBundleRegistry =
         SkillBundleRegistry().also { copy -> copy.bundles.addAll(bundles) }
 }
