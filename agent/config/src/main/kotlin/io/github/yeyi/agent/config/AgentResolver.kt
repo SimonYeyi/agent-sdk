@@ -133,7 +133,7 @@ internal object AgentResolver {
         if (bundles != null && bundles.isEmpty()) return null
 
         val resolved = SkillRegistry()
-        projectSkills(definition, bundleRegistry).values.forEach { resolved.register(it) }
+        bundleRegistry.projectSkills(definition).values.forEach { resolved.register(it) }
         return resolved
     }
 
@@ -275,19 +275,16 @@ internal fun AgentDefinition.Mcp.Defined.toMcp(): Mcp {
  * 加载器把 path 扫描出的分组预加载进 registry 私有域，保持本函数纯函数、无 I/O。
  * 合并时重名靠前优先：名单靠前分组内的同名 skill 先命中，后面的不覆盖。
  */
-internal fun projectSkills(
-    definition: AgentDefinition,
-    registry: SkillBundleRegistry
-): Map<String, Skill> {
+internal fun SkillBundleRegistry.projectSkills(definition: AgentDefinition): Map<String, Skill> {
     val bundles = definition.skillBundles
     val enabled = bundles?.mapNotNull {
         val bundle = when (it) {
-            is AgentDefinition.SkillBundle.Ref -> registry.getOrNull(null, it.name)
-            is AgentDefinition.SkillBundle.Defined -> registry.getOrNull(definition.name, it.name)
+            is AgentDefinition.SkillBundle.Ref -> getOrNull(null, it.name)
+            is AgentDefinition.SkillBundle.Defined -> getOrNull(definition.name, it.name)
         }
         if (bundle == null) log.warn("Runtime SkillBundle not found: ${it.name}")
         bundle
-    } ?: registry.all()
+    } ?: all()
 
     val result = LinkedHashMap<String, Skill>()
     enabled.forEach { bundle ->

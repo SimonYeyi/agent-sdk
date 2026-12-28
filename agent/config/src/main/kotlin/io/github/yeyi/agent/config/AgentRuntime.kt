@@ -510,8 +510,8 @@ public class AgentRuntime(
     ) {
         agentScopes.forEach { scope ->
             val target = scope.skillRegistry ?: return@forEach
-            val oldProjection = oldTable?.let { projectSkills(scope.definition, it) }.orEmpty()
-            val newProjection = projectSkills(scope.definition, newTable)
+            val oldProjection = oldTable?.projectSkills(scope.definition).orEmpty()
+            val newProjection = newTable.projectSkills(scope.definition)
 
             // 先删后增：替换场景先腾出名字再注册新实例。删除只摘「仍指向旧投影实例」的
             // 条目 —— 若名字已被 scope 自有实例替换（不同实例），保留自有，不误删。
