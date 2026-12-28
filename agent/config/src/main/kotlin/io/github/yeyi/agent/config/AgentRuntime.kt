@@ -112,8 +112,8 @@ public class AgentRuntime(
     public var toolsetRegistry: ToolsetRegistry? = toolsetRegistry
         private set
 
-    /** 技能分组注册表；只能经 [update] 变更。null 表示不提供该能力（[update] 不会为已解析 scope 补建）。 */
-    public var skillBundleRegistry: SkillBundleRegistry? = skillBundleRegistry?.copy()
+    /** 技能分组注册表；只能经 [update] 换表。null 表示不提供该能力（[update] 不会为已解析 scope 补建）。 */
+    public var skillBundleRegistry: SkillBundleRegistry? = skillBundleRegistry
         private set
 
     /** 子代理注册表；只能经 [update] 换表。null 表示不提供该能力（[update] 不会为已解析 scope 补建）。 */
@@ -267,14 +267,12 @@ public class AgentRuntime(
      * [HookPipeline.register] 以 name 为唯一键，scope 私有同名实例与新表条目不同实例时
      * 按撞名跳过、保留私有。
      *
-     * **skill 契约**：[skillBundles] 与其它表通道同构，整表替换。但 skill 表混着 owner
-     * 私有表（[SkillBundle.owner] 非空的 Defined 内联分组，由各 agent 加载器分别填充），
-     * 不是单一文件反序列化产物，无法重扫全目录重建整表，故额外支持「原表传入」：调用方在
-     * 自持的原表上就地 register/unregister 后传回本表即可，无需构造全新实例。runtime 恒持有
-     * 独立快照（构造与每次换表都 copy 隔离），差异以「换表前快照 vs 新表」为基准；删除由
-     * 「新表缺少该分组」自然表达。scope 侧 skill 表是「按名单从多分组投影合并」的扁平表且
-     * 重名靠前优先，故同步逐 scope 重算全量投影做增删（而非单 bundle 局部 diff）。runtime
-     * 未提供 skill 表（null）时首次传表即建表（lazy enable，只影响后续 resolve）。
+     * **skill 契约**：[skillBundles] 与其它表通道同构，整表替换。skill 表混着 owner 私有
+     * 分组（[SkillBundle.owner] 非空的 Defined 内联分组，由各 agent 加载器分别填充），scope
+     * 侧是「按名单从多分组投影合并」的扁平表且重名靠前优先，故同步逐 scope 重算全量投影做
+     * 增删（而非单 bundle 局部 diff）；删除由「新表缺少该分组」自然表达。与其它通道一致，
+     * 调用方在调用侧 [SkillBundleRegistry.copy] 出独立容器、增删后整表传入。runtime 未提供
+     * skill 表（null）时首次传表即建表（lazy enable，只影响后续 resolve）。
      */
     public fun update(
         tools: ToolRegistry? = null,
@@ -362,12 +360,9 @@ public class AgentRuntime(
             )
         }
         skillBundles?.let { newTable ->
-            // 支持原表传入：skill 表混着 owner 私有表，调用方就地改自持原表后传回即可；
-            // runtime 恒持有独立快照（构造与每次换表都 copy），差异以「换表前快照 vs 新表」为基准。
             val oldTable = skillBundleRegistry
-            val newSnapshot = newTable.copy()
-            skillBundleRegistry = newSnapshot
-            syncSkillBundles(agentScopes, oldTable, newSnapshot)
+            skillBundleRegistry = newTable
+            syncSkillBundles(agentScopes, oldTable, newTable)
         }
         subagents?.let { newTable ->
             val oldTable = subagentRegistry

@@ -801,7 +801,7 @@ class AgentResolverTest {
     }
 
     @Test
-    fun `update with a single skill bundle replaces that bundle and re-projects scope skills`() = runTest {
+    fun `update replacing a bundle in the full table re-projects scope skills`() = runTest {
         val loose = io.github.yeyi.agent.skill.SkillRegistry().apply {
             register(createSkill("skillA"))
         }
@@ -891,6 +891,32 @@ class AgentResolverTest {
     }
 
     @Test
+    fun `unregistering on a copy then passing it back removes the bundle`() = runTest {
+        val aSkills = io.github.yeyi.agent.skill.SkillRegistry().apply {
+            register(createSkill("skillX"))
+        }
+        val bSkills = io.github.yeyi.agent.skill.SkillRegistry().apply {
+            register(createSkill("skillY"))
+        }
+
+        // 构造时直接持引用（不 copy，与其它注册表一致）
+        val held = SkillBundleRegistry().apply {
+            register(SkillBundle("a", aSkills))
+            register(SkillBundle("b", bSkills))
+        }
+        val runtime = AgentRuntime(skillBundleRegistry = held)
+        val scope = runtime.resolveForTest(createTestDefinition(skillbundles = null))
+        assertEquals(setOf("skillX", "skillY"), scope.skillRegistry!!.all().map { it.name }.toSet())
+
+        // 调用侧 copy 出独立容器、就地 unregister a 后整表传回，scope 同步摘除 a 的 skill
+        val updated = held.copy()
+        assertTrue(updated.unregister(name = "a"))
+        runtime.update(skillBundles = updated)
+
+        assertEquals(setOf("skillY"), scope.skillRegistry!!.all().map { it.name }.toSet())
+    }
+
+    @Test
     fun `first skill bundle update lazy-enables a null registry for later scopes`() = runTest {
         // 初始未提供 skill 表（null）：resolve 的 scope 无 skill 通道
         val runtime = AgentRuntime()
@@ -943,6 +969,17 @@ class AgentResolverTest {
         // 内联不进共享域：null 全量的其他 agent 看不到任何内联 skill
         val scopeC = runtime.resolveForTest(createTestDefinition(name = "other", skillbundles = null))
         assertTrue(scopeC.skillRegistry!!.all().isEmpty())
+    }
+
+    @Test
+    fun `registering duplicate skill bundle under same owner fails fast`() {
+        val registry = SkillBundleRegistry()
+        registry.register(SkillBundle("inline", io.github.yeyi.agent.skill.SkillRegistry(), owner = "agentA"))
+
+        // 同一 owner 下同名内联分组是配置冲突：fail-fast 而非静默覆盖，前面的分组不丢失
+        assertFailsWith<IllegalArgumentException> {
+            registry.register(SkillBundle("inline", io.github.yeyi.agent.skill.SkillRegistry(), owner = "agentA"))
+        }
     }
 
     @Test
