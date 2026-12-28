@@ -1,6 +1,5 @@
 package io.github.yeyi.agent.config
 
-import io.github.yeyi.agent.hook.copy
 import io.github.yeyi.agent.llm.LlmProvider
 import io.github.yeyi.agent.mcp.ClientInfo
 import io.github.yeyi.agent.mcp.HttpTransport
@@ -8,7 +7,6 @@ import io.github.yeyi.agent.mcp.Mcp
 import io.github.yeyi.agent.mcp.McpClient
 import io.github.yeyi.agent.mcp.McpRegistry
 import io.github.yeyi.agent.mcp.StdioTransport
-import io.github.yeyi.agent.mcp.copy
 import io.github.yeyi.agent.memory.Memory
 import io.github.yeyi.agent.providers.anthropic.AnthropicProvider
 import io.github.yeyi.agent.providers.openai.OpenAiProvider
@@ -16,11 +14,8 @@ import io.github.yeyi.agent.skill.Skill
 import io.github.yeyi.agent.skill.SkillRegistry
 import io.github.yeyi.agent.subagent.SubagentRegistry
 import io.github.yeyi.agent.tool.ToolRegistry
-import io.github.yeyi.agent.tool.copy
 import io.github.yeyi.agent.tool.lazy_loading.LazyToolRegistry
-import io.github.yeyi.agent.tool.lazy_loading.copy
 import io.github.yeyi.agent.toolset.ToolsetRegistry
-import io.github.yeyi.agent.toolset.copy
 
 /**
  * 从 [AgentRuntime] 与 [AgentDefinition] 解析出单个 agent 的 [AgentScope]。
@@ -56,8 +51,8 @@ internal object AgentResolver {
             skillRegistry = skillRegistry,
             subagentRegistry = subagentRegistry,
             mcpRegistry = mcpRegistry,
-            // 拷贝一份给本 agent —— scope 是单 agent 私有的，插件写入不落到 runtime 共享表
-            hookPipeline = runtime.hookPipeline.copy(),
+            // getter 已返回防御性副本，直接作为本 agent 私有表，无需再 copy；插件写入不落到 runtime 共享表
+            hookPipeline = runtime.hookPipeline,
             // 插件式通道：配置按引用投影，安装发生在 spawn；记忆按目录共享，不需要复制
             sharedMemory = runtime.sharedMemory,
             modalityAdapter = runtime.modalityAdapter
@@ -68,9 +63,9 @@ internal object AgentResolver {
         runtime: AgentRuntime,
         definition: AgentDefinition
     ): Pair<ToolRegistry, LazyToolRegistry?> {
-        // 全量：拷贝一份给本 agent —— scope 是单 agent 私有的，插件与调用方的写入
+        // 全量：getter 已返回防御性副本，直接作为本 agent 私有表（无需再 copy）
         if (definition.tools == null) {
-            return runtime.toolRegistry.copy() to runtime.lazyToolRegistry?.copy()
+            return runtime.toolRegistry to runtime.lazyToolRegistry
         }
 
         // 空名单：不装任何工具。工具通道没有「不启用」概念，投影空表（与 null 对 agent
@@ -103,15 +98,16 @@ internal object AgentResolver {
         runtime: AgentRuntime,
         definition: AgentDefinition
     ): ToolsetRegistry? {
-        val runtimeRegistry = runtime.toolsetRegistry ?: return null
-        // 全量：拷贝一份给本 agent —— scope 是单 agent 私有的，插件写入不落到 runtime 共享表。
-        if (definition.toolsets == null) return runtimeRegistry.copy()
+        val names = definition.toolsets
+        // 空名单：不装该类通道（spawn 不安装对应插件）；先判空再取 runtime 表，避免无谓 copy
+        if (names != null && names.isEmpty()) return null
 
-        // 空名单：不装该类通道（spawn 不安装对应插件）
-        if (definition.toolsets.isEmpty()) return null
+        val runtimeRegistry = runtime.toolsetRegistry ?: return null
+        // 全量：getter 已返回防御性副本，直接作为本 agent 私有表（无需再 copy）
+        if (names == null) return runtimeRegistry
 
         val resolved = ToolsetRegistry()
-        definition.toolsets.forEach { name ->
+        names.forEach { name ->
             runtimeRegistry.getOrNull(name)?.let { resolved.register(it) }
                 ?: log.warn("Runtime Toolset not found: $name")
         }
@@ -128,10 +124,11 @@ internal object AgentResolver {
      * 即无此能力，直接返回 null，即使名单里含 Defined 也不内联。
      */
     private fun resolveSkills(runtime: AgentRuntime, definition: AgentDefinition): SkillRegistry? {
-        val runtimeRegistry = runtime.skillBundleRegistry ?: return null
-        // 空名单：不装 skill 通道（spawn 不安装对应插件）
+        // 空名单：不装 skill 通道（spawn 不安装对应插件）；先判空再取 runtime 表，避免嵌套表无谓深 copy
         val bundles = definition.skillBundles
         if (bundles != null && bundles.isEmpty()) return null
+
+        val runtimeRegistry = runtime.skillBundleRegistry ?: return null
 
         val resolved = SkillRegistry()
         runtimeRegistry.projectSkills(definition).values.forEach { resolved.register(it) }
@@ -139,19 +136,20 @@ internal object AgentResolver {
     }
 
     /**
-     * 解析子代理通道：子代理是委派扩展而非通用能力基线，定义缺省（null）与空名单均禁用，
-     * 只有显式列出名字才建私有表（未命中只告警，表保留待 update 补入）。
+     * 解析子代理通道。与 tools / toolsets 等能力名单的「null 全量跟随」不同，本通道定义
+     * 缺省（null）与空名单均表示禁用——subagent 是委派扩展而非通用能力基线，默认不应
+     * 关联任何子代理；只有显式列出名字才建私有表（未命中只告警，表保留待 update 补入）。
      */
     private fun resolveSubagents(
         runtime: AgentRuntime,
         definition: AgentDefinition
     ): SubagentRegistry? {
+        if (definition.subagents.isNullOrEmpty()) return null
+
         val runtimeRegistry = runtime.subagentRegistry ?: return null
-        val names = definition.subagents
-        if (names.isNullOrEmpty()) return null
 
         val resolved = SubagentRegistry()
-        names.forEach { name ->
+        definition.subagents.forEach { name ->
             runtimeRegistry.getOrNull(name)?.let { resolved.register(it) }
                 ?: log.warn("Runtime Subagent not found: $name")
         }
@@ -198,17 +196,19 @@ internal object AgentResolver {
      * 与 skill 通道「必须先有全局表」不同。
      */
     private fun resolveMcps(runtime: AgentRuntime, definition: AgentDefinition): McpRegistry? {
-        // 全量跟随：必须有全局注册表，否则无此能力（该通道不安装，update 也不会补建）
-        if (definition.mcps == null) return runtime.mcpRegistry?.copy()
+        // 全量跟随：必须有全局注册表，否则无此能力（该通道不安装，update 也不会补建）；
+        // getter 已返回防御性副本，直接作为本 agent 私有表（无需再 copy）
+        val mcps = definition.mcps ?: return runtime.mcpRegistry
 
         // 空名单：不装 MCP 通道
-        if (definition.mcps.isEmpty()) return null
+        if (mcps.isEmpty()) return null
 
         // 名单：完整条目 → 内联实例；引用条目 → 从全局关联同名实例（按引用共享）
-        // 先取一次全局表副本，避免在 forEach 内反复触发 getter 的 copy（Ref 多时复制整张表）
-        val runtimeRegistry = runtime.mcpRegistry
+        // 仅名单含引用条目时才取全局表副本：既避免 forEach 内反复触发 getter copy，
+        // 也避免纯内联名单（全为 Defined）的无谓 copy
+        val runtimeRegistry = if (mcps.any { it is AgentDefinition.Mcp.Ref }) runtime.mcpRegistry else null
         val resolved = McpRegistry(ClientInfo(definition.name, definition.version.toString()))
-        definition.mcps.forEach {
+        mcps.forEach {
             when (it) {
                 is AgentDefinition.Mcp.Ref -> {
                     val mcp = runtimeRegistry?.getOrNull(it.name)
