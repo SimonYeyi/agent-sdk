@@ -21,6 +21,7 @@ dependencies {
     api(project(":agent:mcp"))
     api(project(":agent:memory:shared"))
     api(project(":agent:skill"))
+    api(project(":agent:skill-loader"))
     api(project(":agent:subagent"))
     api(libs.kotlinx.serialization.json)
 

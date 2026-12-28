@@ -280,7 +280,8 @@ public class AgentRuntime(
      * 按撞名跳过、保留私有。
      *
      * **skill 契约**：[skillBundles] 与其它表通道同构，整表替换。skill 表混着 owner 私有
-     * 分组（[SkillBundle.owner] 非空的 Defined 内联分组，由各 agent 加载器分别填充），scope
+     * 分组（[SkillBundle.owner] 非空的 Defined 内联分组，由
+     * `SkillBundleRegistry.register(entries, owner, loader)` 分别填充），scope
      * 侧是「按解析边界从多分组投影合并」的扁平表且重名靠前优先，故同步逐 scope 重算投影做
      * 增删（而非单 bundle 局部 diff）；删除由「新表缺少该分组」自然表达。与其它通道一致，
      * 调用方在调用侧 [SkillBundleRegistry.copy] 出独立容器、增删后整表传入。runtime 未提供

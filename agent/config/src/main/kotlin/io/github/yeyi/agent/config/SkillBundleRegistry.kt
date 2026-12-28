@@ -2,6 +2,8 @@ package io.github.yeyi.agent.config
 
 import io.github.yeyi.agent.skill.SkillRegistry
 import io.github.yeyi.agent.skill.copy
+import io.github.yeyi.agent.skill.loader.SkillLoader
+import java.nio.file.Paths
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -36,9 +38,10 @@ public class SkillBundle(
  *
  * 内部按注册顺序单表保存：注册顺序即合并顺序（重名靠前优先），(owner, name) 组合唯一，
  * 同名重复注册抛 [IllegalArgumentException]（替换同名 bundle 需先 [unregister] 再 [register]）。
- * owner 取 [AgentDefinition.name]；私有域由加载器扫描 path 填充，热更时加载器重扫产出
- * 带 owner 的新 bundle，经 [AgentRuntime.update] 传入同步。重扫须产出全新表（或先 [copy]
- * 再增删）再 update，不得复用旧表原地 [register]——否则第二批同名 bundle 触发 fail-fast。
+ * owner 取 [AgentDefinition.name]；私有域由同文件的 `register(entries, owner, loader)` 扩展
+ * 扫描 path 填充，热更时重扫产出带 owner 的新 bundle，经 [AgentRuntime.update] 传入同步。
+ * 重扫须产出全新表（或先 [copy] 再增删）再 update，不得复用旧表原地 [register]——否则
+ * 第二批同名 bundle 触发 fail-fast。
  *
  * 线程安全：读操作（[getOrNull]/[all]/[isEmpty]）与遍历并发读安全；写操作
  * （[register]/[unregister]）不提供并发写原子性，同一实例须由调用方保证单归属线程写表。
@@ -85,4 +88,41 @@ public class SkillBundleRegistry {
                 copy.register(SkillBundle(bundle.name, bundle.skills.copy(), bundle.owner))
             }
         }
+}
+
+/**
+ * 按配置条目加载 [AgentDefinition.SkillBundle.Defined] 分组并注册进本表的 [owner] 域。
+ *
+ * - 使用 [loader] 按 `defined.path` + `defined.skills`（作为 loader 的 `includes` 白名单）
+ *   加载 skills，包装为 [SkillBundle]（owner = [owner]）；`owner == null` 落共享域，
+ *   非空落该 owner 的私有域（通常为 [AgentDefinition.name]）。
+ * - [AgentDefinition.SkillBundle.Ref] 条目跳过（由 resolve 按名查共享域），不调用 loader。
+ * - [entries] 为 null 或空时不产生任何操作；全为 Ref 时也不调用 loader。
+ * - `defined.path` 非法或目录不可用时注册空 [SkillRegistry] 的 bundle，保留分组语义
+ *   （非法路径由本扩展告警，目录不可用由 loader 告警）。
+ * - `(owner, name)` 重复时由成员 [register] fail-fast。
+ */
+public suspend fun SkillBundleRegistry.register(
+    entries: List<AgentDefinition.SkillBundle>?,
+    owner: String? = null,
+    loader: SkillLoader,
+) {
+    if (entries.isNullOrEmpty()) return
+
+    suspend fun loadBundle(defined: AgentDefinition.SkillBundle.Defined): SkillBundle {
+        val path = runCatching { Paths.get(defined.path) }.getOrNull()
+        if (path == null) {
+            log.warn("Invalid skill bundle path for '${defined.name}': ${defined.path}")
+            return SkillBundle(defined.name, SkillRegistry(), owner)
+        }
+        val skills = SkillRegistry()
+        loader.load(path, includes = defined.skills).forEach { skills.register(it) }
+        return SkillBundle(defined.name, skills, owner)
+    }
+
+    entries.forEach { entry ->
+        if (entry is AgentDefinition.SkillBundle.Defined) {
+            register(loadBundle(entry))
+        }
+    }
 }

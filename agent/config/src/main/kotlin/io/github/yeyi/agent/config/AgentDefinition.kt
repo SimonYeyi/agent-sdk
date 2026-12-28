@@ -292,7 +292,7 @@ public data class AgentDefinition(
      * JSON 里引用形态是字符串 `"cockpit"`；完整形态是对象
      * `{"name": ..., "path": ..., "skills": [...]}`，与 skill-bundles.json 条目同构。
      * 引用条目从 [AgentRuntime.skillBundleRegistry] 关联同名分组；完整形态内联声明本 agent
-     * 独享（由路径加载器从 [Defined.path] 加载，缺省白名单时取目录下全部 skill）。
+     * 独享（SDK 在 resolve 前按 [Defined.path] 扫描加载，缺省白名单时取目录下全部 skill）。
      *
      * @see Ref 引用形态
      * @see Defined 完整形态
@@ -309,6 +309,9 @@ public data class AgentDefinition(
         /**
          * 完整形态：名字 + 加载路径 + 可选 skills 白名单（缺省 = 目录下全部 skill）。
          * JSON 里是对象，结构与 skill-bundles.json 条目一致。
+         *
+         * [path] 是 skill 目录，SDK 在 resolve 前扫描加载；resolve 阶段不读盘。
+         * [skills] 为 null 加载目录下全部 skill，空列表不加载任何 skill，非空按名单筛选。
          */
         @Serializable
         public data class Defined(

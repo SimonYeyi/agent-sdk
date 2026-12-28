@@ -120,7 +120,8 @@ internal object AgentResolver {
      * 与 MCP 的「非空名单恒建私有表」不同，skill 通道**必须先有全局表**：无论
      * [AgentDefinition.SkillBundle.Ref] 还是 [AgentDefinition.SkillBundle.Defined]，最终都从
      * [AgentRuntime.skillBundleRegistry] 取分组 —— Ref 关联共享域、Defined 关联 owner 私有域
-     * （其 skills 由 resolve 之前的外层加载器预加载进 registry），两者都不自包含。全局表缺失
+     * （其 skills 由 resolve 之前调用 `SkillBundleRegistry.register(entries, owner, loader)`
+     * 预加载进 registry），两者都不自包含。全局表缺失
      * 即无此能力，直接返回 null，即使名单里含 Defined 也不内联。
      */
     private fun resolveSkills(runtime: AgentRuntime, definition: AgentDefinition): SkillRegistry? {
@@ -275,8 +276,9 @@ internal fun AgentDefinition.Mcp.Defined.toMcp(): Mcp {
  * 同名分组，[AgentDefinition.SkillBundle.Defined] 从私有域（owner = [AgentDefinition.name]）
  * 关联同名分组——Defined 独享，不进共享域、不参与 null 全量。未命中只告警（名单先声明、
  * 分组后注册是合法场景，表保留待 [AgentRuntime.update] 补入）。Defined 的
- * [AgentDefinition.SkillBundle.Defined.path] 不在 resolve 阶段解析：由 resolve 之前的外层
- * 加载器把 path 扫描出的分组预加载进 registry 私有域，保持本函数纯函数、无 I/O。
+ * [AgentDefinition.SkillBundle.Defined.path] 不在 resolve 阶段解析：由 resolve 之前调用
+ * `SkillBundleRegistry.register(entries, owner, loader)` 把 path 扫描出的分组预加载进
+ * registry 私有域，保持本函数纯函数、无 I/O。
  * 合并时重名靠前优先：名单靠前分组内的同名 skill 先命中，后面的不覆盖。
  */
 internal fun SkillBundleRegistry.projectSkills(definition: AgentDefinition): Map<String, Skill> {
