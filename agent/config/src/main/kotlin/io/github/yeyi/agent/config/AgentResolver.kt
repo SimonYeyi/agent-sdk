@@ -117,6 +117,15 @@ internal object AgentResolver {
         return resolved
     }
 
+    /**
+     * 解析 skill 通道：把定义名单投影成单个 agent 的扁平 [SkillRegistry]。
+     *
+     * 与 MCP 的「非空名单恒建私有表」不同，skill 通道**必须先有全局表**：无论
+     * [AgentDefinition.SkillBundle.Ref] 还是 [AgentDefinition.SkillBundle.Defined]，最终都从
+     * [AgentRuntime.skillBundleRegistry] 取分组 —— Ref 关联共享域、Defined 关联 owner 私有域
+     * （其 skills 由 resolve 之前的外层加载器预加载进 registry），两者都不自包含。全局表缺失
+     * 即无此能力，直接返回 null，即使名单里含 Defined 也不内联。
+     */
     private fun resolveSkills(runtime: AgentRuntime, definition: AgentDefinition): SkillRegistry? {
         val bundleRegistry = runtime.skillBundleRegistry ?: return null
         // 空名单：不装 skill 通道（spawn 不安装对应插件）
@@ -182,7 +191,9 @@ internal object AgentResolver {
      *
      * [AgentDefinition.mcps] 为 null 表示全量跟随全局注册表；空名单不装该通道。引用未命中
      * 的名字只告警（名单先声明、全局后注册是合法场景）：非空名单恒建私有表，因此引用名
-     * 可由 [AgentRuntime.update] 补入。
+     * 可由 [AgentRuntime.update] 补入。恒建是因为 [AgentDefinition.Mcp.Defined] 自包含（直接转
+     * [io.github.yeyi.agent.mcp.Mcp]，不依赖全局表），即便 runtime 无全局表也能内联承载 ——
+     * 与 skill 通道「必须先有全局表」不同。
      */
     private fun resolveMcps(runtime: AgentRuntime, definition: AgentDefinition): McpRegistry? {
         // 全量跟随：必须有全局注册表，否则无此能力（该通道不安装，update 也不会补建）

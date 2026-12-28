@@ -727,6 +727,22 @@ class AgentResolverTest {
     }
 
     @Test
+    fun `resolve with a non-empty skillbundle list but no global registry returns null`() = runTest {
+        // skill 通道必须先有全局表：Ref 关联共享域、Defined 关联 owner 私有域（skills 由加载器
+        // 预加载进 registry），均不自包含，故无全局表即返回 null，即使名单含 Defined 也不内联
+        // —— 与 MCP「非空名单恒建私有表」不同（Mcp.Defined 自包含）。
+        val runtime = AgentRuntime()
+        val definition = createTestDefinition(
+            skillbundles = listOf(
+                AgentDefinition.SkillBundle.Ref("cockpit"),
+                AgentDefinition.SkillBundle.Defined("manual", "/path/to/bundles")
+            )
+        )
+
+        assertNull(runtime.resolveForTest(definition).skillRegistry)
+    }
+
+    @Test
     fun `resolve with null skillbundles isolates the agent scope registry`() = runTest {
         val skillRegistry = io.github.yeyi.agent.skill.SkillRegistry().apply {
             register(createSkill("skill1"))
