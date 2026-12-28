@@ -6,7 +6,7 @@ android {
     namespace = "io.github.yeyi.agent.realtime.volc"
     compileSdk = 37
     compileSdkMinor = 2
-    defaultConfig { minSdk = 26 }
+    defaultConfig { minSdk = 29 }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21

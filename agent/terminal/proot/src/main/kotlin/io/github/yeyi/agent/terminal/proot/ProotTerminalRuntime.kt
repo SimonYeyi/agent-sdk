@@ -193,7 +193,7 @@ public class ProotTerminalRuntime(
             // 先建临时链接再 ATOMIC_MOVE 替换：ATOMIC_MOVE 即 rename(2)，覆盖已存在目标时无中间窗口；
             // REPLACE_EXISTING 默认实现是 delete + rename 两步，并发读取时可能露出「链接不存在」的瞬间。
             // 临时名只需每次调用唯一，用 UUID：`Thread.id` 自 Java 19 弃用，替代的 `threadId()`
-            // 是 API 36+，minSdk 26 上调不到。
+            // 是 API 36+，minSdk 29 上调不到。
             val tmp = libDir.resolve("libtalloc.so.2.tmp.${UUID.randomUUID()}").toPath()
             java.nio.file.Files.deleteIfExists(tmp)
             java.nio.file.Files.createSymbolicLink(tmp, tallocSrc.toPath())

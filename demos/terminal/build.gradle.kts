@@ -10,7 +10,7 @@ android {
 
     defaultConfig {
         applicationId = "io.github.yeyi.agent.demo.terminal"
-        minSdk = 26
+        minSdk = 29
         versionCode = 1
         versionName = "0.1.0"
     }
