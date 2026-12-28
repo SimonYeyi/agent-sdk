@@ -15,7 +15,6 @@ import io.github.yeyi.agent.providers.openai.OpenAiProvider
 import io.github.yeyi.agent.skill.Skill
 import io.github.yeyi.agent.skill.SkillRegistry
 import io.github.yeyi.agent.subagent.SubagentRegistry
-import io.github.yeyi.agent.subagent.copy
 import io.github.yeyi.agent.tool.ToolRegistry
 import io.github.yeyi.agent.tool.copy
 import io.github.yeyi.agent.tool.lazy_loading.LazyToolRegistry
@@ -139,19 +138,20 @@ internal object AgentResolver {
         return resolved
     }
 
+    /**
+     * 解析子代理通道：子代理是委派扩展而非通用能力基线，定义缺省（null）与空名单均禁用，
+     * 只有显式列出名字才建私有表（未命中只告警，表保留待 update 补入）。
+     */
     private fun resolveSubagents(
         runtime: AgentRuntime,
         definition: AgentDefinition
     ): SubagentRegistry? {
         val runtimeRegistry = runtime.subagentRegistry ?: return null
-        // 全量：拷贝一份给本 agent —— scope 是单 agent 私有的。
-        if (definition.subagents == null) return runtimeRegistry.copy()
-
-        // 空名单：不装该类通道（spawn 不安装对应插件）
-        if (definition.subagents.isEmpty()) return null
+        val names = definition.subagents
+        if (names.isNullOrEmpty()) return null
 
         val resolved = SubagentRegistry()
-        definition.subagents.forEach { name ->
+        names.forEach { name ->
             runtimeRegistry.getOrNull(name)?.let { resolved.register(it) }
                 ?: log.warn("Runtime Subagent not found: $name")
         }

@@ -41,7 +41,7 @@ public data class AgentDefinition(
     val maxIterations: Int = 20,
     val maxMemoryRounds: Int = 20,
     /**
-     * 能力名单，与 [toolsets] / [skillBundles] / [subagents] 同构：null 表示全量跟随 runtime 表
+     * 能力名单，与 [toolsets] / [skillBundles] 同构：null 表示全量跟随 runtime 表
      * （runtime 不提供则该 agent 也不提供）；空列表表示本 agent 不装该类通道；非空列表
      * 只跟随名单内的名字（未命中只告警，表保留待 update 补入）。
      */
@@ -58,6 +58,13 @@ public data class AgentDefinition(
      * 引用名可由 [AgentRuntime.update] 补入。
      */
     val skillBundles: List<SkillBundle>? = null,
+    /**
+     * 子代理名单。与 [tools] / [toolsets] / [skillBundles] 不同，null 与空名单均表示禁用
+     * 子代理通道（不关联任何 subagent）：子代理是把任务委派给另一个 agent 的编排扩展，
+     * 不属于默认的通用能力基线；全局注册表只表示资源可用，默认全量跟随会让未声明编排
+     * 职责的 agent 隐式获得全部子代理。非空名单只跟随名单内的名字（未命中只告警，表保留
+     * 待 update 补入）。
+     */
     val subagents: List<String>? = null,
     /**
      * MCP 清单，两种条目可混排（见 [Mcp]）：

@@ -39,18 +39,18 @@ import java.util.WeakHashMap
  *
  * runtime 注册表的后续变更通过 [update] 更新：调用方在环境重载时构造新注册表实例传入，
  * 方法替换 runtime 自身持有的表；换表后若已有 scope 与本 runtime 关联，再把新旧表的差异
- * 同步到这些 scope（全量 scope 跟随全部；名单 scope 只跟随名单内的名字，名单是权限边界）。
+ * 同步到这些 scope（只同步其非 null 表，并仅增删定义边界内的条目）。
  * 差异只依据 runtime 新旧表计算、不读 scope 私有表；scope 自有条目只要不与 runtime 条目
  * 同名就不受影响。
  *
  * **能力缺失（表为 null）**：null 只有一个语义——不提供该能力。runtime 上是全局不提供
  * （本进程没有该能力），scope 上是局部不提供（这个 agent 没有该通道）；后者是 resolve
- * 投影的结果：runtime 缺省或定义名单不要，都会让 scope 得到 null（spawn 不安装该类通道）。
+ * 投影的结果：runtime 缺省或定义未启用该通道，都会让 scope 得到 null（spawn 不安装该类通道）。
  * 能力边界在 resolve 时定型：此后再 [update] 传入该通道的表，也不会为已解析的 scope
  * 补建，只有之后 resolve 的 scope 才能获得。例外是 [toolRegistry] 与 [hookPipeline]：
  * 二者没有「不提供」概念，恒存在（默认空表，空表即无工具 / 无 hooks），因此没有 null 态。
- * MCP 与其它通道同受此约束（runtime 无表 → 该 agent 无 MCP 能力），只是非空名单为承载
- * 内联条目恒建私有表、引用名可由 [update] 补入，属实现细节（见 [mcpRegistry]）。LLM 是
+ * MCP 与其它通道同受此约束（runtime 无表 → 该 agent 无 MCP 能力），只是定义显式声明
+ * 内联条目时恒建私有表、引用名可由 [update] 补入，属实现细节（见 [mcpRegistry]）。LLM 是
  * 单槽而非表：Ref 形态在全局表为 null 时 resolve 直接失败，不存在「不提供」的可用形态；
  * 定义省略 provider（null）时 resolve 取全局表默认（[LlmProviderRegistry.getDefault]，
  * 注册顺序第一个），[update] 换表后跟随新表默认，无默认可选时才失败。
@@ -81,9 +81,9 @@ import java.util.WeakHashMap
  * @param toolsetRegistry 工具集注册表；null 语义同 lazyToolRegistry（不提供该能力）
  * @param skillBundleRegistry 技能分组注册表；null 语义同 lazyToolRegistry
  * @param subagentRegistry 子代理注册表；null 语义同 lazyToolRegistry
- * @param mcpRegistry 全局 MCP 注册表；[AgentDefinition.mcps] 为 null 时全量跟随，
- *   名单引用条目从中按 name 选取。null 时全量模式得不到 MCP 通道；非空名单仍会建
- *   私有表（承载完整形态条目），引用名可由 [update] 补入
+ * @param mcpRegistry 全局 MCP 注册表；供引用型条目按 name 关联。null 表示 runtime 不提供
+ *   全局 MCP 能力（引用条目无表可关联，内联条目仍可由定义声明并建私有表）；引用名可由
+ *   [update] 补入
  * @param llmProviderRegistry 全局 LLM provider 注册表；[AgentDefinition.LlmProvider.Ref]
  *   引用条目在 resolve 时按 name 关联实例，[update] 重载时按同名替换落到已跟踪 scope
  *   （含未 spawn）的槽；定义省略 provider 时取本表默认（注册顺序第一个）
@@ -133,7 +133,7 @@ public class AgentRuntime(
         get() = field?.copy()
         private set
 
-    /** 全局 MCP 注册表；只能经 [update] 换表，getter 返回防御性副本。null 时全量跟随得不到 MCP 通道；非空名单仍会建私有表（承载完整形态条目），引用名可由 [update] 补入。副本只隔离登记关系、不隔离连接生命周期：条目按引用共享，在副本上 unregisterAll / unregister（默认 withClose）仍会关闭 runtime 内部表持有的连接。 */
+    /** 全局 MCP 注册表；只能经 [update] 换表，getter 返回防御性副本。null 表示不提供全局 MCP 能力：引用条目无表可关联，内联条目仍可由定义声明并建私有表；引用名可由 [update] 补入。副本只隔离登记关系、不隔离连接生命周期：条目按引用共享，在副本上 unregisterAll / unregister（默认 withClose）仍会关闭 runtime 内部表持有的连接。 */
     public var mcpRegistry: McpRegistry? = mcpRegistry?.copy()
         get() = field?.copy()
         private set
@@ -202,8 +202,8 @@ public class AgentRuntime(
      * 从不因未登记而漏掉；[remove] 才真正切断同步。切断期间错过的差异不会在再次 [add]
      * 时重放——需要完整对齐时重新 resolve。
      *
-     * scope 必须来自**本 runtime 的 [resolve]**：update 按名单摘名依赖「resolve 按名单
-     * 注册」的同源判读，登记到非来源 runtime 是未定义行为。
+     * scope 必须来自**本 runtime 的 [resolve]**：update 的边界摘名依赖 resolve 与 update
+     * 同源判读，登记到非来源 runtime 是未定义行为。
      */
     public fun add(scope: AgentScope) {
         synchronized(agentScopes) {
@@ -247,9 +247,9 @@ public class AgentRuntime(
      * 同步覆盖已登记（[add]，强持有）与已 resolve 但未登记的 scope：后者存活期间照常
      * 接收差异，只是不被强持有、可被回收。因此「resolve 后、spawn 前」的换表不会丢，
      * 包括删除——删除当次就落到它，不需要事后补。shutdown 后已移出的 scope 不再接收。
-     * 名单是权限边界——全量 scope（名单 null）跟随全部，名单 scope 只跟随名单内的名字，
-     * 名单外条目不增也不删。差异只依据 runtime 新旧表计算、不读 scope 私有表；scope 自有
-     * 条目只要不与 runtime 同名就不受影响。
+     * 同步只增删各 scope 能力边界内的条目，边界外条目不增也不删；边界在 resolve 时
+     * 定型，update 不重新解释定义（名单解析规则见 [AgentDefinition]）。差异只依据 runtime
+     * 新旧表计算、不读 scope 私有表；scope 自有条目只要不与 runtime 同名就不受影响。
      *
      * 对 scope 端表为 null 的通道（resolve 时 runtime 未提供该能力），差异无法投影——
      * scope 未持有该表，[update] 不会补建，只有之后 resolve 的 scope 才具备。
@@ -259,12 +259,11 @@ public class AgentRuntime(
      * **MCP 契约**：[mcps] 必须是全新表（新容器 + 全新实例），不从旧表 copy 复用。旧表因此
      * 整体退役：update 先把旧实例从所有 scope 摘名（close = false，连接是实例级动作、
      * 不随单处投影关闭），再对旧表 unregisterAll 统一回收全部连接——「全量换新对象」
-     * 的重载自动关闭全部旧连接，不泄漏。这里「摘名（按名单过滤）与关连接（unregisterAll
-     * 全关）两个粒度不同的动作不会错位」依赖一条不变式：resolve 严格按名单注册（名单 scope
-     * 只进名单内条目、全量 scope 复制全部），update 严格按 [AgentScope.definition] 的同一份名单
-     * 摘名，二者判读一致——私有表里任一旧 Ref 实例，其名字必在该 scope 名单内（或全量），
-     * 摘名必然发生，不会留下「条目在、连接死」的悬挂。若未来改动 resolve 让名单 scope
-     * 也能塞入名单外实例，此不变式即被破坏。
+     * 的重载自动关闭全部旧连接，不泄漏。这里「摘名（按边界过滤）与关连接（unregisterAll
+     * 全关）两个粒度不同的动作不会错位」依赖一条不变式：resolve 严格按能力边界注册，
+     * update 按同一份边界摘名，二者判读一致——私有表里任一旧 Ref 实例的名字必在边界内，
+     * 摘名必然发生，不会留下「条目在、连接死」的悬挂。若未来改动 resolve 让边界外实例
+     * 进入私有表，此不变式即被破坏。
      *
      * **LLM 单槽契约**：[llmProviders] 同样传全新表，但 scope 侧是单实例槽而非私有表，
      * 不做增删——按各 scope 定义查新表：`Ref` 按名命中共享 base 实例（模型覆盖由 scope
@@ -276,13 +275,13 @@ public class AgentRuntime(
      * LLM 无连接资源，旧表无需退役回收。
      *
      * **[hooks] 表**：与其它表同构——resolve 时复制私有副本，换表后按 name 做引用级
-     * diff（新增补入、删除摘名、同名替换）。hook 没有名单概念，全量跟随；
+     * diff（新增补入、删除摘名、同名替换）。hook 没有定义边界，恒全量同步；
      * [HookPipeline.register] 以 name 为唯一键，scope 私有同名实例与新表条目不同实例时
      * 按撞名跳过、保留私有。
      *
      * **skill 契约**：[skillBundles] 与其它表通道同构，整表替换。skill 表混着 owner 私有
      * 分组（[SkillBundle.owner] 非空的 Defined 内联分组，由各 agent 加载器分别填充），scope
-     * 侧是「按名单从多分组投影合并」的扁平表且重名靠前优先，故同步逐 scope 重算全量投影做
+     * 侧是「按解析边界从多分组投影合并」的扁平表且重名靠前优先，故同步逐 scope 重算投影做
      * 增删（而非单 bundle 局部 diff）；删除由「新表缺少该分组」自然表达。与其它通道一致，
      * 调用方在调用侧 [SkillBundleRegistry.copy] 出独立容器、增删后整表传入。runtime 未提供
      * skill 表（null）时首次传表即建表（lazy enable，只影响后续 resolve）。
@@ -382,7 +381,8 @@ public class AgentRuntime(
             sync(
                 agentScopes, oldTable, newTable,
                 { it.subagentRegistry },
-                { it.subagents },
+                // 边界名单：null 表示全量同步；子代理通道无全量边界时映射为空名单
+                { it.subagents.orEmpty() },
                 Subagent::name,
                 SubagentRegistry::all,
                 { r, c -> r.register(c) },
@@ -456,7 +456,7 @@ public class AgentRuntime(
         register: (R, C) -> Unit,
         unregister: (R, String) -> Unit,
     ) {
-        // 名单为 null 表示全量模式；否则只有名单内的名字才允许增删。
+        // 边界名单为 null 表示全量同步；否则只有名单内的名字才允许增删。
         fun isEnabled(names: List<String>?, name: String): Boolean = names == null || name in names
 
         // 增删同步：新旧两张表按实例身份 diff。oldTable 为 null（runtime 此前无此能力）
@@ -494,8 +494,8 @@ public class AgentRuntime(
      * 落到各 scope 的私有 skill 表。scope 的 skill 表是「按定义名单从多分组投影合并」的扁平表
      * 且重名靠前优先——删除靠前分组会让靠后同名 skill 补位，无法做单名精确 diff，故逐 scope
      * 重算全量投影后按引用级 diff 增删。投影判定与 [projectSkills] 同源，保证 resolve 与
-     * update 判读一致；私有 owner 过滤、Defined 独享、null 全量跟随都内聚在投影里，无需
-     * 额外按 owner 筛 scope。
+     * update 判读一致；边界判定（私有 owner 过滤、Defined 独享、全量/名单筛选）都内聚在
+     * 投影里，无需额外按 owner 筛 scope。
      *
      * [oldTable] 为 null（runtime 此前无此能力）时，此前已 resolve 的 scope 其
      * [AgentScope.skillRegistry] 均为 null，同步循环直接跳过、不会补建私有表；新表只对
@@ -535,11 +535,11 @@ public class AgentRuntime(
 }
 
 /**
- * 解析出单个 agent 的 [AgentScope]：本次解析使用的定义名单成为该 scope 在后续
- * [AgentRuntime.update] 中的边界（名单为 null 时按全量跟随）。名单为空表示不装该类
- * 通道；非空名单中当前未命中的名字只告警，注册表仍保留（可能为空），待 runtime 后续
- * 重载后由 [AgentRuntime.update] 补入——前提是 resolve 时 runtime 已提供该能力的表：
- * 表为 null 的通道在 scope 上也是 null，[AgentRuntime.update] 不会补建，只能重新 resolve。
+ * 解析出单个 agent 的 [AgentScope]：本次解析产出的各通道表（可能为空表）构成该 scope 的
+ * 能力边界，后续 [AgentRuntime.update] 的差异只落到这些非 null 表上，并受定义边界过滤
+ * （定义名单的解析规则见 [AgentDefinition]）。
+ *
+ * 表为 null 表示本 scope 不提供该能力，[AgentRuntime.update] 不会补建，只能重新 resolve。
  * 工具表与 hook 表例外，恒投影（含空表）：二者没有「不启用」概念（runtime 无 hook 时
  * 投影空表，[AgentRuntime.update] 首次传入可补齐）。
  *

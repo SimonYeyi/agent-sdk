@@ -1068,7 +1068,7 @@ class AgentResolverTest {
     }
 
     @Test
-    fun `resolve with null subagents returns all`() = runTest {
+    fun `resolve with null subagents returns null (disabled by default)`() = runTest {
         val subagentRegistry = io.github.yeyi.agent.subagent.SubagentRegistry().apply {
             register(createSubagent("subagent1"))
             register(createSubagent("subagent2"))
@@ -1078,7 +1078,7 @@ class AgentResolverTest {
 
         val info = runtime.resolveForTest(definition)
 
-        assertEquals(2, info.subagentRegistry!!.all().size)
+        assertNull(info.subagentRegistry)
     }
 
     @Test
@@ -1095,17 +1095,18 @@ class AgentResolverTest {
     }
 
     @Test
-    fun `resolve with null subagents copies runtime registry for the agent scope`() = runTest {
-        val subagentRegistry = io.github.yeyi.agent.subagent.SubagentRegistry().apply {
-            register(createSubagent("subagent1"))
-        }
-        val runtime = AgentRuntime(subagentRegistry = subagentRegistry)
+    fun `resolve with null subagents stays disabled after runtime update`() = runTest {
+        val runtime = AgentRuntime()
+        val definition = createTestDefinition(subagents = null)
 
-        val info = runtime.resolveForTest(createTestDefinition(subagents = null))
+        val info = runtime.resolveForTest(definition)
+        runtime.update(
+            subagents = io.github.yeyi.agent.subagent.SubagentRegistry().apply {
+                register(createSubagent("subagent1"))
+            }
+        )
 
-        assertNotSame(subagentRegistry, info.subagentRegistry)
-        subagentRegistry.register(createSubagent("subagent2"))
-        assertEquals(setOf("subagent1"), info.subagentRegistry!!.all().map { it.name }.toSet())
+        assertNull(info.subagentRegistry)
     }
 
     @Test

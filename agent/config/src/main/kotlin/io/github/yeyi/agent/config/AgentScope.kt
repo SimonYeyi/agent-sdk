@@ -38,12 +38,12 @@ import kotlinx.coroutines.flow.Flow
  * 请求即可见，无需重建 agent。
  * 定义后续变化不影响已解析的 scope；runtime 注册表的后续更新通过 [AgentRuntime.update]
  * 完成，换表后差异落到已关联 scope（scope 自己的条目只要不与 runtime 同名就不受影响）。
- * 定义名单同时是权限边界：
- * null 表示该类能力全量跟随；空名单表示不装该类通道；非空名单只补名单内
- * 条目——解析时未命中的名字不会让该类能力缺失，注册表仍保留（可能为空），待后续同步补入。
+ * 各通道注册表（可能为空表）即本 scope 的能力边界（定义名单到注册表的投影规则见
+ * [AgentDefinition]）：后续同步只增删边界内的条目；解析时未命中的名字不会让该能力缺失，
+ * 注册表仍保留（可能为空），待后续同步补入。
  *
  * 除工具表外，本类各通道表为 null 与 runtime 的 null 同一语义——**不提供该能力**，
- * 只是范围落在单个 agent（局部不提供）；成因是 runtime 缺省或定义名单不要。**前提是
+ * 只是范围落在单个 agent（局部不提供）；成因是 runtime 缺省或定义未启用该通道。**前提是
  * resolve 时 runtime 已提供该能力的表**：runtime 缺省的通道在 scope 上也是 null，
  * [AgentRuntime.update] 不会为已解析的 scope 补建，只能重新 resolve。工具表例外，恒有
  * （空表即无工具）。
