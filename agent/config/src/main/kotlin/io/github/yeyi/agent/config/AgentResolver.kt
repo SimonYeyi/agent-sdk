@@ -81,12 +81,14 @@ internal object AgentResolver {
         // 按名挑选：未命中只告警，表仍保留（可能为空）—— 名单已声明该能力，
         // 后续 runtime 出现同名条目时由 update 补入。元素按引用共享，
         // 其内部变化（如 toolset 成员增删）继续实时生效。
+        val runtimeToolRegistry = runtime.toolRegistry
+        val runtimeLazyToolRegistry = runtime.lazyToolRegistry
         val resolvedToolRegistry = ToolRegistry()
         val resolvedLazyToolRegistry = LazyToolRegistry()
         definition.tools.forEach { name ->
-            runtime.lazyToolRegistry?.getOrNull(name)?.let {
+            runtimeLazyToolRegistry?.getOrNull(name)?.let {
                 resolvedLazyToolRegistry.register(it)
-            } ?: runtime.toolRegistry.getOrNull(name)?.let {
+            } ?: runtimeToolRegistry.getOrNull(name)?.let {
                 resolvedToolRegistry.register(it)
             } ?: log.warn("Runtime Tool not found: $name")
         }
@@ -95,7 +97,7 @@ internal object AgentResolver {
         // 提供但未命中（或名单里没有 lazy 条目）才保留空表，可被 update 补入，
         // 是否安装 lazy 通道仍由 spawn 侧 lazyTools() 按表内容决定。
         // 普通工具表不区分：没有工具时空表与 null 对 agent 等价（都不产生工具）。
-        return resolvedToolRegistry to resolvedLazyToolRegistry.takeIf { runtime.lazyToolRegistry != null }
+        return resolvedToolRegistry to resolvedLazyToolRegistry.takeIf { runtimeLazyToolRegistry != null }
     }
 
     private fun resolveToolsets(
@@ -127,13 +129,13 @@ internal object AgentResolver {
      * 即无此能力，直接返回 null，即使名单里含 Defined 也不内联。
      */
     private fun resolveSkills(runtime: AgentRuntime, definition: AgentDefinition): SkillRegistry? {
-        val bundleRegistry = runtime.skillBundleRegistry ?: return null
+        val runtimeRegistry = runtime.skillBundleRegistry ?: return null
         // 空名单：不装 skill 通道（spawn 不安装对应插件）
         val bundles = definition.skillBundles
         if (bundles != null && bundles.isEmpty()) return null
 
         val resolved = SkillRegistry()
-        bundleRegistry.projectSkills(definition).values.forEach { resolved.register(it) }
+        runtimeRegistry.projectSkills(definition).values.forEach { resolved.register(it) }
         return resolved
     }
 
@@ -203,11 +205,13 @@ internal object AgentResolver {
         if (definition.mcps.isEmpty()) return null
 
         // 名单：完整条目 → 内联实例；引用条目 → 从全局关联同名实例（按引用共享）
+        // 先取一次全局表副本，避免在 forEach 内反复触发 getter 的 copy（Ref 多时复制整张表）
+        val runtimeRegistry = runtime.mcpRegistry
         val resolved = McpRegistry(ClientInfo(definition.name, definition.version.toString()))
         definition.mcps.forEach {
             when (it) {
                 is AgentDefinition.Mcp.Ref -> {
-                    val mcp = runtime.mcpRegistry?.getOrNull(it.name)
+                    val mcp = runtimeRegistry?.getOrNull(it.name)
                     if (mcp != null) resolved.register(mcp)
                     else log.warn("Runtime Mcp not found: ${it.name}")
                 }
