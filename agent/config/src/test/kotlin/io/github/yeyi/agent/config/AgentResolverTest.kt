@@ -209,6 +209,29 @@ class AgentResolverTest {
     }
 
     @Test
+    fun `constructor copies registry arguments in so later source mutation does not leak in`() = runTest {
+        val source = io.github.yeyi.agent.tool.ToolRegistry().apply { register(createTool("tool1")) }
+        val runtime = AgentRuntime(toolRegistry = source)
+
+        // 构造后对传入实例原地增删，不应影响 runtime 内部持有的表
+        source.register(createTool("tool2"))
+
+        assertEquals(setOf("tool1"), runtime.toolRegistry.all().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `registry getter returns a defensive copy so in-place mutation does not write back`() = runTest {
+        val runtime = AgentRuntime(
+            toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply { register(createTool("tool1")) }
+        )
+
+        // getter 拿到的是防御性副本，原地增删不会写回 runtime 内部表
+        runtime.toolRegistry.register(createTool("tool2"))
+
+        assertEquals(setOf("tool1"), runtime.toolRegistry.all().map { it.name }.toSet())
+    }
+
+    @Test
     fun `resolve snapshots definition config into a cached scope`() = runTest {
         val runtime = AgentRuntime(
             toolRegistry = io.github.yeyi.agent.tool.ToolRegistry().apply { register(createTool("tool1")) }
@@ -915,7 +938,7 @@ class AgentResolverTest {
             register(createSkill("skillY"))
         }
 
-        // 构造时直接持引用（不 copy，与其它注册表一致）
+        // 构造时 copy 持有：runtime 内部表与传入实例隔离
         val held = SkillBundleRegistry().apply {
             register(SkillBundle("a", aSkills))
             register(SkillBundle("b", bSkills))
