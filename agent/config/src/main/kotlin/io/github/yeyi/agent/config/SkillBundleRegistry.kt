@@ -74,11 +74,11 @@ public class SkillBundleRegistry {
     public fun isEmpty(owner: String? = null): Boolean =
         bundles.none { it.owner == owner }
 
-    /** 复制成一张独立的注册表：容器、[SkillBundle] 实例及其 [SkillBundle.skills] 容器均独立，
-     *  [io.github.yeyi.agent.skill.Skill] 成员实例仍按引用共享（能力对象不复制，与全系统 copy
-     *  契约一致）。之后向任一表增删 bundle、或往任一 bundle 的 [SkillBundle.skills] 增删 skill
-     *  成员，均互不影响。把共享注册表交给某个 agent 时先 [copy] 再传入即可把写入隔离在该
-     *  agent 内；反之直接传共享实例，则加载器/调用方的写入对共享方可见 —— 由调用方决定。 */
+    /** 复制成一张独立的注册表。本表是嵌套表（bundle 内还有 skills 表），copy 复制全部表容器：
+     *  外层表、[SkillBundle] 实例及其 [SkillBundle.skills] 容器均独立，仅最里层能力对象
+     *  [io.github.yeyi.agent.skill.Skill] 成员仍按引用共享（与全系统「复制表容器、共享能力
+     *  对象」的 copy 契约一致）。之后向任一表增删 bundle、或往任一 bundle 的
+     *  [SkillBundle.skills] 增删 skill 成员，均互不影响。 */
     public fun copy(): SkillBundleRegistry =
         SkillBundleRegistry().also { copy ->
             bundles.forEach { bundle ->

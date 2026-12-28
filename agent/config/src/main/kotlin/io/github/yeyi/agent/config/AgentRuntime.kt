@@ -31,8 +31,11 @@ import java.util.WeakHashMap
  * [AgentScope]；解析时各注册表会复制一份给该 scope，插件与调用方的写入都落在副本上，不会写回 runtime。
  *
  * **构造即防御性 copy**：构造器对传入的注册表先 copy 再持有、getter 再 copy 出，
- * 此后外部对原实例的原地增删不影响 runtime。copy 是浅拷贝——容器独立、隔离注册关系，
- * 防止注册表绕过 [update] 自行修改而破坏 runtime 内部状态；但条目实例仍按引用共享、不复制。
+ * 此后外部对原实例的原地增删不影响 runtime。copy 是浅拷贝——复制表容器、隔离注册关系，
+ * 能力对象（条目）按引用共享，防止注册表绕过 [update] 自行修改而破坏 runtime 内部状态。
+ * [skillBundleRegistry] 是嵌套表（bundle 内还有 skills 表），copy 会复制全部表容器
+ * （外层表、SkillBundle 实例、skills 容器），仅最里层能力对象
+ * [io.github.yeyi.agent.skill.Skill] 仍按引用共享。
  *
  * runtime 注册表的后续变更通过 [update] 更新：调用方在环境重载时构造新注册表实例传入，
  * 方法替换 runtime 自身持有的表；换表后若已有 scope 与本 runtime 关联，再把新旧表的差异
