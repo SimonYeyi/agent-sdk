@@ -314,7 +314,7 @@ Skill 是按需加载的指令包，指导 LLM 如何在某个场景下表现。
 
 ```kotlin
 public interface Skill : Capability<Unit, SkillContext> {
-    val resources: SkillResources?   // 引用资源入口，文件型 skill 的资源根为 skill 自身目录
+    val resources: Skill.Resources?   // 引用资源入口，文件型 skill 的资源根为 skill 自身目录
     suspend fun load(): String
 }
 ```

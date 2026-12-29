@@ -2,7 +2,6 @@ package io.github.yeyi.agent.skill.loader
 
 import io.github.yeyi.agent.log.LoggingTagged
 import io.github.yeyi.agent.skill.Skill
-import io.github.yeyi.agent.skill.SkillResources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -120,7 +119,7 @@ internal class FileSkill(
     private val directory: Path,
 ) : Skill {
 
-    override val resources: SkillResources = FileSkillResources(directory)
+    override val resources: Skill.Resources = FileSkillResources(directory)
 
     override suspend fun load(): String = withContext(Dispatchers.IO) {
         val skillFile = directory.resolve(SKILL_FILE_NAME)
@@ -129,10 +128,10 @@ internal class FileSkill(
 }
 
 /**
- * 以 skill 目录为资源根的 [SkillResources]：所有路径相对目录解析，绝对路径、越界路径
+ * 以 skill 目录为资源根的 [Skill.Resources]：所有路径相对目录解析，绝对路径、越界路径
  * 与指向根外的符号链接均被拒绝。
  */
-internal class FileSkillResources(skillDirectory: Path) : SkillResources {
+internal class FileSkillResources(skillDirectory: Path) : Skill.Resources {
     override val root: Path = skillDirectory.toAbsolutePath().normalize()
 
     override fun resolve(relativePath: String): Path? {
