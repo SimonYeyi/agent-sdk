@@ -43,7 +43,6 @@ public interface SkillLoader {
      * ```
      * ---
      * description: 文本
-     * standalone: true
      * ---
      * 正文……
      * ```
@@ -54,12 +53,10 @@ public interface SkillLoader {
      * - skill 名 = 文件名去掉末尾 `.md`（为空则告警跳过）；文件名权威，frontmatter
      *   里的 `name` 若存在且不一致只告警。
      * - `description` 缺省取正文首个非空行并告警。
-     * - `standalone` 缺省 `false`；仅 `true` / `false`（忽略大小写）有效，非法值告警
-     *   并按 `false`。
      * - 正文 trim 后为空则告警跳过该文件。
      *
      * ### 加载期与正文
-     * 扫描时读取文件仅用于解析元数据（name / description / standalone）与空正文校验，
+     * 扫描时读取文件仅用于解析元数据（name / description）与空正文校验，
      * 不保留正文；返回的 [Skill] 持有文件 [Path]，正文在每次 [Skill.load] 时按需读取。
      * 因此正文内容变化无需重扫即可生效；元数据变化、增删文件或白名单变化仍需重扫。
      */
@@ -111,7 +108,6 @@ public interface SkillLoader {
 internal class FileSkill(
     override val name: String,
     override val description: String,
-    override val standalone: Boolean,
     private val path: Path,
 ) : Skill {
     override suspend fun load(): String = withContext(Dispatchers.IO) {
@@ -176,15 +172,5 @@ private fun createFileSkill(file: Path, content: String): FileSkill? {
         log.warn("Missing description in skill '$name' ($file); using first body line")
         document.body.lineSequence().first { it.isNotBlank() }.trim()
     }
-    val standalone = document.fields["standalone"]?.let { raw ->
-        when (raw.lowercase()) {
-            "true" -> true
-            "false" -> false
-            else -> {
-                log.warn("Invalid standalone '$raw' in skill '$name' ($file); using false")
-                false
-            }
-        }
-    } ?: false
-    return FileSkill(name, description, standalone, file)
+    return FileSkill(name, description, file)
 }

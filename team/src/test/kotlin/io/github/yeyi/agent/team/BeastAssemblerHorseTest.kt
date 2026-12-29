@@ -57,10 +57,9 @@ private fun fakeTool(name: String) = object : Tool {
         ToolExecutionResult.success("ok")
 }
 
-private fun fakeSkill(name: String, standalone: Boolean, loadResult: String) = object : Skill {
+private fun fakeSkill(name: String, loadResult: String) = object : Skill {
     override val name: String = name
     override val description: String = "fake skill $name"
-    override val standalone: Boolean = standalone
     override suspend fun load(): String = loadResult
 }
 
@@ -118,9 +117,8 @@ private class RecordingWorkerHook : AgentHook {
  * 验证 BeastAssembler assembleHorse 时，根据不同 Selection 类型正确组装 Horse。
  *
  * tools 的含义:
- * - tools != null && not empty: 预处理了工具列表，Horse 直接用这些工具，registry 传 null
- * - tools == empty: standalone skill，Horse 用完整 registry
- * - tools == null: 无法预处理（non-standalone skill 或 subagent），Horse 透传所有 registry
+ * - tools != null: 预处理了工具列表（Tool / Toolset / 带 tools 的 Subagent），Horse 直接用这些工具，registry 传 null
+ * - tools == null: 无法预处理（Skill 或不带 tools 的 Subagent），Horse 透传所有 registry 副本
  */
 class BeastAssemblerHorseTest {
 
@@ -207,43 +205,9 @@ class BeastAssemblerHorseTest {
     }
 
     @Test
-    fun skillStandaloneHorseGetsNewEmptyToolRegistry() {
+    fun skillHorseInheritsAllRegistries() {
         val skillReg = SkillRegistry().apply {
-            register(fakeSkill("search", standalone = true, loadResult = "search instructions"))
-        }
-        val toolReg = ToolRegistry().apply { register(fakeTool("search_tool")) }
-        val lazyToolReg = LazyToolRegistry().apply { register(LazyTool(fakeTool("lazy_tool"))) }
-        val toolsetReg = ToolsetRegistry().apply {
-            register(Toolset("ts1", "ts").apply { add(fakeTool("ts_tool")) })
-        }
-        val assembler = makeAssembler(
-            toolRegistry = toolReg,
-            lazyToolRegistry = lazyToolReg,
-            toolsetRegistry = toolsetReg,
-            skillRegistry = skillReg,
-        )
-        runBlocking {
-            val horse = assembler.assemble(Selection.Skill("search"), "task-1")
-            assertTrue(horse is Horse)
-            val h = horse as Horse
-            val toolRegField = Horse::class.java.getDeclaredField("toolRegistry")
-            toolRegField.isAccessible = true
-            val lazyToolRegField = Horse::class.java.getDeclaredField("lazyToolRegistry")
-            lazyToolRegField.isAccessible = true
-            val toolsetRegField = Horse::class.java.getDeclaredField("toolsetRegistry")
-            toolsetRegField.isAccessible = true
-            // standalone=true, tools=emptyList() → else branch: new empty ToolRegistry, registries=null
-            assertNotNull(toolRegField.get(h) as? ToolRegistry)
-            assertEquals(0, (toolRegField.get(h) as ToolRegistry).all().size)
-            assertNull(lazyToolRegField.get(h))
-            assertNull(toolsetRegField.get(h))
-        }
-    }
-
-    @Test
-    fun skillNonStandaloneHorseGetsRegistriesPassed() {
-        val skillReg = SkillRegistry().apply {
-            register(fakeSkill("analyzer", standalone = false, loadResult = "analyzer instructions"))
+            register(fakeSkill("analyzer", loadResult = "analyzer instructions"))
         }
         val toolReg = ToolRegistry().apply { register(fakeTool("analyzer_tool")) }
         val lazyToolReg = LazyToolRegistry().apply { register(LazyTool(fakeTool("lazy_tool"))) }
@@ -266,7 +230,7 @@ class BeastAssemblerHorseTest {
             lazyToolRegField.isAccessible = true
             val toolsetRegField = Horse::class.java.getDeclaredField("toolsetRegistry")
             toolsetRegField.isAccessible = true
-            // non-standalone, tools=null → registries passed through
+            // skill 不参与工具选择：tools 保持 null，registry 全部透传
             assertNotNull(toolRegField.get(h) as? ToolRegistry)
             assertNotNull(lazyToolRegField.get(h) as? LazyToolRegistry)
             assertNotNull(toolsetRegField.get(h) as? ToolsetRegistry)
@@ -276,7 +240,7 @@ class BeastAssemblerHorseTest {
     @Test
     fun skillSelectionNotFoundReturnsOx() = runBlocking {
         val skillReg = SkillRegistry().apply {
-            register(fakeSkill("search", standalone = true, loadResult = ""))
+            register(fakeSkill("search", loadResult = ""))
         }
         val assembler = makeAssembler(skillRegistry = skillReg)
         val beast = assembler.assemble(Selection.Skill("nonexistent"), "task-1")
@@ -356,7 +320,7 @@ class BeastAssemblerHorseTest {
         // 从不写进该池，因此这里不需要任何剔除逻辑
         val pool = ToolRegistry().apply { register(fakeTool("worker_tool")) }
         val skillReg = SkillRegistry().apply {
-            register(fakeSkill("analyzer", standalone = false, loadResult = "do it"))
+            register(fakeSkill("analyzer", loadResult = "do it"))
         }
         val assembler = makeAssembler(toolRegistry = pool, skillRegistry = skillReg)
 
@@ -388,7 +352,7 @@ class BeastAssemblerHorseTest {
         // 一表一 agent：共享池每装配一次快照一张，多个 worker 不会争同一个补装钩子
         val shared = LazyToolRegistry().apply { register(LazyTool(fakeTool("lazy_tool"))) }
         val skillReg = SkillRegistry().apply {
-            register(fakeSkill("analyzer", standalone = false, loadResult = "do it"))
+            register(fakeSkill("analyzer", loadResult = "do it"))
         }
         val assembler = makeAssembler(lazyToolRegistry = shared, skillRegistry = skillReg)
 
@@ -406,7 +370,6 @@ class BeastAssemblerHorseTest {
             register(object : Skill {
                 override val name: String = "broken"
                 override val description: String = "broken skill"
-                override val standalone: Boolean = false
                 override suspend fun load(): String = throw IllegalStateException("load boom")
             })
         }
@@ -424,7 +387,7 @@ class BeastAssemblerHorseTest {
         // worker 与 boss 同目录：装配时安装插件，工具视图因此含两个共享记忆工具
         val provider = FakeLlmProvider(nonStreamResponses = listOf(FINAL_RESPONSE))
         val skillReg = SkillRegistry().apply {
-            register(fakeSkill("analyzer", standalone = false, loadResult = "do it"))
+            register(fakeSkill("analyzer", loadResult = "do it"))
         }
         val assembler = makeAssembler(
             skillRegistry = skillReg,
@@ -472,7 +435,7 @@ class BeastAssemblerHorseTest {
         Files.writeString(directory.resolve("travel.md"), "- 喜欢海边")
         val provider = FakeLlmProvider(nonStreamResponses = listOf(FINAL_RESPONSE))
         val skillReg = SkillRegistry().apply {
-            register(fakeSkill("analyzer", standalone = false, loadResult = "do it"))
+            register(fakeSkill("analyzer", loadResult = "do it"))
         }
         val assembler = makeAssembler(
             skillRegistry = skillReg,
@@ -507,7 +470,7 @@ class BeastAssemblerHorseTest {
     fun skillLoadKeepsDefaultRoleAsInstructions() = runBlocking<Unit> {
         // skill 的 load() 不替换 role，只作为 instructions 叠加在默认执行器约束之上。
         val skillReg = SkillRegistry().apply {
-            register(fakeSkill("analyzer", standalone = false, loadResult = "analyzer instructions"))
+            register(fakeSkill("analyzer", loadResult = "analyzer instructions"))
         }
         val assembler = makeAssembler(skillRegistry = skillReg)
 

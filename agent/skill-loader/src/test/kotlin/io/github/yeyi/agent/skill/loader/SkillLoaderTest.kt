@@ -11,7 +11,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class SkillLoaderTest {
@@ -55,13 +54,12 @@ class SkillLoaderTest {
     }
 
     @Test
-    fun `load parses frontmatter description standalone and body`() = runTest {
+    fun `load parses frontmatter description and body`() = runTest {
         writeFile(
             "weather.md",
             """
             ---
             description: 天气查询助手
-            standalone: true
             ---
             使用 weather 工具
             """.trimIndent(),
@@ -71,7 +69,6 @@ class SkillLoaderTest {
 
         assertEquals("weather", skill.name)
         assertEquals("天气查询助手", skill.description)
-        assertTrue(skill.standalone)
         assertEquals("使用 weather 工具", skill.load())
     }
 
@@ -83,7 +80,6 @@ class SkillLoaderTest {
 
         assertEquals("plain", skill.name)
         assertEquals("第一行正文", skill.description)
-        assertFalse(skill.standalone)
         assertEquals("第一行正文\n第二行", skill.load())
     }
 
@@ -95,7 +91,6 @@ class SkillLoaderTest {
         val skill = SkillLoader().load(tempDir).single()
 
         assertEquals(content, skill.load())
-        assertFalse(skill.standalone)
     }
 
     @Test
@@ -122,7 +117,7 @@ class SkillLoaderTest {
             "fallback.md",
             """
             ---
-            standalone: true
+            name: fallback
             ---
 
               First line  
@@ -133,26 +128,7 @@ class SkillLoaderTest {
         val skill = SkillLoader().load(tempDir).single()
 
         assertEquals("First line", skill.description)
-        assertTrue(skill.standalone)
         assertEquals("First line  \nSecond line", skill.load())
-    }
-
-    @Test
-    fun `invalid standalone falls back to false`() = runTest {
-        writeFile(
-            "bad.md",
-            """
-            ---
-            description: desc
-            standalone: yes
-            ---
-            body
-            """.trimIndent(),
-        )
-
-        val skill = SkillLoader().load(tempDir).single()
-
-        assertFalse(skill.standalone)
     }
 
     @Test

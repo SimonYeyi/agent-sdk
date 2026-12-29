@@ -72,8 +72,9 @@ internal class BeastAssembler(
             is Selection.Skill -> {
                 val skill = skillRegistry?.all()?.firstOrNull { it.name == selection.name }
                     ?: unavailable()
+                // skill 是 SOP 指令包，不参与工具选择：预加载主体正文（不含引用文件），
+                // tools 保持 null 继承全部共享工具，worker 才能读引用文件、跑脚本。
                 instructions = skill.load()
-                if (skill.standalone) tools = emptyList()
             }
 
             is Selection.Subagent -> {

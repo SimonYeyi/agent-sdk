@@ -314,7 +314,6 @@ Skill 是按需加载的指令包，指导 LLM 如何在某个场景下表现。
 
 ```kotlin
 public interface Skill : Capability<Unit, SkillContext> {
-    val standalone: Boolean
     suspend fun load(): String
 }
 ```

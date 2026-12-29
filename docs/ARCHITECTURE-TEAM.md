@@ -305,8 +305,7 @@ BeastAssembler.assemble(selection, taskId)
   │
   ├─ Selection.Tool        → Horse (单工具)
   ├─ Selection.Toolset     → Horse (工具集内所有工具)
-  ├─ Selection.Skill       → Horse (Skill.load() + extractTools 提取工具)
-  │                           └─ 要求 skill.standalone == true
+  ├─ Selection.Skill       → Horse (Skill.load() 主体正文预加载为 instructions，继承全部共享工具)
   ├─ Selection.Subagent    → Horse (Subagent.tools)
   │                           └─ 要求 subagent.tools != null
   │
@@ -317,7 +316,7 @@ BeastAssembler.assemble(selection, taskId)
 
 **worker 身份**：每个 worker 的 agentId 为 `<bossId>/worker/<taskId>`。`bossId` 由 `BossAgentBuilder` 保证恒有值（未显式 `id()` 时生成 UUID），因此 hook / 审批日志里的 agentId 既能回溯到 boss 会话，也能对上具体任务。
 
-**extractTools()**：通过正则匹配从 Skill 文本中提取工具名，自动绑定到 Horse。匹配规则为 `\b<name>\b` 全词匹配，防止"fetcher"命中"fetch"。工具来源按优先级：toolRegistry → toolsetRegistry → skillRegistry.allTools()。
+**Skill 与工具**：Skill 是 SOP 指令包，不参与工具选择（没有 standalone 概念）。Selection.Skill 装配的 Horse 只把 skill 主体正文预加载为 instructions（引用文件由 worker 通过工具按需读取），工具集走 `tools == null` 分支：继承 boss 共享池的 toolRegistry / lazyToolRegistry / toolsetRegistry 副本。
 
 ### 6.4 Selection 模型
 

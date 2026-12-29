@@ -38,11 +38,6 @@ import io.github.yeyi.agent.capability.Capability
  * is explicit and type-checked.
  */
 public interface Skill : Capability<Unit, SkillContext> {
-    /**
-     * Skill 是否独立（自包含） —— true 不依赖任何外部工具
-     */
-    public val standalone: Boolean get() = false
-
     /** 加载技能指令文本。不再需要 context 参数。 */
     public suspend fun load(): String
 
