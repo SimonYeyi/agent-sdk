@@ -68,21 +68,6 @@ class SkillBundleRegisterTest {
     }
 
     @Test
-    fun `register skips Ref entries without calling loader`() = runTest {
-        val loader = RecordingLoader()
-        val registry = SkillBundleRegistry()
-
-        registry.register(
-            listOf(AgentDefinition.SkillBundle.Ref("shared")),
-            owner = "agentA",
-            loader = loader,
-        )
-
-        assertTrue(loader.calls.isEmpty())
-        assertTrue(registry.isEmpty("agentA"))
-    }
-
-    @Test
     fun `register passes path and skills as includes to loader`() = runTest {
         val loader = RecordingLoader(listOf(createSkill("s1"), createSkill("s2")))
         val registry = SkillBundleRegistry()

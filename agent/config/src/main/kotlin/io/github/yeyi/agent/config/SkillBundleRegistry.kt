@@ -91,19 +91,19 @@ public class SkillBundleRegistry {
 }
 
 /**
- * 按配置条目加载 [AgentDefinition.SkillBundle.Defined] 分组并注册进本表的 [owner] 域。
+ * 按 [AgentDefinition.SkillBundle.Defined] 条目加载分组并注册进本表的 [owner] 域。
  *
  * - 使用 [loader] 按 `defined.path` + `defined.skills`（作为 loader 的 `includes` 白名单）
- *   加载 skills，包装为 [SkillBundle]（owner = [owner]）；`owner == null` 落共享域，
- *   非空落该 owner 的私有域（通常为 [AgentDefinition.name]）。
- * - [AgentDefinition.SkillBundle.Ref] 条目跳过（由 resolve 按名查共享域），不调用 loader。
- * - [entries] 为 null 或空时不产生任何操作；全为 Ref 时也不调用 loader。
+ *   加载 skills，包装为 [SkillBundle]（owner = [owner]）；`owner == null` 落共享域
+ *   （用于全局 bundles 注册），非空落该 owner 的私有域（通常为 [AgentDefinition.name]）。
+ * - 只接收完整形态条目；[AgentDefinition.SkillBundle.Ref] 由调用方过滤（resolve 按名查共享域）。
+ * - [entries] 为 null 或空时不产生任何操作。
  * - `defined.path` 非法或目录不可用时注册空 [SkillRegistry] 的 bundle，保留分组语义
  *   （非法路径由本扩展告警，目录不可用由 loader 告警）。
  * - `(owner, name)` 重复时由成员 [register] fail-fast。
  */
 public suspend fun SkillBundleRegistry.register(
-    entries: List<AgentDefinition.SkillBundle>?,
+    entries: List<AgentDefinition.SkillBundle.Defined>?,
     owner: String? = null,
     loader: SkillLoader,
 ) {
@@ -120,9 +120,5 @@ public suspend fun SkillBundleRegistry.register(
         return SkillBundle(defined.name, skills, owner)
     }
 
-    entries.forEach { entry ->
-        if (entry is AgentDefinition.SkillBundle.Defined) {
-            register(loadBundle(entry))
-        }
-    }
+    entries.forEach { register(loadBundle(it)) }
 }
