@@ -2,12 +2,17 @@ package io.github.yeyi.agent.skill.loader
 
 import io.github.yeyi.agent.log.LoggingTagged
 import io.github.yeyi.agent.skill.Skill
+import io.github.yeyi.agent.skill.SkillResources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.Paths
 
 internal val log = LoggingTagged("skill-loader")
+
+private const val SKILL_FILE_NAME = "SKILL.md"
 
 /**
  * Skill 加载器契约：按路径加载 [Skill] 实现。
@@ -22,7 +27,7 @@ public interface SkillLoader {
     /**
      * 加载 [path] 下的 skills。
      *
-     * @param path 来源路径（默认实现中为 skill 目录）
+     * @param path 来源路径（默认实现中为 bundle 目录，其下每个子目录是一个 skill 目录）
      * @param includes 可选白名单；语义见接口 KDoc
      * @return 加载出的 skills，无可用项时返回空列表
      */
@@ -35,11 +40,13 @@ public interface SkillLoader {
      * 默认实现：文件系统目录扫描。
      *
      * ### 目录布局
-     * `path` 下直接子文件（非递归）中扩展名为 `.md`（大小写不敏感）的文件，每个文件
-     * 解析为一个 [Skill]；子目录与其他扩展名忽略。无 `includes` 时按文件名字典序输出。
+     * 采用标准 skill 目录结构：`path` 下每个直接子目录是一个 skill，目录名即 skill 名，
+     * 目录内固定 `SKILL.md` 为主体（frontmatter + 正文）。同目录下其他文件与子目录
+     * （如 `references/`、`scripts/`）作为该 skill 的引用资源，不参与扫描；`path`
+     * 下的散文件与不含 `SKILL.md` 的子目录忽略。无 `includes` 时按目录名字典序输出。
      *
      * ### 文件格式
-     * 可选 frontmatter（首行 `trim() == "---"` 开始，找到后续 `trim() == "---"` 结束）：
+     * `SKILL.md` 可选 frontmatter（首行 `trim() == "---"` 开始，找到后续 `trim() == "---"` 结束）：
      * ```
      * ---
      * description: 文本
@@ -50,15 +57,16 @@ public interface SkillLoader {
      * `key: value`（两侧 trim，空行与无冒号行跳过），未知 key 忽略。
      *
      * ### 解析规则
-     * - skill 名 = 文件名去掉末尾 `.md`（为空则告警跳过）；文件名权威，frontmatter
-     *   里的 `name` 若存在且不一致只告警。
+     * - skill 名 = 子目录名（为空则告警跳过）；目录名权威，frontmatter 里的 `name`
+     *   若存在且不一致只告警。
+     * - 缺少 `SKILL.md` 的子目录告警跳过。
      * - `description` 缺省取正文首个非空行并告警。
-     * - 正文 trim 后为空则告警跳过该文件。
+     * - 正文 trim 后为空则告警跳过该 skill。
      *
      * ### 加载期与正文
-     * 扫描时读取文件仅用于解析元数据（name / description）与空正文校验，
-     * 不保留正文；返回的 [Skill] 持有文件 [Path]，正文在每次 [Skill.load] 时按需读取。
-     * 因此正文内容变化无需重扫即可生效；元数据变化、增删文件或白名单变化仍需重扫。
+     * 扫描时读取 `SKILL.md` 仅用于解析元数据（name / description）与空正文校验，
+     * 不保留正文；返回的 [Skill] 持有 skill 目录 [Path]，正文在每次 [Skill.load] 时按需读取。
+     * 因此正文内容变化无需重扫即可生效；元数据变化、增删 skill 或白名单变化仍需重扫。
      */
     public companion object : SkillLoader {
         /** 返回默认的文件系统加载器（即本伴生实现）。 */
@@ -67,31 +75,31 @@ public interface SkillLoader {
         override suspend fun load(path: Path, includes: List<String>?): List<Skill> {
             if (includes != null && includes.isEmpty()) return emptyList()
             return withContext(Dispatchers.IO) {
-                val directory = path.toFile()
-                if (!directory.isDirectory) {
+                val bundle = path.toFile()
+                if (!bundle.isDirectory) {
                     log.warn("Skill path is not a readable directory: $path")
                     return@withContext emptyList()
                 }
-                val files = directory.listFiles { file ->
-                    file.isFile && file.name.endsWith(".md", ignoreCase = true)
-                }?.map { it.toPath() }?.sortedBy { it.fileName.toString() }
-                if (files == null) {
+                val directories = bundle.listFiles { file -> file.isDirectory }
+                    ?.map { it.toPath() }
+                    ?.sortedBy { it.fileName.toString() }
+                if (directories == null) {
                     log.warn("Failed to list skill directory: $path")
                     return@withContext emptyList()
                 }
 
                 if (includes == null) {
-                    return@withContext files.mapNotNull { readSkill(it) }
+                    return@withContext directories.mapNotNull { readSkill(it) }
                 }
 
-                val byName = files.associateBy { it.fileName.toString().dropLast(3) }
+                val byName = directories.associateBy { it.fileName.toString() }
                 includes.distinct().mapNotNull { name ->
-                    val file = byName[name]
-                    if (file == null) {
+                    val directory = byName[name]
+                    if (directory == null) {
                         log.warn("Skill '$name' not found in $path")
                         null
                     } else {
-                        readSkill(file)
+                        readSkill(directory)
                     }
                 }
             }
@@ -100,18 +108,55 @@ public interface SkillLoader {
 }
 
 /**
- * 文件支撑的 [Skill]：元数据在加载期解析，正文在每次 [load] 时按 `path` 实时读取并剥离
- * frontmatter 返回。只读、无状态，多次调用幂等且无副作用（内容反映文件当前值）。
+ * 文件支撑的 [Skill]：元数据在加载期解析，正文在每次 [load] 时实时读取 skill 目录下的
+ * `SKILL.md` 并剥离 frontmatter 返回。只读、无状态，多次调用幂等且无副作用
+ * （内容反映文件当前值）。引用资源根即该 skill 目录，见 [resources]。
  *
- * 文件在加载后被删除或不可读时，[load] 直接抛出底层 IO 异常，不做静默兜底。
+ * `SKILL.md` 在加载后被删除或不可读时，[load] 直接抛出底层 IO 异常，不做静默兜底。
  */
 internal class FileSkill(
     override val name: String,
     override val description: String,
-    private val path: Path,
+    private val directory: Path,
 ) : Skill {
+
+    override val resources: SkillResources = FileSkillResources(directory)
+
     override suspend fun load(): String = withContext(Dispatchers.IO) {
-        parseDocument(path.toFile().readText()).body
+        val skillFile = directory.resolve(SKILL_FILE_NAME)
+        parseDocument(skillFile.toFile().readText()).body
+    }
+}
+
+/**
+ * 以 skill 目录为资源根的 [SkillResources]：所有路径相对目录解析，绝对路径、越界路径
+ * 与指向根外的符号链接均被拒绝。
+ */
+internal class FileSkillResources(skillDirectory: Path) : SkillResources {
+    override val root: Path = skillDirectory.toAbsolutePath().normalize()
+
+    override fun resolve(relativePath: String): Path? {
+        if (relativePath.isBlank()) return null
+        val relative = runCatching { Paths.get(relativePath) }.getOrNull() ?: return null
+        if (relative.isAbsolute) return null
+        val target = root.resolve(relative).normalize()
+        if (!target.startsWith(root)) return null
+        // 目标可不存在：回溯到最深的已存在祖先做符号链接校验，避免中间目录逃出根目录
+        var probe = target
+        while (probe != root && !probe.toFile().exists()) {
+            if (Files.isSymbolicLink(probe)) return null
+            probe = probe.parent ?: return null
+        }
+        if (!probe.toFile().exists()) return null
+        val realRoot = runCatching { root.toRealPath() }.getOrNull() ?: return null
+        val realProbe = runCatching { probe.toRealPath() }.getOrNull() ?: return null
+        return target.takeIf { realProbe.startsWith(realRoot) }
+    }
+
+    override suspend fun read(relativePath: String): String = withContext(Dispatchers.IO) {
+        val target = resolve(relativePath)
+            ?: throw IllegalArgumentException("Invalid skill resource path: $relativePath")
+        target.toFile().readText()
     }
 }
 
@@ -141,36 +186,41 @@ private fun parseDocument(content: String): SkillDocument {
     return SkillDocument(fields, body)
 }
 
-/** 读取并解析单个 `.md` 文件为 [FileSkill]；读取或校验失败告警并返回 null。 */
-private fun readSkill(file: Path): FileSkill? {
+/** 读取并解析 skill 目录下的 `SKILL.md` 为 [FileSkill]；缺失、读取或校验失败告警并返回 null。 */
+private fun readSkill(directory: Path): FileSkill? {
+    val name = directory.fileName.toString()
+    if (name.isBlank()) {
+        log.warn("Skill directory name is empty: $directory")
+        return null
+    }
+    val skillFile = directory.resolve(SKILL_FILE_NAME).toFile()
+    if (!skillFile.isFile) {
+        log.warn("Missing $SKILL_FILE_NAME in skill directory: $directory")
+        return null
+    }
     val content = try {
-        file.toFile().readText()
+        skillFile.readText()
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        log.warn("Failed to read skill file: $file", e)
+        log.warn("Failed to read skill file: $skillFile", e)
         return null
     }
-    return createFileSkill(file, content)
+    return createFileSkill(directory, name, content)
 }
 
-private fun createFileSkill(file: Path, content: String): FileSkill? {
-    val name = file.fileName.toString().dropLast(3)
-    if (name.isBlank()) {
-        log.warn("Skill file name is empty: $file")
-        return null
-    }
+private fun createFileSkill(directory: Path, name: String, content: String): FileSkill? {
     val document = parseDocument(content)
     if (document.body.isBlank()) {
-        log.warn("Skill body is empty: $file")
+        log.warn("Skill body is empty: ${directory.resolve(SKILL_FILE_NAME)}")
         return null
     }
     document.fields["name"]?.takeIf { it.isNotBlank() && it != name }?.let { declared ->
-        log.warn("frontmatter name '$declared' differs from file name '$name' in $file")
+        log.warn("frontmatter name '$declared' differs from directory name '$name' in $directory")
     }
     val description = document.fields["description"]?.takeIf { it.isNotEmpty() } ?: run {
-        log.warn("Missing description in skill '$name' ($file); using first body line")
+        log.warn("Missing description in skill '$name' ($directory); using first body line")
         document.body.lineSequence().first { it.isNotBlank() }.trim()
     }
-    return FileSkill(name, description, file)
+    return FileSkill(name, description, directory)
 }

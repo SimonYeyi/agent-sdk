@@ -1,8 +1,8 @@
 package io.github.yeyi.agent.skill.loader
 
-import io.github.yeyi.agent.skill.Skill
 import kotlinx.coroutines.test.runTest
 import org.junit.After
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.File
@@ -11,6 +11,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SkillLoaderTest {
@@ -27,17 +29,25 @@ class SkillLoaderTest {
         tempDir.toFile().deleteRecursively()
     }
 
-    private fun writeFile(name: String, content: String): Path =
-        tempDir.resolve(name).also { it.toFile().writeText(content) }
+    private fun skillDir(name: String): File =
+        File(tempDir.toFile(), name).also { it.mkdirs() }
+
+    private fun writeSkill(name: String, content: String): File =
+        File(skillDir(name), "SKILL.md").also { it.writeText(content) }
+
+    private fun writeFile(relativePath: String, content: String): File =
+        File(tempDir.toFile(), relativePath).also {
+            it.parentFile.mkdirs()
+            it.writeText(content)
+        }
 
     @Test
-    fun `load returns all md files sorted by name and ignores others`() = runTest {
-        writeFile("b.md", "body b")
-        writeFile("a.md", "body a")
-        writeFile("notes.txt", "not a skill")
-        File(tempDir.toFile(), "sub").mkdirs()
-        File(tempDir.toFile(), "sub/c.md").writeText("body c")
-        File(tempDir.toFile(), "folder.md").mkdirs()
+    fun `load scans skill subdirectories sorted by name and ignores non skill entries`() = runTest {
+        writeSkill("b", "body b")
+        writeSkill("a", "body a")
+        writeFile("notes.md", "not a skill")
+        writeFile("loose.txt", "not a skill")
+        writeFile("no_skill/readme.md", "no SKILL.md")
 
         val skills = SkillLoader().load(tempDir)
 
@@ -45,18 +55,9 @@ class SkillLoaderTest {
     }
 
     @Test
-    fun `load accepts uppercase md extension`() = runTest {
-        writeFile("upper.MD", "body")
-
-        val skills = SkillLoader().load(tempDir)
-
-        assertEquals(listOf("upper"), skills.map { it.name })
-    }
-
-    @Test
-    fun `load parses frontmatter description and body`() = runTest {
-        writeFile(
-            "weather.md",
+    fun `load parses SKILL md frontmatter description and body`() = runTest {
+        writeSkill(
+            "weather",
             """
             ---
             description: 天气查询助手
@@ -74,7 +75,7 @@ class SkillLoaderTest {
 
     @Test
     fun `load treats missing frontmatter as whole body`() = runTest {
-        writeFile("plain.md", "第一行正文\n第二行")
+        writeSkill("plain", "第一行正文\n第二行")
 
         val skill = SkillLoader().load(tempDir).single()
 
@@ -86,7 +87,7 @@ class SkillLoaderTest {
     @Test
     fun `load treats unclosed frontmatter as whole body`() = runTest {
         val content = "---\ndescription: broken\nbody after"
-        writeFile("unclosed.md", content)
+        writeSkill("unclosed", content)
 
         val skill = SkillLoader().load(tempDir).single()
 
@@ -94,9 +95,9 @@ class SkillLoaderTest {
     }
 
     @Test
-    fun `file name wins over frontmatter name`() = runTest {
-        writeFile(
-            "filename.md",
+    fun `directory name wins over frontmatter name`() = runTest {
+        writeSkill(
+            "filename",
             """
             ---
             name: declared
@@ -113,8 +114,8 @@ class SkillLoaderTest {
 
     @Test
     fun `missing description falls back to first non blank body line`() = runTest {
-        writeFile(
-            "fallback.md",
+        writeSkill(
+            "fallback",
             """
             ---
             name: fallback
@@ -133,9 +134,9 @@ class SkillLoaderTest {
 
     @Test
     fun `includes filters by name preserving declared order and deduplicating`() = runTest {
-        writeFile("a.md", "body a")
-        writeFile("b.md", "body b")
-        writeFile("c.md", "body c")
+        writeSkill("a", "body a")
+        writeSkill("b", "body b")
+        writeSkill("c", "body c")
 
         val skills = SkillLoader().load(tempDir, includes = listOf("c", "a", "c", "missing"))
 
@@ -150,9 +151,9 @@ class SkillLoaderTest {
     }
 
     @Test
-    fun `blank body files are skipped while valid ones load`() = runTest {
-        writeFile(
-            "blank.md",
+    fun `skill directory with blank body is skipped while valid ones load`() = runTest {
+        writeSkill(
+            "blank",
             """
             ---
             description: desc
@@ -160,7 +161,7 @@ class SkillLoaderTest {
                
             """.trimIndent(),
         )
-        writeFile("valid.md", "body valid")
+        writeSkill("valid", "body valid")
 
         val skills = SkillLoader().load(tempDir)
 
@@ -173,13 +174,13 @@ class SkillLoaderTest {
         val file = writeFile("plain.md", "body")
 
         assertTrue(SkillLoader().load(missing).isEmpty())
-        assertTrue(SkillLoader().load(file).isEmpty())
+        assertTrue(SkillLoader().load(file.toPath()).isEmpty())
     }
 
     @Test
-    fun `load reads current file content on each call`() = runTest {
-        val file = writeFile(
-            "live.md",
+    fun `load reads current SKILL md content on each call`() = runTest {
+        val file = writeSkill(
+            "live",
             """
             ---
             description: desc
@@ -189,7 +190,7 @@ class SkillLoaderTest {
         )
         val skill = SkillLoader().load(tempDir).single()
 
-        file.toFile().writeText(
+        file.writeText(
             """
             ---
             description: desc
@@ -202,13 +203,65 @@ class SkillLoaderTest {
     }
 
     @Test
-    fun `load throws when file is deleted after loading`() = runTest {
-        val file = writeFile("gone.md", "body")
+    fun `load throws when SKILL md is deleted after loading`() = runTest {
+        val file = writeSkill("gone", "body")
         val skill = SkillLoader().load(tempDir).single()
 
-        file.toFile().delete()
+        file.delete()
 
         assertFailsWith<IOException> { skill.load() }
+    }
+
+    @Test
+    fun `resources read and resolve reference files relative to skill directory`() = runTest {
+        writeSkill("weather", "使用引导")
+        val guide = writeFile("weather/references/guide.md", "ref content")
+        val script = writeFile("weather/scripts/run.sh", "echo hi")
+        val skill = SkillLoader().load(tempDir).single()
+
+        val resources = assertNotNull(skill.resources)
+        assertEquals(
+            skillDir("weather").toPath().toAbsolutePath().normalize(),
+            resources.root,
+        )
+        assertEquals(
+            guide.toPath().toAbsolutePath().normalize(),
+            resources.resolve("references/guide.md"),
+        )
+        assertEquals(
+            script.toPath().toAbsolutePath().normalize(),
+            resources.resolve("scripts/run.sh"),
+        )
+        assertEquals("ref content", resources.read("references/guide.md"))
+    }
+
+    @Test
+    fun `resources reject paths escaping skill directory`() = runTest {
+        writeSkill("weather", "body")
+        val secret = writeFile("secret.txt", "secret")
+        val skill = SkillLoader().load(tempDir).single()
+        val resources = assertNotNull(skill.resources)
+
+        assertNull(resources.resolve("../secret.txt"))
+        assertNull(resources.resolve("references/../../secret.txt"))
+        assertNull(resources.resolve(secret.absolutePath))
+        assertNull(resources.resolve(""))
+        assertFailsWith<IllegalArgumentException> { resources.read("../secret.txt") }
+    }
+
+    @Test
+    fun `resources reject nonexistent path through symlink escaping skill directory`() = runTest {
+        writeSkill("weather", "body")
+        val outside = File(tempDir.toFile(), "outside").also { it.mkdirs() }
+        File(outside, "secret.txt").writeText("secret")
+        val link = skillDir("weather").toPath().resolve("link")
+        val linked = runCatching { Files.createSymbolicLink(link, outside.toPath()) }.isSuccess
+        assumeTrue("symbolic links are unavailable on this platform", linked)
+        val skill = SkillLoader().load(tempDir).single()
+        val resources = assertNotNull(skill.resources)
+
+        assertNull(resources.resolve("link/secret.txt"))
+        assertNull(resources.resolve("link/missing.txt"))
     }
 
     @Test

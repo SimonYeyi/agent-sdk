@@ -54,6 +54,10 @@ class SkillBundleRegisterTest {
         path.toFile().deleteRecursively()
     }
 
+    private fun writeSkill(bundleDir: Path, skillName: String, content: String) {
+        File(bundleDir.toFile(), "$skillName/SKILL.md").apply { parentFile.mkdirs() }.writeText(content)
+    }
+
     @Test
     fun `register ignores null and empty entries without calling loader`() = runTest {
         val loader = RecordingLoader()
@@ -164,7 +168,7 @@ class SkillBundleRegisterTest {
     fun `Defined bundle loaded from directory resolves into scope skill registry`() = runTest {
         val dir = Files.createTempDirectory("skill-bundle-register-test")
         try {
-            File(dir.toFile(), "weather.md").writeText("---\ndescription: 天气助手\n---\n使用 weather 工具")
+            writeSkill(dir, "weather", "---\ndescription: 天气助手\n---\n使用 weather 工具")
             val entries = listOf(AgentDefinition.SkillBundle.Defined("manual", dir.toString()))
             val registry = SkillBundleRegistry()
             registry.register(entries, owner = "agentA", loader = SkillLoader())
@@ -189,7 +193,7 @@ class SkillBundleRegisterTest {
     fun `Ref resolves bundle loaded into shared domain`() = runTest {
         val dir = Files.createTempDirectory("skill-bundle-ref-test")
         try {
-            File(dir.toFile(), "weather.md").writeText("使用 weather 工具")
+            writeSkill(dir, "weather", "使用 weather 工具")
             val registry = SkillBundleRegistry()
             registry.register(
                 listOf(AgentDefinition.SkillBundle.Defined("sharedBundle", dir.toString())),
@@ -216,7 +220,7 @@ class SkillBundleRegisterTest {
     fun `hot reload replaces private domain via runtime update`() = runTest {
         val dir = Files.createTempDirectory("skill-bundle-reload-test")
         try {
-            File(dir.toFile(), "a.md").writeText("body a")
+            writeSkill(dir, "a", "body a")
             val loader = SkillLoader()
             val entries = listOf(AgentDefinition.SkillBundle.Defined("manual", dir.toString()))
             val registry = SkillBundleRegistry()
@@ -229,7 +233,7 @@ class SkillBundleRegisterTest {
             )
             assertEquals(setOf("a"), scope.skillRegistry!!.all().map { it.name }.toSet())
 
-            File(dir.toFile(), "b.md").writeText("body b")
+            writeSkill(dir, "b", "body b")
             val newTable = SkillBundleRegistry()
             newTable.register(
                 listOf(AgentDefinition.SkillBundle.Defined("sharedBundle", dir.toString())),
@@ -249,8 +253,8 @@ class SkillBundleRegisterTest {
         val dirA = Files.createTempDirectory("skill-bundle-a")
         val dirB = Files.createTempDirectory("skill-bundle-b")
         try {
-            File(dirA.toFile(), "a.md").writeText("body a")
-            File(dirB.toFile(), "b.md").writeText("body b")
+            writeSkill(dirA, "a", "body a")
+            writeSkill(dirB, "b", "body b")
             val entriesA = listOf(AgentDefinition.SkillBundle.Defined("manual", dirA.toString()))
             val entriesB = listOf(AgentDefinition.SkillBundle.Defined("manual", dirB.toString()))
             val registry = SkillBundleRegistry()

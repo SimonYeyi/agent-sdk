@@ -41,6 +41,9 @@ public interface Skill : Capability<Unit, SkillContext> {
     /** 加载技能指令文本。不再需要 context 参数。 */
     public suspend fun load(): String
 
+    /** 引用资源访问入口；不提供文件资源的实现返回 null。 */
+    public val resources: SkillResources? get() = null
+
     override suspend fun activate(arguments: Unit?, context: SkillContext): String =
         load()
 
