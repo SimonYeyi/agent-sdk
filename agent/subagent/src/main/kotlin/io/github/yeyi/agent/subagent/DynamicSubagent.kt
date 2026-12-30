@@ -119,7 +119,7 @@ internal class DynamicSubagentTool : Tool {
             val result = subagent(
                 name = "dynamic_$index",
                 description = "dynamic ${args.task}",
-                instruction = args.role,
+                instructions = args.role,
             ).run(SubagentTask(args.task, args.context), SubagentContext(agentContext))
             ToolExecutionResult.success(result)
         } catch (e: Exception) {

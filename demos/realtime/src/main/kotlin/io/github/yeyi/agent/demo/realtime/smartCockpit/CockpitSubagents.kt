@@ -33,7 +33,7 @@ object CockpitSubagents {
         name = "media_expert",
         description = "媒体专家",
         tools = listOf(MediaControlTool()),
-        instruction = """
+        instructions = """
             # 媒体专家
 
             你是一个专业的车载媒体控制专家。
@@ -50,7 +50,7 @@ object CockpitSubagents {
     class NavigationExpertSubagent : Subagent by subagent(
         name = "navigation_expert",
         description = "导航专家",
-        instruction = """
+        instructions = """
             # 导航专家
 
             你是一个专业的车载导航专家。

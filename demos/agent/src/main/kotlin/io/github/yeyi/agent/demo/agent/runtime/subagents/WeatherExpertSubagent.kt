@@ -3,19 +3,15 @@ package io.github.yeyi.agent.demo.agent.runtime.subagents
 import io.github.yeyi.agent.demo.agent.runtime.tools.getWeatherTool
 import io.github.yeyi.agent.subagent.Subagent
 import io.github.yeyi.agent.subagent.subagent
-import io.github.yeyi.agent.tool.Tool
 
 /**
  * 天气查询专家 Subagent。
  */
-class WeatherExpertSubagent(
-    name: String = "weather",
-    description: String = "天气查询专家",
-    tools: List<Tool> = listOf(getWeatherTool),
-) : Subagent by subagent(
-    name, description,
-    tools = tools,
-    instruction = """
+class WeatherExpertSubagent : Subagent by subagent(
+    name = "weather",
+    description = "天气查询专家",
+    tools = listOf(getWeatherTool),
+    instructions = """
         # 天气查询助手
 
         你是一个专业的天气查询助手。当收到任务时,按以下流程操作:

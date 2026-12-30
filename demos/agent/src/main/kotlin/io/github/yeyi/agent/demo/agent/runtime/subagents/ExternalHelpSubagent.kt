@@ -10,13 +10,10 @@ import io.github.yeyi.agent.subagent.subagent
  * - 不具备任何工具能力，只接受问题并给出答案
  * - 用于分析复杂问题、提供专业建议
  */
-class ExternalHelpSubagent(
-    name: String = "external_help",
-    description: String = "专业外援，遇到难题时向他寻求帮助分析",
-) : Subagent by subagent(
-    name = name,
-    description = description,
-    instruction = """
+class ExternalHelpSubagent : Subagent by subagent(
+    name = "external_help",
+    description = "专业外援，遇到难题时向他寻求帮助分析",
+    instructions = """
         # 外援专家
 
         你是一位经验丰富的专家，专门帮助用户分析解决复杂问题。

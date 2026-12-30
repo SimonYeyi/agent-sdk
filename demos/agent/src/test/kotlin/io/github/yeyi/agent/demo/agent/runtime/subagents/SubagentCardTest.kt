@@ -57,7 +57,7 @@ class SubagentCardTest {
             llmProvider = llm,
             tools = listOf(locationTool),
         )
-        val sub = subagent("locator", "查位置", instruction = "调用 get_location 查当前位置")
+        val sub = subagent("locator", "查位置", instructions = "调用 get_location 查当前位置")
 
         // 产卡工具出卡即终结：子 agent 的 Final 无正文，fillNullContent 会兜底为
         // "最后一轮工具调用情况"摘要，而非抛空正文错误。
